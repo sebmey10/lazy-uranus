@@ -34,3 +34,7 @@ date, decision, why, what it rules out.
     a padding virtual line), outputs sit below the box, markdown has no frame, the cell
     under the cursor is brighter. Box colours are blended from `Normal` so every
     colorscheme gets them. `boxed_cells = false` keeps the classic Jupyter rules.
+12. **Insert buttons live only under the selected cell**, not between every pair of
+    cells: a terminal has no hover, and a bar after every cell would double the
+    clutter. Clicks on virtual lines are resolved by comparing `getmousepos()` screen
+    rows with `screenpos()` of the owning line (Neovim reports the next real line).

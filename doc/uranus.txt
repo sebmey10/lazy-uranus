@@ -87,6 +87,7 @@ Buffer-local in notebooks (prefix configurable, default <leader>j):
       image_max_width = 80,
       image_blocks = true,    -- other terminals: plots as colored blocks
       boxed_cells = true,     -- Colab-style code boxes
+      insert_buttons = true,  -- "+ Code  + Markdown" bar under the cell
       output_border = " ",
       wrap_output = true,
       format_on_save = nil,   -- nil = follow LazyVim autoformat

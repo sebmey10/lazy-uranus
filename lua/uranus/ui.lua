@@ -97,6 +97,9 @@ function M.setup_highlights()
   local active_bg = normal.bg
       and blend(normal.bg, normal.fg or (vim.o.background == "dark" and 0xffffff or 0), vim.o.background == "dark" and 0.12 or 0.09)
     or cell_bg
+  vim.api.nvim_set_hl(0, "UranusPlaceholder", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "UranusInsertRule", { link = "WinSeparator", default = true })
+  vim.api.nvim_set_hl(0, "UranusInsertButton", { fg = normal.fg, bg = active_bg, bold = true, default = true })
   vim.api.nvim_set_hl(0, "UranusCellActive", { bg = active_bg, default = true })
   for i, name in ipairs(ansi) do
     local c = vim.g["terminal_color_" .. (i - 1)] or fallback[i]

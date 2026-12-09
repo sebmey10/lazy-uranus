@@ -21,6 +21,8 @@ M.defaults = {
   -- its output right below the box, markdown as plain prose.
   -- false = the classic Jupyter look (In [n]: rule lines).
   boxed_cells = true,
+  -- VS Code-style "+ Code  + Markdown" buttons under the selected cell
+  insert_buttons = true,
   -- Gutter drawn in front of output lines ("│ " suits boxed_cells = false)
   output_border = " ",
   -- Format on save. nil = follow LazyVim's autoformat setting (<leader>uf),

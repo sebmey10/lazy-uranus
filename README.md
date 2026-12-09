@@ -39,6 +39,9 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
   and its `[n]` count, the selected cell is highlighted, outputs and plots appear right
   under the box, and markdown cells read as plain, rendered prose. Prefer the classic
   Jupyter look? Set `boxed_cells = false`.
+- **Add cells like in VS Code**: a `+ Code  + Markdown` bar sits under the selected cell;
+  click a button and start typing in the new cell. (`<leader>jb` / `<leader>jB` do the
+  same from the keyboard.)
 - **Press play**: every cell has a ▶ button (click it, or press `<CR>` on the prompt
   line; it turns into ■ to stop a running cell), and the window bar has a toolbar:
   ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear and the
@@ -169,6 +172,7 @@ Defaults are shown below. Pass any of them in `opts`:
     image_max_width = 80,
     image_blocks = true,       -- other terminals: draw plots with colored blocks
     boxed_cells = true,        -- Colab-style boxes (false: classic Jupyter "In [n]:" rules)
+    insert_buttons = true,     -- "+ Code  + Markdown" bar under the selected cell
     output_border = " ",       -- gutter before output lines ("│ " suits boxed_cells = false)
     wrap_output = true,        -- wrap long output lines to the window
     format_on_save = nil,      -- nil: follow LazyVim autoformat; true: always; false: never

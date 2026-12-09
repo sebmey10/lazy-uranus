@@ -311,6 +311,32 @@ local function wrap_chunks(line, width)
   return out
 end
 
+--- VS Code-style "+ Code  + Markdown" bar. Returns the virtual line and the
+--- buttons' text-column ranges (0-based, end exclusive).
+local function insert_bar(width)
+  local labels = { { " + Code ", "code" }, { " + Markdown ", "markdown" } }
+  local inner = 0
+  for i, l in ipairs(labels) do
+    inner = inner + vim.fn.strdisplaywidth(l[1]) + (i > 1 and 2 or 0)
+  end
+  local w = width or 80
+  local left = math.max(2, math.floor((w - inner) / 2))
+  local line = { { string.rep("─", left - 1) .. " ", "UranusInsertRule" } }
+  local buttons, col = {}, left
+  for i, l in ipairs(labels) do
+    if i > 1 then
+      table.insert(line, { "  ", "UranusInsertRule" })
+      col = col + 2
+    end
+    local lw = vim.fn.strdisplaywidth(l[1])
+    table.insert(line, { l[1], "UranusInsertButton" })
+    table.insert(buttons, { kind = l[2], s = col, e = col + lw })
+    col = col + lw
+  end
+  table.insert(line, { " " .. string.rep("─", math.max(0, w - col - 1)), "UranusInsertRule" })
+  return line, buttons
+end
+
 local function output_lines(cs, width, active)
   local out = {}
   if config.boxed_cells then
@@ -365,6 +391,7 @@ function M.render(buf)
   local seen = {}
   local active_row = api.nvim_get_current_buf() == buf and cursor_row() or -1
   st.active = false
+  st.bar = nil
   local clen = #st.comment
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
   for _, c in ipairs(layout) do
@@ -409,11 +436,39 @@ function M.render(buf)
       end
       if c.kind == "markdown" then
         markdown.decorate(buf, ns_ui, md, config.conceal_markdown)
+        -- an empty markdown cell would be invisible: show where to type
+        local empty = true
+        for r = c.first, c.last do
+          local l = (lines[r + 1] or ""):gsub("^" .. vim.pesc(st.comment) .. "%s?", "")
+          if l:match("%S") then
+            empty = false
+            break
+          end
+        end
+        if empty and c.row and c.first <= c.last then
+          api.nvim_buf_set_extmark(buf, ns_ui, c.first, 0, {
+            virt_text = { { "󰍔 Markdown: type here", "UranusPlaceholder" } },
+            virt_text_pos = "eol",
+            priority = 100,
+          })
+        end
+      end
+      if config.insert_buttons and active_row >= (c.row or c.first) and active_row <= c.last then
+        local bar, buttons = insert_bar(width)
+        api.nvim_buf_set_extmark(buf, ns_ui, c.anchor, 0, { virt_lines = { bar }, priority = 100 })
+        st.bar = { row = c.anchor, index = 0, buttons = buttons }
       end
     end
     -- outputs
+    local bar_before = st.bar
     if c.id and (cs or (c.kind == "code" and config.boxed_cells)) then
       local vl = c.kind == "code" and output_lines(cs, width, st.active == (c.id or c.first)) or nil
+      if vl and config.insert_buttons and st.active == (c.id or c.first) then
+        local bar, buttons = insert_bar(width)
+        table.insert(vl, { { "", "UranusOutput" } })
+        table.insert(vl, bar)
+        st.bar = { row = c.anchor, index = #vl - 1, buttons = buttons }
+      end
       if vl then
         seen[c.id] = true
         st.out_marks[c.id] = api.nvim_buf_set_extmark(buf, ns_out, c.anchor, 0, {
@@ -425,6 +480,13 @@ function M.render(buf)
           draw_images(buf, st, c, cs)
         end
       end
+    end
+    -- a code cell with no output mark yet still gets the insert bar
+    if c.kind == "code" and config.insert_buttons and st.bar == bar_before
+      and active_row >= (c.row or c.first) and active_row <= c.last then
+      local bar, buttons = insert_bar(width)
+      api.nvim_buf_set_extmark(buf, ns_ui, c.anchor, 0, { virt_lines = { bar }, priority = 100 })
+      st.bar = { row = c.anchor, index = 0, buttons = buttons }
     end
   end
   for id, mark in pairs(st.out_marks) do
@@ -783,17 +845,20 @@ function M.insert_cell(where, kind)
   end
   local c = M.cell_at(buf, cursor_row())
   local marker = st.comment .. (kind == "markdown" and " %% [markdown]" or " %%")
+  -- markdown lines are comments: start the body with the comment leader so the
+  -- first thing typed is already markdown (Enter continues it via 'formatoptions')
+  local body = kind == "markdown" and (st.comment .. " ") or ""
   local row
   if where == "above" then
     row = c and (c.row or c.first) or 0
-    api.nvim_buf_set_lines(buf, row, row, false, { marker, "", "" })
-    api.nvim_win_set_cursor(0, { row + 2, 0 })
+    api.nvim_buf_set_lines(buf, row, row, false, { marker, body, "" })
+    api.nvim_win_set_cursor(0, { row + 2, #body })
   else
     row = c and c.last + 1 or api.nvim_buf_line_count(buf)
     local last = api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
-    local new = last:match("%S") and { "", marker, "" } or { marker, "" }
+    local new = last:match("%S") and { "", marker, body } or { marker, body }
     api.nvim_buf_set_lines(buf, row, row, false, new)
-    api.nvim_win_set_cursor(0, { row + #new, 0 })
+    api.nvim_win_set_cursor(0, { row + #new, #body })
   end
   if api.nvim_get_mode().mode:sub(1, 1) == "i" then
     return

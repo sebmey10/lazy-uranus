@@ -98,14 +98,68 @@ end
 
 --- Mouse click in a notebook: clicking the ▶ / ■ at the start of a prompt line runs /
 --- interrupts that cell. Any other click behaves normally.
+--- Screen rows (first, last) of buffer line `lnum` (1-based) in `win`, or nil.
+local function line_rows(win, buf, lnum)
+  local text = api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ""
+  local first = vim.fn.screenpos(win, lnum, 1).row
+  local last = vim.fn.screenpos(win, lnum, math.max(1, #text)).row
+  if first == 0 then
+    return nil
+  end
+  return first, math.max(first, last)
+end
+
+--- A click on a virtual line (outputs, the insert bar) is reported on the
+--- next real line. Returns the 0-based index into the virtual lines below
+--- buffer line `owner` (1-based), or nil when the click hit real text.
+local function virtual_hit(pos, buf)
+  local first, last = line_rows(pos.winid, buf, pos.line)
+  if first and pos.screenrow >= first and pos.screenrow <= last then
+    return nil
+  end
+  -- below the reported line: its own virtual lines (end of buffer)
+  if last and pos.screenrow > last then
+    return pos.line, pos.screenrow - last - 1
+  end
+  -- above it: the virtual lines of the line before
+  local owner = pos.line - 1
+  if owner < 1 then
+    return nil
+  end
+  local _, plast = line_rows(pos.winid, buf, owner)
+  if not plast then
+    return nil
+  end
+  return owner, pos.screenrow - plast - 1
+end
+
 function M.mouse(buf)
   local pos = vim.fn.getmousepos()
   if pos.winid ~= 0 and api.nvim_win_is_valid(pos.winid) and api.nvim_win_get_buf(pos.winid) == buf and pos.line > 0 then
     local nb = require("uranus.notebook")
+    local st = nb.bufs[buf]
+    local info = vim.fn.getwininfo(pos.winid)[1]
+    local textcol = pos.wincol - (info and info.textoff or 0)
+    local owner, idx = virtual_hit(pos, buf)
+    if owner then
+      -- "+ Code" / "+ Markdown" bar under the selected cell
+      local bar = st and st.bar
+      if bar and owner == bar.row + 1 and idx == bar.index then
+        local col = textcol - 1
+        for _, b in ipairs(bar.buttons) do
+          if col >= b.s and col < b.e then
+            api.nvim_set_current_win(pos.winid)
+            api.nvim_win_set_cursor(pos.winid, { bar.row + 1, 0 })
+            nb.insert_cell("below", b.kind)
+            vim.cmd("startinsert!")
+            return
+          end
+        end
+      end
+      return -- outputs are not text: nothing to place the cursor on
+    end
     local row = pos.line - 1
     for _, c in ipairs(nb.layout(buf)) do
-      local info = vim.fn.getwininfo(pos.winid)[1]
-      local textcol = pos.wincol - (info and info.textoff or 0)
       if c.row == row and c.kind == "code" and textcol >= 1 and textcol <= 4 then
         api.nvim_set_current_win(pos.winid)
         api.nvim_win_set_cursor(pos.winid, { math.min(c.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })

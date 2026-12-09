@@ -118,6 +118,16 @@ check(panel[6] == "UranusCell" and panel[7] == "UranusCell", "code cell rows sit
 check(panel[9] == "UranusCellActive" and panel[10] == "UranusCellActive", "selected cell box is highlighted")
 check(panel[1] == nil, "markdown cells have no box")
 
+-- VS Code-style "+ Code / + Markdown" bar under the selected cell
+local bar = nb.bufs[buf].bar
+check(bar and #bar.buttons == 2 and bar.buttons[1].kind == "code" and bar.buttons[2].kind == "markdown",
+  "insert bar with + Code and + Markdown under the selected cell")
+local n_before = #nb.layout(buf)
+nb.insert_cell("below", "markdown")
+local cur = api.nvim_get_current_line()
+check(#nb.layout(buf) == n_before + 1 and cur == "# ", "+ Markdown adds a cell ready for markdown text")
+vim.cmd("undo")
+
 -- toolbar
 local tb = require("uranus.toolbar")
 local bar = tb.render()

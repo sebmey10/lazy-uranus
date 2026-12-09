@@ -33,6 +33,7 @@ an item is done when it is tested.
 - [x] Winbar toolbar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear, kernel picker
 - [x] ▶ / ■ button on every cell, mouse click and `<CR>` on the prompt line
 - [x] Toolbar shrinks to icons on narrow windows
+- [x] VS Code-style `+ Code  + Markdown` bar under the selected cell (click, then type)
 - [x] Kernel status in lualine
 - [x] which-key group, `j` cell textobject (mini.ai)
 
