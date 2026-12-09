@@ -17,8 +17,12 @@ M.defaults = {
   image_max_width = 80,
   -- Terminals without image support draw plots with colored half blocks
   image_blocks = true,
-  -- Gutter drawn in front of output lines
-  output_border = "│ ",
+  -- Google Colab look: each code cell sits in a shaded box with a ▶ button,
+  -- its output right below the box, markdown as plain prose.
+  -- false = the classic Jupyter look (In [n]: rule lines).
+  boxed_cells = true,
+  -- Gutter drawn in front of output lines ("│ " suits boxed_cells = false)
+  output_border = " ",
   -- Format on save. nil = follow LazyVim's autoformat setting (<leader>uf),
   -- true = always (conform / LSP), false = never.
   format_on_save = nil,

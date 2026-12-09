@@ -26,6 +26,9 @@ an item is done when it is tested.
 - [ ] Markdown cell images and `attachment:` images drawn inline (now: label only)
 - [ ] ipywidgets (would need a comm implementation; show a notice for now)
 
+- [x] Google Colab look: boxed code cells, highlighted selected cell, output under the box
+- [ ] Colab-style collapsible outputs / per-cell "hide code" (form view)
+
 ## Controls
 - [x] Winbar toolbar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear, kernel picker
 - [x] ▶ / ■ button on every cell, mouse click and `<CR>` on the prompt line

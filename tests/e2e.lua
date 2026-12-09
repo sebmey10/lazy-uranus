@@ -83,7 +83,7 @@ for _, m in ipairs(ui_marks) do
     header = table.concat(t)
   end
 end
-check(header and header:find("In [1]:", 1, true) and header:find("▶", 1, true), "prompt shows execution count (" .. tostring(header) .. ")")
+check(header and header:find("[1]", 1, true) and header:find("▶", 1, true), "prompt shows execution count (" .. tostring(header) .. ")")
 
 vim.cmd.write()
 local json = vim.fn.json_decode(table.concat(vim.fn.readfile(path), "\n"))

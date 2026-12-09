@@ -35,6 +35,10 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
 - **Open any notebook**: yours, a colleague's, one from GitHub. Outputs, metadata,
   attachments and unknown fields are preserved, and files are written exactly the way
   Jupyter writes them, so git diffs stay clean.
+- **Looks like Google Colab**: each code cell sits in its own shaded box with a ▶ button
+  and its `[n]` count, the selected cell is highlighted, outputs and plots appear right
+  under the box, and markdown cells read as plain, rendered prose. Prefer the classic
+  Jupyter look? Set `boxed_cells = false`.
 - **Press play**: every cell has a ▶ button (click it, or press `<CR>` on the prompt
   line; it turns into ■ to stop a running cell), and the window bar has a toolbar:
   ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear and the
@@ -164,7 +168,8 @@ Defaults are shown below. Pass any of them in `opts`:
     image_max_height = 20,
     image_max_width = 80,
     image_blocks = true,       -- other terminals: draw plots with colored blocks
-    output_border = "│ ",
+    boxed_cells = true,        -- Colab-style boxes (false: classic Jupyter "In [n]:" rules)
+    output_border = " ",       -- gutter before output lines ("│ " suits boxed_cells = false)
     wrap_output = true,        -- wrap long output lines to the window
     format_on_save = nil,      -- nil: follow LazyVim autoformat; true: always; false: never
     toolbar = true,            -- ▶ Run / ⏭ Run all / ■ Stop … in the window bar
@@ -182,7 +187,7 @@ Every highlight group is `default`-linked, so you can restyle with `UranusOutput
 `UranusStderr`, `UranusPromptIn`, `UranusPromptRunning`, `UranusPromptDone`,
 `UranusPromptError`, `UranusRule`, `UranusBorder`, `UranusMarkdown`, `UranusMdH1`…`UranusMdH6`,
 `UranusMdBold`, `UranusMdItalic`, `UranusMdCode`, `UranusMdLink`, `UranusMdQuote`,
-`UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
+`UranusCell`, `UranusCellActive` (code box backgrounds), `UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
 
 Statusline component: `require("uranus").status()`.
 

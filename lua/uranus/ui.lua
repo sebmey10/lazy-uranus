@@ -71,8 +71,33 @@ function M.setup_highlights()
   vim.api.nvim_set_hl(0, "UranusMdStrike", { strikethrough = true, default = true })
   vim.api.nvim_set_hl(0, "UranusRaw", { link = "Comment", default = true })
   -- Markdown prose: normal text colour, not italic comment colour.
+  -- nocombine: the comment syntax underneath must not leak its italic.
   local normal = get_hl("Normal")
-  vim.api.nvim_set_hl(0, "UranusMarkdown", { fg = normal.fg, italic = false, default = true })
+  vim.api.nvim_set_hl(0, "UranusMarkdown", { fg = normal.fg, nocombine = true, default = true })
+  vim.api.nvim_set_hl(0, "UranusMarkdownMarker", { fg = normal.bg, bg = normal.bg, nocombine = true, default = true })
+  -- Code cell box (Colab style): Normal background nudged towards the text colour.
+  local function blend(a, b, t)
+    local function ch(x, sh)
+      return math.floor(x / 2 ^ sh) % 256
+    end
+    local r = {}
+    for _, sh in ipairs({ 16, 8, 0 }) do
+      r[#r + 1] = math.floor(ch(a, sh) * (1 - t) + ch(b, sh) * t + 0.5)
+    end
+    return ("#%02x%02x%02x"):format(r[1], r[2], r[3])
+  end
+  local cell_bg
+  if normal.bg then
+    local fg = normal.fg or (vim.o.background == "dark" and 0xffffff or 0)
+    cell_bg = blend(normal.bg, fg, vim.o.background == "dark" and 0.07 or 0.05)
+  else
+    cell_bg = get_hl("CursorLine").bg or get_hl("ColorColumn").bg
+  end
+  vim.api.nvim_set_hl(0, "UranusCell", { bg = cell_bg, default = true })
+  local active_bg = normal.bg
+      and blend(normal.bg, normal.fg or (vim.o.background == "dark" and 0xffffff or 0), vim.o.background == "dark" and 0.12 or 0.09)
+    or cell_bg
+  vim.api.nvim_set_hl(0, "UranusCellActive", { bg = active_bg, default = true })
   for i, name in ipairs(ansi) do
     local c = vim.g["terminal_color_" .. (i - 1)] or fallback[i]
     local b = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8]

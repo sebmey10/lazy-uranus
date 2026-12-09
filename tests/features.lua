@@ -105,6 +105,19 @@ check(groups.UranusMdQuote, "block quote")
 check(groups.UranusMdBullet, "list bullet")
 check(concealed >= 8, "markdown markers concealed (" .. concealed .. ")")
 
+-- Colab-style boxes: code rows carry the cell panel, the cursor's cell is brighter
+vim.api.nvim_win_set_cursor(0, { 11, 0 }) -- inside the last code cell
+nb.render(buf)
+local panel = {}
+for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+  if m[4].line_hl_group then
+    panel[m[2]] = m[4].line_hl_group
+  end
+end
+check(panel[6] == "UranusCell" and panel[7] == "UranusCell", "code cell rows sit in a shaded box")
+check(panel[9] == "UranusCellActive" and panel[10] == "UranusCellActive", "selected cell box is highlighted")
+check(panel[1] == nil, "markdown cells have no box")
+
 -- toolbar
 local tb = require("uranus.toolbar")
 local bar = tb.render()

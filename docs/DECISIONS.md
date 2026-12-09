@@ -29,3 +29,8 @@ date, decision, why, what it rules out.
    `JPY_PARENT_PID` set: no orphan kernels when Neovim is killed.
 10. **Interactive charts (plotly, vega) are written as standalone HTML** and opened in the
     browser with `<leader>jo`; a terminal cannot run their JavaScript.
+11. **Google Colab is the style guide** (2026-12, asked by the maintainer): code cells
+    are shaded boxes (`line_hl_group` on the prompt row through the last code line, plus
+    a padding virtual line), outputs sit below the box, markdown has no frame, the cell
+    under the cursor is brighter. Box colours are blended from `Normal` so every
+    colorscheme gets them. `boxed_cells = false` keeps the classic Jupyter rules.

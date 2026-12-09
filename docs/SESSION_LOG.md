@@ -3,6 +3,11 @@
 Newest first. One entry per working session: what changed, what was verified, what is
 left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 
+## 2026-12-09 (later)
+- Style follows Google Colab: shaded code boxes, `[n]` + ▶ in the box, selected cell
+  brighter, outputs under the box, markdown unframed and no longer italic (nocombine).
+- Verified with color captures of LazyVim; features suite checks the boxes.
+
 ## 2026-12-09
 - Added: winbar toolbar and ▶/■ cell buttons (mouse + `<CR>`), lualine kernel status,
   plots as truecolor half-blocks, plotly/vega HTML pages, rendered markdown cells and

@@ -181,8 +181,15 @@ local function fmt_time(s)
   return ("%dm%02ds"):format(math.floor(s / 60), math.floor(s % 60))
 end
 
-local function header(c, cs)
-  if c.kind == "markdown" then
+local function cursor_row()
+  return api.nvim_win_get_cursor(0)[1] - 1
+end
+
+local function header(c, cs, width)
+  if c.kind == "markdown" and config.boxed_cells then
+    -- Colab style: markdown is plain prose, the marker row stays quiet
+    return { { string.rep(" ", width or 200), "UranusMarkdownMarker" } }
+  elseif c.kind == "markdown" then
     return { { " Markdown ", "UranusMarkdownLabel" }, { rule, "UranusRule" } }
   elseif c.kind == "raw" then
     return { { " Raw ", "UranusMarkdownLabel" }, { rule, "UranusRule" } }
@@ -199,7 +206,7 @@ local function header(c, cs)
   local busy = state == "queued" or state == "running"
   local chunks = {
     { busy and " ■ " or " ▶ ", busy and "UranusButtonStop" or "UranusButtonRun" },
-    { ("In [%s]: "):format(count), hl },
+    config.boxed_cells and { ("[%s] "):format(count), hl } or { ("In [%s]: "):format(count), hl },
   }
   local status
   if state == "running" then
@@ -216,7 +223,12 @@ local function header(c, cs)
   if status then
     table.insert(chunks, status)
   end
-  table.insert(chunks, { rule, "UranusRule" })
+  if config.boxed_cells then
+    -- pad so the marker text underneath never shows through
+    table.insert(chunks, { string.rep(" ", width or 200), "UranusCell" })
+  else
+    table.insert(chunks, { rule, "UranusRule" })
+  end
   return chunks
 end
 
@@ -299,14 +311,21 @@ local function wrap_chunks(line, width)
   return out
 end
 
-local function output_lines(cs, width)
-  local r = cs.rendered
+local function output_lines(cs, width, active)
+  local out = {}
+  if config.boxed_cells then
+    -- bottom edge of the code box, then a little air before the output
+    table.insert(out, { { string.rep(" ", (width or 80) + 1), active and "UranusCellActive" or "UranusCell" } })
+  end
+  local r = cs and cs.rendered
   if not r or not r.lines or #r.lines == 0 then
-    return nil
+    return #out > 0 and out or nil
+  end
+  if config.boxed_cells then
+    table.insert(out, { { "", "UranusOutput" } })
   end
   local border = config.output_border or ""
   local bw = vim.fn.strdisplaywidth(border)
-  local out = {}
   for _, line in ipairs(r.lines) do
     local chunks = {}
     for _, chunk in ipairs(line) do
@@ -344,17 +363,32 @@ function M.render(buf)
   api.nvim_buf_clear_namespace(buf, ns_ui, 0, -1)
   local width = text_width(buf)
   local seen = {}
+  local active_row = api.nvim_get_current_buf() == buf and cursor_row() or -1
+  st.active = false
   local clen = #st.comment
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
   for _, c in ipairs(layout) do
     local cs = c.id and st.cells[c.id] or nil
     if c.row then
       api.nvim_buf_set_extmark(buf, ns_ui, c.row, 0, {
-        virt_text = header(c, cs),
+        virt_text = header(c, cs, width),
         virt_text_pos = "overlay",
         hl_mode = "combine",
         priority = 200,
       })
+    end
+    if c.kind == "code" and config.boxed_cells then
+      -- the code box: a shaded panel from the prompt row to the last code line
+      local active = active_row >= (c.row or c.first) and active_row <= c.last
+      if active then
+        st.active = c.id or c.first
+      end
+      for r = c.row or c.first, c.anchor do
+        api.nvim_buf_set_extmark(buf, ns_ui, r, 0, {
+          line_hl_group = active and "UranusCellActive" or "UranusCell",
+          priority = 50,
+        })
+      end
     end
     if c.kind ~= "code" then
       local md = {}
@@ -378,8 +412,8 @@ function M.render(buf)
       end
     end
     -- outputs
-    if c.id and cs then
-      local vl = c.kind == "code" and output_lines(cs, width) or nil
+    if c.id and (cs or (c.kind == "code" and config.boxed_cells)) then
+      local vl = c.kind == "code" and output_lines(cs, width, st.active == (c.id or c.first)) or nil
       if vl then
         seen[c.id] = true
         st.out_marks[c.id] = api.nvim_buf_set_extmark(buf, ns_out, c.anchor, 0, {
@@ -387,7 +421,9 @@ function M.render(buf)
           virt_lines = vl,
           priority = 100,
         })
-        draw_images(buf, st, c, cs)
+        if cs then
+          draw_images(buf, st, c, cs)
+        end
       end
     end
   end
@@ -685,10 +721,6 @@ function M.detach(buf)
 end
 
 -- ─────────────────────────── actions ───────────────────────────
-
-local function cursor_row()
-  return api.nvim_win_get_cursor(0)[1] - 1
-end
 
 local function buf_state(buf)
   buf = buf or api.nvim_get_current_buf()
@@ -1130,6 +1162,22 @@ function M.attach(buf)
     end,
     on_reload = function()
       M.schedule_render(buf, 0)
+    end,
+  })
+  -- Colab highlights the selected cell: redraw when the cursor enters another cell
+  api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+    group = group,
+    buffer = buf,
+    callback = function()
+      local st = M.bufs[buf]
+      if not st or not config.boxed_cells then
+        return
+      end
+      local c = M.cell_at(buf, cursor_row())
+      local key = c and (c.id or c.first) or false
+      if key ~= st.active then
+        M.schedule_render(buf, 0)
+      end
     end,
   })
   api.nvim_create_autocmd("BufWinEnter", {
