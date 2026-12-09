@@ -51,13 +51,35 @@ Defined in `.claude/agents/`, all on a small model:
 Other agent tools: mirror the same split (small model for the three roles above, large
 model for planning and implementation).
 
+## Session protocol (work that survives across sessions)
+
+Agents forget everything between sessions; the repository must not. Every session:
+
+1. **Start** — read `docs/STATUS.md` (printed automatically by the SessionStart hook in
+   `.claude/settings.json`), the top entry of `docs/SESSION_LOG.md`, and the unchecked
+   items of `docs/ROADMAP.md`. In Claude Code, `/resume` does this.
+2. **Work** — one roadmap item at a time; commit when it is tested. Record any
+   non-obvious choice in `docs/DECISIONS.md` as you make it, and keep
+   `docs/PROTOCOL.md` in step with any RPC change.
+3. **Stop** — before the session ends (or the context fills up): tick the roadmap,
+   add a session-log entry, rewrite STATUS.md, commit and push. In Claude Code,
+   `/handoff` does this. Never leave finished work only in the conversation.
+
+| File | Holds | Size |
+|---|---|---|
+| `docs/STATUS.md` | where things stand, what is next | ≤ 40 lines |
+| `docs/ROADMAP.md` | the checklist of everything planned and done | grows |
+| `docs/SESSION_LOG.md` | one short entry per session, newest first | grows |
+| `docs/DECISIONS.md` | why things are the way they are | grows |
+| `docs/PROTOCOL.md` | engine ↔ Neovim RPC spec | kept exact |
+
 ## Project map (so nobody has to crawl it)
 
 - `src/main.rs` — engine entry: JSON-lines RPC with Neovim, notebook/kernel state, iopub handling.
 - `src/kernel/` — `wire.rs` (Jupyter wire protocol + HMAC), `spec.rs` (kernelspec / venv discovery), `mod.rs` (launch, ZeroMQ channels, interrupt, shutdown).
 - `src/notebook.rs` — lossless `.ipynb` load/save and the percent-format buffer conversion.
-- `src/render.rs` — outputs → styled virtual lines (ANSI, `\r`, images, HTML).
-- `lua/uranus/` — Neovim side: `notebook.lua` (buffer, cells, rendering, actions), `rpc.lua`, `install.lua`, `keys.lua`, `ui.lua`, `health.lua`, `config.lua`.
+- `src/render.rs` — outputs → styled virtual lines (ANSI, `\r`, images as half-blocks, markdown, plotly/vega/HTML pages).
+- `lua/uranus/` — Neovim side: `notebook.lua` (buffer, cells, rendering, actions, disk reload), `markdown.lua` (rendered markdown cells), `toolbar.lua` (winbar buttons, mouse, lualine), `lsp.lua` (IPython diagnostics filter, format on save), `rpc.lua`, `install.lua`, `keys.lua`, `ui.lua` (highlights, image support), `health.lua`, `config.lua`.
 - `plugin/uranus.lua` — autocmds (`BufReadCmd`/`BufWriteCmd *.ipynb`) and `:Uranus`.
 - `lazy.lua`, `build.lua` — lazy.nvim spec and install hook.
 - `tests/*.lua` — headless Neovim end-to-end tests against a real ipykernel.
@@ -69,6 +91,7 @@ cargo fmt --check && cargo clippy --release -- -D warnings && cargo test --relea
 cargo build --release
 nvim --headless -u NONE -c "luafile tests/e2e.lua"
 nvim --headless -u NONE -c "luafile tests/kernel_ops.lua"
+nvim --headless -u NONE -c "luafile tests/features.lua"
 ```
 
 The Lua tests need `python3 -m pip install ipykernel matplotlib`. Hand these runs to the

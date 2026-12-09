@@ -35,22 +35,36 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
 - **Open any notebook**: yours, a colleague's, one from GitHub. Outputs, metadata,
   attachments and unknown fields are preserved, and files are written exactly the way
   Jupyter writes them, so git diffs stay clean.
+- **Press play**: every cell has a ▶ button (click it, or press `<CR>` on the prompt
+  line; it turns into ■ to stop a running cell), and the window bar has a toolbar:
+  ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear and the
+  kernel picker. It shrinks to icons in narrow windows. Kernel status also shows in lualine.
 - **Run like Jupyter**: `Shift-Enter` runs a cell and moves on. You also get run all,
   run above or below, interrupt, restart, and restart & run all, with `In [n]` prompts, `*` while
   queued or running, ✓/✗ with timing, and skipped cells after an error.
 - **Full output support**: streaming stdout/stderr, `\r` progress bars (tqdm), coloured
   tracebacks, `Out[n]` results, `display()` / `update_display`, `clear_output`,
-  `input()` / `getpass()`, `?obj` help, rich HTML (opens in the browser), and
-  **plots and images inline** (via snacks.nvim on kitty, ghostty or wezterm, and in your image viewer
-  elsewhere).
+  `input()` / `getpass()`, `?obj` help, rich HTML (opens in the browser), and styled
+  `Markdown()` outputs.
+- **Graphs**: matplotlib, seaborn, plotnine, PIL and any PNG/JPEG/GIF output show
+  **inline**: as real images through snacks.nvim on kitty, ghostty or wezterm, and as
+  truecolor block graphics on every other terminal. Interactive plotly, altair/vega and
+  HTML outputs are saved as standalone pages that `<leader>jo` opens in your browser.
 - **Real editing**: the buffer uses your kernel's language (`python`, `julia`, `r`, …),
-  so LSP, Treesitter, completion, snippets and formatting all work. Markdown cells read
-  like prose.
+  so LSP, Treesitter, completion, snippets and formatting all work. IPython syntax
+  (`%magic`, `!cmd`, `obj?`, top-level `await`, a bare expression at the end of a cell)
+  doesn't produce false LSP errors, and LazyVim's autoformat runs on save.
+- **Rendered markdown cells**: headings, **bold**, *italic*, `code`, links, bullet and
+  task lists, quotes, rules, fenced code and math are shown rendered; the raw markdown
+  comes back on the line you're editing.
 - **Cell operations**: insert above or below, delete, split, merge, move, change type
   (code / markdown), `]j` / `[j` motions and `ij` / `aj` text objects.
 - **Kernels just work**: the plugin finds your project's `.venv` / `venv` / `$VIRTUAL_ENV` /
   conda env automatically, plus every installed Jupyter kernel (Python, Julia, R, …).
 - **New notebooks**: use `<leader>jN` or `:Uranus new`.
+- **Plays well with others**: if the file changes on disk (git checkout, Jupyter in a
+  browser) the notebook reloads, or warns you if you have unsaved edits. Sessions
+  (persistence.nvim) restore notebooks.
 - **Cleans up after itself**: kernels stop when you close the notebook or quit Neovim,
   even if Neovim crashes.
 
@@ -88,6 +102,7 @@ These are buffer-local in notebooks, under `<leader>j` by default, and mirror Ju
 |-----|--------|
 | `Shift-Enter` | Run cell and go to the next one (creates one at the end) |
 | `Ctrl-Enter` | Run cell |
+| `Enter` on a cell's `▶ In [ ]` line, or a click on ▶ | Run that cell (■ stops it) |
 | `<leader>jr` / `jn` | Run cell / run and advance |
 | `<leader>jR` | Run all |
 | `<leader>ju` / `je` | Run all above / run cell and everything below |
@@ -148,8 +163,13 @@ Defaults are shown below. Pass any of them in `opts`:
     images = true,             -- inline images with snacks.nvim when supported
     image_max_height = 20,
     image_max_width = 80,
+    image_blocks = true,       -- other terminals: draw plots with colored blocks
     output_border = "│ ",
-    format_on_save = false,    -- run LazyVim autoformat on notebook save
+    wrap_output = true,        -- wrap long output lines to the window
+    format_on_save = nil,      -- nil: follow LazyVim autoformat; true: always; false: never
+    toolbar = true,            -- ▶ Run / ⏭ Run all / ■ Stop … in the window bar
+    mouse = true,              -- click a cell's ▶ to run it
+    statusline = true,         -- kernel status in lualine
     conceal_markdown = true,   -- hide the "# " of markdown cells
     auto_install = true,       -- fetch/build the engine if missing
     shutdown_on_close = true,  -- stop the kernel when the buffer is deleted
@@ -160,7 +180,9 @@ Defaults are shown below. Pass any of them in `opts`:
 
 Every highlight group is `default`-linked, so you can restyle with `UranusOutput`, `UranusError`,
 `UranusStderr`, `UranusPromptIn`, `UranusPromptRunning`, `UranusPromptDone`,
-`UranusPromptError`, `UranusRule`, `UranusBorder`, `UranusMarkdown`, `UranusMdHeading`.
+`UranusPromptError`, `UranusRule`, `UranusBorder`, `UranusMarkdown`, `UranusMdH1`…`UranusMdH6`,
+`UranusMdBold`, `UranusMdItalic`, `UranusMdCode`, `UranusMdLink`, `UranusMdQuote`,
+`UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
 
 Statusline component: `require("uranus").status()`.
 
@@ -190,8 +212,12 @@ BufWriteCmd ── save ───────────────▶  atomic
   `:Uranus install-kernel`. Then check `:checkhealth uranus` or run `uranus --kernels`.
 - **Wrong Python / packages missing**: use `<leader>jk` to pick the kernel. A `.venv`
   next to (or above) the notebook is preferred automatically.
-- **Plots don't show inline**: your terminal needs the kitty graphics protocol (kitty,
-  ghostty, wezterm). Otherwise use `<leader>jo` to open the plot in your viewer.
+- **Plots look blocky**: that's the fallback for terminals without the kitty graphics
+  protocol. Use kitty, ghostty or wezterm for real images, or `<leader>jo` to open the
+  plot in your viewer. Block graphics need `termguicolors` (on in LazyVim).
+- **plotly shows a placeholder**: interactive charts open in the browser with
+  `<leader>jo`. For an inline static picture, use `fig.show("png")` or set
+  `plotly.io.renderers.default = "png"` (needs `kaleido`).
 - **Engine missing / outdated**: run `:Lazy build lazy-uranus` (or `:Uranus build`).
 - **ipywidgets** render as their text fallback. Interactive widgets need a browser.
 
@@ -201,6 +227,7 @@ BufWriteCmd ── save ───────────────▶  atomic
 cargo test --release && cargo build --release
 nvim --headless -u NONE -c "luafile tests/e2e.lua"        # needs: pip install ipykernel
 nvim --headless -u NONE -c "luafile tests/kernel_ops.lua" # needs: pip install matplotlib
+nvim --headless -u NONE -c "luafile tests/features.lua"
 ```
 
 To publish prebuilt engines, push a tag that matches the version in `Cargo.toml`
@@ -208,7 +235,11 @@ To publish prebuilt engines, push a tag that matches the version in `Cargo.toml`
 Windows binaries, and the plugin downloads them on install.
 
 For AI-assisted development, follow [AGENTS.md](AGENTS.md): small agents do the research and reading,
-and the large model plans and implements.
+and the large model plans and implements. Work carries over between sessions through
+[`docs/STATUS.md`](docs/STATUS.md), [`docs/ROADMAP.md`](docs/ROADMAP.md),
+[`docs/SESSION_LOG.md`](docs/SESSION_LOG.md), [`docs/DECISIONS.md`](docs/DECISIONS.md) and
+[`docs/PROTOCOL.md`](docs/PROTOCOL.md); in Claude Code, `/resume` and `/handoff` read and
+update them.
 
 ## License
 

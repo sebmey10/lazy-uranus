@@ -1,0 +1,47 @@
+# Roadmap
+
+Tick items as they land (`[x]`), add new ones where they belong. Keep it honest:
+an item is done when it is tested.
+
+## Core
+- [x] Open / create / save `.ipynb` losslessly (Jupyter-style JSON)
+- [x] Kernel discovery: kernelspecs, project `.venv`/`venv`, `$VIRTUAL_ENV`, conda
+- [x] Run cell / run all / above / below / run and advance, queueing
+- [x] Interrupt, restart, restart & run all, change kernel
+- [x] `input()` prompts (stdin channel), password prompts
+- [x] Inspect (`K`-style) and completion from the kernel
+- [x] Export to percent script
+- [x] No orphan kernels on quit or crash
+- [x] Reload when the file changes on disk (unmodified buffer), warn otherwise
+
+## Display
+- [x] Text, ANSI colors, `\r` progress bars, tracebacks
+- [x] Long output truncated (head + tail), full output in a float (`<leader>jo`)
+- [x] Output wraps to the window, re-wraps on resize
+- [x] Images inline with snacks.nvim (kitty / ghostty / wezterm)
+- [x] Images as colored half-blocks on other truecolor terminals
+- [x] SVG / HTML / plotly / vega(-lite) → opened in the browser
+- [x] `text/markdown` outputs styled
+- [x] Markdown cells rendered: headings, bold, italic, code, links, lists, tasks, quotes, rules, fences, math
+- [ ] Markdown cell images and `attachment:` images drawn inline (now: label only)
+- [ ] ipywidgets (would need a comm implementation; show a notice for now)
+
+## Controls
+- [x] Winbar toolbar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear, kernel picker
+- [x] ▶ / ■ button on every cell, mouse click and `<CR>` on the prompt line
+- [x] Toolbar shrinks to icons on narrow windows
+- [x] Kernel status in lualine
+- [x] which-key group, `j` cell textobject (mini.ai)
+
+## LazyVim
+- [x] LSP (basedpyright/pyright, ruff) attaches; IPython-syntax false positives filtered
+- [x] Autoformat on save follows LazyVim (`vim.g.autoformat`, `<leader>uf`)
+- [x] Errors from other plugins' autocmds don't break opening a notebook
+- [x] persistence.nvim / `:mksession` restore reopens notebooks attached
+- [ ] Verify treesitter highlighting with the Python parser installed (buffer filetype is `python`, which LazyVim's treesitter hook keys on; the test environment had no parser)
+- [ ] Verify snacks bigfile behaviour on very large notebooks
+
+## Release
+- [x] CI: fmt, clippy, unit tests, headless Lua suites on stable + nightly
+- [x] Release workflow: prebuilt binaries for Linux/macOS/Windows
+- [ ] First tagged release `v0.1.0` (needs the maintainer to push the tag)

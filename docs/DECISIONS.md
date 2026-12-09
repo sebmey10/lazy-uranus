@@ -1,0 +1,31 @@
+# Decisions
+
+Short records of choices that are not obvious from the code. Add new ones at the end:
+date, decision, why, what it rules out.
+
+1. **2026-12 — Rust engine as a separate process, JSON lines over stdio.** Kernels,
+   ZeroMQ, HMAC, output rendering and nbformat all live in Rust so Neovim never blocks.
+   stdio JSON is trivial to debug (`echo '{"id":1,"method":"hello"}' | bin/uranus`).
+2. **Pure-Rust `zeromq` crate, no libzmq.** Single static binary, prebuilt per platform,
+   nothing to install besides the kernel itself.
+3. **Percent format (`# %%`) in the buffer.** Notebooks become an ordinary Python buffer,
+   so LSP (basedpyright/pyright, ruff), treesitter, formatters, motions and LazyVim's
+   whole Python setup work unchanged. Markdown cells are commented lines.
+4. **Cell ids ride on extmarks** (`invalidate` on 0.10+), so moving or editing cells keeps
+   their ids and outputs; saves are lossless (unknown metadata kept, Jupyter key order
+   and 1-space indent).
+5. **Outputs are virtual lines**, never buffer text: undo, LSP and formatting never see
+   them. Images use snacks.nvim (kitty protocol) when available, else colored
+   half-blocks rendered by the engine.
+6. **`buftype` stays normal** (no `acwrite`): Neovim 0.11's `vim.lsp.enable` only
+   attaches to `buftype == ""` buffers. BufReadPre/BufReadPost/BufWritePost are fired by
+   hand because BufReadCmd/BufWriteCmd suppress them, and LazyVim hangs LSP loading on
+   them.
+7. **IPython syntax diagnostics are filtered** (`lua/uranus/lsp.lua`) rather than
+   rewriting the buffer for the LSP: simpler, and real errors are never hidden.
+8. **Cells finish on reply + idle** (see PROTOCOL.md): earlier versions lost the last
+   outputs of fast cells.
+9. **Kernels run in their own process group**, killed as a group on exit, with
+   `JPY_PARENT_PID` set: no orphan kernels when Neovim is killed.
+10. **Interactive charts (plotly, vega) are written as standalone HTML** and opened in the
+    browser with `<leader>jo`; a terminal cannot run their JavaScript.

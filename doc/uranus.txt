@@ -25,6 +25,19 @@ cell, prompts show `In [n]:`. `:w` writes a regular .ipynb with outputs.
 
 Type a line `# %%` to start a new code cell, `# %% [markdown]` for markdown.
 
+Buttons: each code cell's prompt shows ▶ (■ while it runs). Click it, or press
+<CR> on that line, to run (or stop) the cell. The window bar holds a toolbar:
+▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear,
+and the kernel (click to change it).
+
+Graphs: PNG/JPEG/GIF outputs (matplotlib, seaborn, ...) show inline, as real
+images via snacks.nvim on kitty/ghostty/wezterm, or as colored blocks on other
+terminals. plotly, vega/altair and HTML outputs open in the browser with
+<leader>jo.
+
+Markdown cells are shown rendered (headings, emphasis, code, links, lists,
+quotes); the raw text comes back on the cursor line.
+
 ==============================================================================
 2. KEYMAPS                                                    *uranus-keymaps*
 
@@ -69,11 +82,16 @@ Buffer-local in notebooks (prefix configurable, default <leader>j):
       keys = true,
       prefix = "<leader>j",
       max_output_lines = 40,
-      images = true,
+      images = true,          -- snacks.nvim images (kitty, ghostty, wezterm)
       image_max_height = 20,
       image_max_width = 80,
+      image_blocks = true,    -- other terminals: plots as colored blocks
       output_border = "│ ",
-      format_on_save = false,
+      wrap_output = true,
+      format_on_save = nil,   -- nil = follow LazyVim autoformat
+      toolbar = true,         -- clickable winbar: Run, Run all, Stop, ...
+      mouse = true,           -- click a cell's ▶ to run it
+      statusline = true,      -- kernel status in lualine
       conceal_markdown = true,
       auto_install = true,
       shutdown_on_close = true,

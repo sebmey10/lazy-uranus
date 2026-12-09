@@ -1,0 +1,22 @@
+# Session log
+
+Newest first. One entry per working session: what changed, what was verified, what is
+left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
+
+## 2026-12-09
+- Added: winbar toolbar and ▶/■ cell buttons (mouse + `<CR>`), lualine kernel status,
+  plots as truecolor half-blocks, plotly/vega HTML pages, rendered markdown cells and
+  `text/markdown` outputs, LSP diagnostics filter for IPython syntax, LazyVim
+  autoformat, reload on external change, BufWritePost for linters, engine version
+  warning, output throttling.
+- Fixed: last outputs of fast cells lost (execute_reply racing iopub; cells now finish
+  on reply + idle), LSP not attaching in LazyVim (`buftype=acwrite`, missing
+  BufReadPre/Post), orphan kernels after quitting, italic after bold not rendered,
+  toolbar cut off on narrow windows, other plugins' autocmd errors aborting the open.
+- Verified: in a LazyVim starter on Neovim 0.11 (basedpyright + ruff, lualine, clicks
+  via SGR mouse events) and the headless suites on 0.9.5 / 0.11.5.
+- Left: see ROADMAP unchecked items.
+
+## 2026-12 (first session)
+- Initial engine (wire protocol, kernels, nbformat, rendering) and Lua plugin, CI,
+  release workflow, agent docs.
