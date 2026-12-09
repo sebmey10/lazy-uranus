@@ -531,6 +531,56 @@ local function apply_open(buf, res)
   st.kernel = { state = res.kernel_state or "off", display_name = res.kernel }
 end
 
+--- Remember the file's on-disk stamp, to notice changes made by other programs.
+local function stamp(buf, path)
+  local st = M.bufs[buf]
+  local stat = st and uv.fs_stat(path)
+  if st then
+    st.disk = stat and (stat.mtime.sec .. "." .. stat.mtime.nsec .. ":" .. stat.size) or nil
+  end
+end
+M.stamp = stamp
+
+--- Reload the notebook if another program changed the file (git checkout,
+--- Jupyter in a browser, ...). Called on FocusGained / BufEnter / :checktime.
+function M.check_disk(buf)
+  local st = M.bufs[buf]
+  if not st or not st.disk then
+    return
+  end
+  local path = api.nvim_buf_get_name(buf)
+  local stat = uv.fs_stat(path)
+  if not stat then
+    return
+  end
+  local now_stamp = stat.mtime.sec .. "." .. stat.mtime.nsec .. ":" .. stat.size
+  if now_stamp == st.disk then
+    return
+  end
+  st.disk = now_stamp
+  if vim.bo[buf].modified then
+    vim.notify(
+      "lazy-uranus: " .. vim.fn.fnamemodify(path, ":~:.") .. " changed on disk; you have unsaved edits (:e! to load the disk version, :w to keep yours)",
+      vim.log.levels.WARN
+    )
+  else
+    local view = api.nvim_get_current_buf() == buf and vim.fn.winsaveview() or nil
+    M.read(buf, path)
+    if view then
+      vim.fn.winrestview(view)
+    end
+    vim.notify("lazy-uranus: reloaded " .. vim.fn.fnamemodify(path, ":~:.") .. " (changed on disk)", vim.log.levels.INFO)
+  end
+end
+
+--- Run autocommands of other plugins without letting their errors break us.
+local function fire(event, buf)
+  local ok, e = pcall(api.nvim_exec_autocmds, event, { buffer = buf, modeline = false })
+  if not ok then
+    vim.notify(("lazy-uranus: a %s autocommand failed: %s"):format(event, e), vim.log.levels.WARN)
+  end
+end
+
 function M.read(buf, path)
   path = vim.fn.fnamemodify(path, ":p")
   if not rpc.start() then
@@ -539,7 +589,7 @@ function M.read(buf, path)
   end
   -- Reproduce the normal read sequence (BufReadPre … BufReadPost) that a BufReadCmd
   -- suppresses: LazyVim loads nvim-lspconfig on BufReadPre.
-  api.nvim_exec_autocmds("BufReadPre", { buffer = buf, modeline = false })
+  fire("BufReadPre", buf)
   local res, err = rpc.request_sync("open", { path = path, reload = true }, 30000)
   if not res then
     vim.notify("lazy-uranus: cannot open notebook: " .. tostring(err), vim.log.levels.ERROR)
@@ -572,10 +622,11 @@ function M.read(buf, path)
   -- A BufReadCmd replaces the normal read, so BufReadPost never fires on its own.
   -- Fire it: filetype detection, LazyVim's "LazyFile" plugins (LSP, gitsigns, ...),
   -- last-cursor-position and friends all hang off it.
-  api.nvim_exec_autocmds("BufReadPost", { buffer = buf, modeline = false })
+  fire("BufReadPost", buf)
   if api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= res.filetype then
     vim.bo[buf].filetype = res.filetype
   end
+  stamp(buf, path)
   M.render(buf)
 end
 
@@ -607,7 +658,10 @@ function M.write(buf, path)
   end
   if path == vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p") then
     vim.bo[buf].modified = false
+    stamp(buf, path)
   end
+  -- linters, gitsigns, ... run on BufWritePost (a BufWriteCmd skips it)
+  fire("BufWritePost", buf)
   api.nvim_echo({ { ('"%s" written'):format(vim.fn.fnamemodify(path, ":~:.")) } }, false, {})
 end
 

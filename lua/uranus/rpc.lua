@@ -95,6 +95,17 @@ function M.start()
   M.request("configure", { max_lines = cfg.max_output_lines, blocks = require("uranus.ui").blocks_option() })
   M.request("hello", {}, function(_, res)
     M.version = res and res.version
+    local want = require("uranus.install").version()
+    if M.version and want and M.version ~= want and not M._warned then
+      M._warned = true
+      vim.notify(
+        ("lazy-uranus: engine v%s does not match the plugin (v%s). Run :Uranus build (or :Lazy build lazy-uranus)."):format(
+          M.version,
+          want
+        ),
+        vim.log.levels.WARN
+      )
+    end
   end)
   return true
 end

@@ -78,6 +78,17 @@ vim.api.nvim_create_autocmd("ColorScheme", {
   end,
 })
 
+-- Notice changes other programs make to open notebooks (LazyVim runs
+-- :checktime on focus, but a BufReadCmd buffer is not tracked by Vim itself).
+vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold", "FileChangedShellPost" }, {
+  group = group,
+  callback = function(ev)
+    if package.loaded["uranus.notebook"] and require("uranus.notebook").bufs[ev.buf] then
+      require("uranus.notebook").check_disk(ev.buf)
+    end
+  end,
+})
+
 -- Output wraps to the window width: redraw when it changes.
 vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, {
   group = group,
