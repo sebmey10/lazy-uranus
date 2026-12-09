@@ -68,20 +68,29 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
   comes back on the line you're editing.
 - **Cell operations**: insert above or below, delete, split, merge, move, change type
   (code / markdown), `]j` / `[j` motions and `ij` / `aj` text objects.
-- **Kernels just work**: the plugin finds your project's `.venv` / `venv` / `$VIRTUAL_ENV` /
-  conda env automatically, plus every installed Jupyter kernel (Python, Julia, R, …).
+- **Kernels just work, no setup**: there is no kernel to pick. The plugin uses your
+  project's `.venv` / `venv` / `$VIRTUAL_ENV` / conda env, and gets it ready the first
+  time you run a cell: a venv without `ipykernel` gets it installed, a uv project with no
+  venv yet gets `uv sync`, and with no Python kernel anywhere it creates its own
+  environment (ipykernel, numpy, pandas, matplotlib). Other installed Jupyter kernels
+  (Julia, R, …) are found too. See [How the kernel is chosen](#how-the-kernel-is-chosen).
+- **GPU aware**: an NVIDIA GPU (or Apple silicon) is detected and shown in the status
+  line. TensorFlow and JAX take GPU memory as they need it instead of grabbing it all,
+  and `!uv pip install torch` in a cell picks the build that matches your GPU.
 - **New notebooks**: use `<leader>jN` or `:Uranus new`.
 - **Plays well with others**: if the file changes on disk (git checkout, Jupyter in a
   browser) the notebook reloads, or warns you if you have unsaved edits. Sessions
   (persistence.nvim) restore notebooks.
-- **Cleans up after itself**: kernels stop when you close the notebook or quit Neovim,
-  even if Neovim crashes.
+- **Uses only what it needs**: nothing starts until you run a cell. Kernels stop when
+  you close the notebook or quit Neovim, even if Neovim crashes, and anything a kernel
+  started (DataLoader workers, subprocesses) goes with it, so GPU memory is freed.
 
 ## Requirements
 
 - Neovim **0.10+** (LazyVim)
-- A Jupyter kernel. For Python, `ipykernel` in your project or on your PATH:
-  `uv add --dev ipykernel` or `pip install ipykernel`, or simply run `:Uranus install-kernel`.
+- For Python: nothing. [uv](https://docs.astral.sh/uv/) or Python 3 on your PATH is
+  enough, and the kernel is set up for you on first run (uv can even download Python).
+  Other languages need their Jupyter kernel installed (IJulia, IRkernel, …).
 - Optional: [snacks.nvim](https://github.com/folke/snacks.nvim) (already in LazyVim) and
   a terminal with the kitty graphics protocol, for inline plots.
 
@@ -102,6 +111,23 @@ lualine and a `<leader>j` group to which-key.
 Then open a notebook: `nvim analysis.ipynb`.
 
 > Run `:checkhealth uranus` if anything looks off.
+
+## How the kernel is chosen
+
+For a Python notebook, the first run picks, in this order:
+
+1. **Your project's environment**: `$VIRTUAL_ENV`, or a `.venv` / `venv` next to the
+   notebook or in a folder above it, or the active conda env. If it doesn't have
+   `ipykernel` yet, it's installed into it (`uv pip install`, or `pip` without uv).
+2. **A uv project with no venv yet** (`pyproject.toml` + `uv.lock`): `uv sync` creates
+   the venv, then step 1.
+3. **Any installed Python kernel** (kernelspecs, or a `python3` on PATH with ipykernel).
+4. **Its own environment** in `~/.local/share/lazy-uranus/python`, created once with
+   ipykernel, numpy, pandas and matplotlib.
+
+These one-time steps show a notification, and the cell runs as soon as they finish.
+A kernel you pick yourself with `<leader>jk` is always used as is. Set
+`auto_kernel = false` if the plugin should never install anything.
 
 ## Keymaps
 
@@ -183,6 +209,7 @@ Defaults are shown below. Pass any of them in `opts`:
     statusline = true,         -- kernel status in lualine
     conceal_markdown = true,   -- hide the "# " of markdown cells
     auto_install = true,       -- fetch/build the engine if missing
+    auto_kernel = true,        -- set up a Python kernel by itself (see "How the kernel is chosen")
     shutdown_on_close = true,  -- stop the kernel when the buffer is deleted
     binary = nil,              -- custom path to the `uranus` engine
   },
@@ -220,10 +247,15 @@ BufWriteCmd ── save ───────────────▶  atomic
 
 ## Troubleshooting
 
-- **"No Jupyter kernel found"**: install `ipykernel` in your project venv or run
-  `:Uranus install-kernel`. Then check `:checkhealth uranus` or run `uranus --kernels`.
-- **Wrong Python / packages missing**: use `<leader>jk` to pick the kernel. A `.venv`
-  next to (or above) the notebook is preferred automatically.
+- **"No Jupyter kernel found"**: with `auto_kernel = false`, install `ipykernel` in your
+  project venv or run `:Uranus install-kernel`. If the automatic setup failed, the error
+  says which command failed and why (often no network). `:checkhealth uranus` and
+  `uranus --kernels` show what was found.
+- **Wrong Python / packages missing**: a `.venv` next to (or above) the notebook is
+  used automatically; create one there (`uv venv`, `uv sync`) and restart the kernel,
+  or pick one with `<leader>jk`.
+- **GPU not shown**: the plugin asks `nvidia-smi`; if that isn't on your PATH, the GPU
+  still works, it just isn't shown. `uranus --gpu` prints what was detected.
 - **Plots look blocky**: that's the fallback for terminals without the kitty graphics
   protocol. Use kitty, ghostty or wezterm for real images, or `<leader>jo` to open the
   plot in your viewer. Block graphics need `termguicolors` (on in LazyVim).
@@ -240,6 +272,7 @@ cargo test --release && cargo build --release
 nvim --headless -u NONE -c "luafile tests/e2e.lua"        # needs: pip install ipykernel
 nvim --headless -u NONE -c "luafile tests/kernel_ops.lua" # needs: pip install matplotlib
 nvim --headless -u NONE -c "luafile tests/features.lua"
+nvim --headless -u NONE -c "luafile tests/auto_env.lua"   # needs: uv and network
 ```
 
 To publish prebuilt engines, push a tag that matches the version in `Cargo.toml`

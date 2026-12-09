@@ -3,6 +3,17 @@
 Newest first. One entry per working session: what changed, what was verified, what is
 left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 
+## 2026-12-09 (zero setup)
+- Kernels need no setup: ipykernel is installed into a bare project venv, uv projects
+  without a venv are synced, and with no Python kernel at all the engine creates its
+  own env (ipykernel, numpy, pandas, matplotlib). Progress shows as `preparing`.
+- GPU detected (nvidia-smi / Apple silicon), shown in the status line and health;
+  TF/JAX grow GPU memory as needed, `UV_TORCH_BACKEND=auto` for torch installs.
+- Kernel process groups are killed on close and restart, so children don't linger.
+- Fixed: rendering a notebook hidden behind another buffer crashed (no window width).
+- New suite `tests/auto_env.lua` (uv + network, fake nvidia-smi) covers all of it; the
+  other three suites still pass. Not tried on a real GPU, macOS or Windows.
+
 ## 2026-12-09 (outlined boxes)
 - Code cells drawn as rounded outlines with a left ▶ column (whole column clickable,
   ■ while running), outputs aligned with the code, per the maintainer's sketch.

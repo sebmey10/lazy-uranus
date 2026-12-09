@@ -92,7 +92,11 @@ function M.start()
   end
   job = id
   local cfg = require("uranus.config")
-  M.request("configure", { max_lines = cfg.max_output_lines, blocks = require("uranus.ui").blocks_option() })
+  M.request("configure", {
+    max_lines = cfg.max_output_lines,
+    blocks = require("uranus.ui").blocks_option(),
+    auto_kernel = cfg.auto_kernel,
+  })
   M.request("hello", {}, function(_, res)
     M.version = res and res.version
     local want = require("uranus.install").version()
