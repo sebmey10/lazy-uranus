@@ -34,20 +34,36 @@ function M.render()
   if not nb.bufs[buf] then
     return ""
   end
-  local parts = {}
-  for _, a in ipairs(M.actions) do
-    if a.id ~= 8 then
-      table.insert(parts, ("%%#%s#%%%d@UranusClick@ %s %s %%X"):format(a.hl, a.id, a.icon, a.label))
-    end
-  end
   local k = nb.bufs[buf].kernel or {}
-  local status = esc(nb.status(buf))
+  local status = nb.status(buf)
   local khl = (k.state == "busy" and "UranusPromptRunning")
     or ((k.state == "dead" or k.state == "missing") and "UranusPromptError")
     or "UranusButtonKernel"
-  return table.concat(parts, "%#UranusToolbar# ")
-    .. "%#UranusToolbar#%="
-    .. ("%%#%s#%%8@UranusClick@ %s %%X"):format(khl, status)
+  local width = api.nvim_win_get_width(win)
+  -- Pick the richest layout that fits: labels, then icons only, then a short status.
+  local function build(labels, short)
+    local parts, used = {}, 0
+    for _, a in ipairs(M.actions) do
+      if a.id ~= 8 then
+        local text = labels and (" %s %s "):format(a.icon, a.label) or (" %s "):format(a.icon)
+        used = used + vim.fn.strdisplaywidth(text) + 1
+        table.insert(parts, ("%%#%s#%%%d@UranusClick@%s%%X"):format(a.hl, a.id, esc(text)))
+      end
+    end
+    local st = short and (k.state or "") or status
+    used = used + vim.fn.strdisplaywidth(st) + 2
+    local bar = table.concat(parts, "%#UranusToolbar# ")
+      .. "%#UranusToolbar#%="
+      .. ("%%#%s#%%8@UranusClick@ %s %%X"):format(khl, esc(st))
+    return bar, used
+  end
+  for _, v in ipairs({ { true, false }, { false, false }, { false, true } }) do
+    local bar, used = build(v[1], v[2])
+    if used <= width then
+      return bar
+    end
+  end
+  return (build(false, true))
 end
 
 function M.click(minwid)

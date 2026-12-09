@@ -92,7 +92,7 @@ function M.start()
   end
   job = id
   local cfg = require("uranus.config")
-  M.request("configure", { max_lines = cfg.max_output_lines })
+  M.request("configure", { max_lines = cfg.max_output_lines, blocks = require("uranus.ui").blocks_option() })
   M.request("hello", {}, function(_, res)
     M.version = res and res.version
   end)

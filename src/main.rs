@@ -59,6 +59,34 @@ struct Doc {
     kernel: KernelSlot,
     /// msg_id -> cell id for running executions
     running: HashMap<String, String>,
+    /// msg_id -> final state, for executions whose execute_reply arrived but
+    /// whose iopub `idle` has not yet (late outputs still belong to the cell)
+    replied: HashMap<String, &'static str>,
+    /// msg_ids whose iopub `idle` arrived before their execute_reply
+    idled: Vec<String>,
+}
+
+/// An execution is over once both its execute_reply (shell) and its
+/// `status: idle` (iopub) arrived: the two sockets are not ordered.
+fn finish_execution(st: &mut State, out: &Out, nb_id: &str, msg_id: &str, state: &str) {
+    let Some(doc) = st.docs.get_mut(nb_id) else {
+        return;
+    };
+    doc.replied.remove(msg_id);
+    doc.idled.retain(|m| m != msg_id);
+    let Some(cid) = doc.running.remove(msg_id) else {
+        return;
+    };
+    if let Some(c) = doc.nb.cell_mut(&cid) {
+        c.extra.remove("_uranus_clear_wait");
+    }
+    let idle = doc.running.is_empty() && doc.kernel.queue.is_empty();
+    st.dirty.retain(|(n, c)| !(n == nb_id && c == &cid));
+    out.event("cell", cell_payload(st, nb_id, &cid, state));
+    if idle {
+        let doc = st.docs.get(nb_id).unwrap();
+        out.event("kernel", kernel_payload(nb_id, doc, "idle"));
+    }
 }
 
 struct State {
@@ -298,6 +326,8 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
         KernelEventKind::Died(why) => {
             doc.kernel.state = KState::Dead;
             doc.kernel.conn = None;
+            doc.replied.clear();
+            doc.idled.clear();
             let running: Vec<String> = doc.running.drain().map(|(_, c)| c).collect();
             out.event(
                 "kernel",
@@ -326,7 +356,23 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
             let state = m.content["execution_state"].as_str().unwrap_or("");
             // only report busy/idle for real executions (not kernel_info, inspect, ...)
             if cell_id.is_some() && state == "busy" {
+                // a kernel that never sent idle for an earlier request: it is over now
+                let stale: Vec<(String, &'static str)> = doc
+                    .replied
+                    .iter()
+                    .filter(|(k, _)| **k != parent)
+                    .map(|(k, v)| (k.clone(), *v))
+                    .collect();
                 out.event("kernel", kernel_payload(&nb_id, doc, state));
+                for (mid, fin) in stale {
+                    finish_execution(st, out, &nb_id, &mid, fin);
+                }
+            } else if cell_id.is_some() && state == "idle" {
+                if let Some(fin) = doc.replied.get(&parent).copied() {
+                    finish_execution(st, out, &nb_id, &parent, fin);
+                } else {
+                    doc.idled.push(parent.clone());
+                }
             }
         }
         (Channel::IoPub, "execute_input") => {
@@ -413,14 +459,11 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
             }
         }
         (Channel::Shell, "execute_reply") => {
-            st.dirty
-                .retain(|(n, c)| !(n == &nb_id && Some(c) == doc.running.get(&parent)));
-            let Some(cid) = doc.running.remove(&parent) else {
+            let Some(cid) = cell_id else {
                 return;
             };
             let status = m.content["status"].as_str().unwrap_or("ok").to_string();
             if let Some(c) = doc.nb.cell_mut(&cid) {
-                c.extra.remove("_uranus_clear_wait");
                 if let Some(n) = m.content["execution_count"].as_i64() {
                     c.execution_count = Some(n);
                 }
@@ -436,16 +479,16 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
                     }
                 }
             }
-            let idle = doc.running.is_empty() && doc.kernel.queue.is_empty();
-            let state = match status.as_str() {
+            let state: &'static str = match status.as_str() {
                 "error" => "error",
                 "aborted" => "aborted",
                 _ => "done",
             };
-            out.event("cell", cell_payload(st, &nb_id, &cid, state));
-            if idle {
-                let doc = st.docs.get(&nb_id).unwrap();
-                out.event("kernel", kernel_payload(&nb_id, doc, "idle"));
+            if doc.idled.contains(&parent) {
+                finish_execution(st, out, &nb_id, &parent, state);
+            } else {
+                doc.replied.insert(parent.clone(), state);
+                mark_dirty(st, &nb_id, &cid);
             }
         }
         (Channel::Stdin, "input_request") => {
@@ -540,6 +583,8 @@ async fn handle_request(
                         comment,
                         kernel,
                         running: HashMap::new(),
+                        replied: HashMap::new(),
+                        idled: Vec::new(),
                     },
                 );
             }
@@ -663,6 +708,8 @@ async fn handle_request(
                 for c in doc.nb.cells.iter_mut() {
                     c.extra.remove("_uranus_clear_wait");
                 }
+                doc.replied.clear();
+                doc.idled.clear();
                 let running: Vec<String> = doc.running.drain().map(|(_, c)| c).collect();
                 for c in running {
                     out.event("cell", json!({"nb": nb_id, "cell": c, "state": "idle"}));
@@ -704,6 +751,8 @@ async fn handle_request(
                 }
                 doc.kernel.state = KState::Dead;
                 doc.kernel.queue.clear();
+                doc.replied.clear();
+                doc.idled.clear();
                 for (_, c) in doc.running.drain() {
                     out.event("cell", json!({"nb": nb_id, "cell": c, "state": "idle"}));
                 }

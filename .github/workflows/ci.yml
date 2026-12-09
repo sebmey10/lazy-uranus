@@ -39,5 +39,6 @@ jobs:
           neovim: true
           version: ${{ matrix.nvim }}
       - run: cargo build --release
-      - run: nvim --headless -u NONE -c "luafile tests/e2e.lua" | tee e2e.log && grep -q "ALL PASSED" e2e.log
-      - run: nvim --headless -u NONE -c "luafile tests/kernel_ops.lua" | tee ops.log && grep -q "ALL PASSED" ops.log
+      - run: nvim --headless -u NONE -c "luafile tests/e2e.lua" 2>&1 | tee e2e.log && grep -q "ALL PASSED" e2e.log
+      - run: nvim --headless -u NONE -c "luafile tests/kernel_ops.lua" 2>&1 | tee ops.log && grep -q "ALL PASSED" ops.log
+      - run: nvim --headless -u NONE -c "luafile tests/features.lua" 2>&1 | tee features.log && grep -q "ALL PASSED" features.log

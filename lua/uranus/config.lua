@@ -15,6 +15,8 @@ M.defaults = {
   images = true,
   image_max_height = 20,
   image_max_width = 80,
+  -- Terminals without image support draw plots with colored half blocks
+  image_blocks = true,
   -- Gutter drawn in front of output lines
   output_border = "│ ",
   -- Format on save. nil = follow LazyVim's autoformat setting (<leader>uf),

@@ -3,6 +3,7 @@
 local config = require("uranus.config")
 local rpc = require("uranus.rpc")
 local ui = require("uranus.ui")
+local markdown = require("uranus.markdown")
 
 local M = {}
 
@@ -220,15 +221,7 @@ local function header(c, cs)
 end
 
 local function images_supported()
-  if not config.images then
-    return false
-  end
-  local ok, snacks = pcall(require, "snacks")
-  if not ok or not snacks.image then
-    return false
-  end
-  local ok2, sup = pcall(snacks.image.supports_terminal)
-  return ok2 and sup
+  return ui.images_supported()
 end
 
 local function clear_images(st, cell_id, keep)
@@ -318,12 +311,13 @@ local function output_lines(cs, width)
     local chunks = {}
     for _, chunk in ipairs(line) do
       local hl = chunk[2]
-      if hl and hl:sub(1, 11) == "UranusAnsi_" or (hl and hl:sub(1, 9) == "UranusPx_") then
+      if hl and (hl:sub(1, 11) == "UranusAnsi_" or hl:sub(1, 9) == "UranusPx_") then
         ui.ensure_hl(hl)
       end
       table.insert(chunks, { chunk[1], hl })
     end
-    local pieces = (config.wrap_output and not line.pixels) and wrap_chunks(chunks, width and (width - bw)) or { chunks }
+    local pixels = line[1] and type(line[1][2]) == "string" and line[1][2]:sub(1, 9) == "UranusPx_"
+    local pieces = (config.wrap_output and not pixels) and wrap_chunks(chunks, width and (width - bw)) or { chunks }
     for i, piece in ipairs(pieces) do
       table.insert(piece, 1, { i == 1 and border or string.rep(" ", bw), "UranusBorder" })
       table.insert(out, piece)
@@ -363,6 +357,7 @@ function M.render(buf)
       })
     end
     if c.kind ~= "code" then
+      local md = {}
       for r = c.first, c.last do
         local l = lines[r + 1] or ""
         if l:sub(1, clen) == st.comment then
@@ -370,13 +365,16 @@ function M.render(buf)
           if config.conceal_markdown and body_start > 0 then
             api.nvim_buf_set_extmark(buf, ns_ui, r, 0, { end_col = body_start, conceal = "", priority = 200 })
           end
-          local heading = l:sub(body_start + 1):match("^#+%s") ~= nil
           api.nvim_buf_set_extmark(buf, ns_ui, r, body_start, {
             end_col = #l,
-            hl_group = heading and "UranusMdHeading" or "UranusMarkdown",
+            hl_group = c.kind == "markdown" and "UranusMarkdown" or "UranusRaw",
             priority = 200,
           })
+          md[#md + 1] = { row = r, s = body_start, text = l:sub(body_start + 1) }
         end
+      end
+      if c.kind == "markdown" then
+        markdown.decorate(buf, ns_ui, md, config.conceal_markdown)
       end
     end
     -- outputs

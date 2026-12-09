@@ -70,6 +70,31 @@ vim.api.nvim_create_autocmd("ColorScheme", {
   group = group,
   callback = function()
     require("uranus.ui").setup_highlights()
+    if package.loaded["uranus.notebook"] then
+      for buf in pairs(require("uranus.notebook").bufs) do
+        require("uranus.notebook").schedule_render(buf)
+      end
+    end
+  end,
+})
+
+-- Output wraps to the window width: redraw when it changes.
+vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, {
+  group = group,
+  callback = function()
+    if not package.loaded["uranus.notebook"] then
+      return
+    end
+    local nb = require("uranus.notebook")
+    local wins = vim.v.event and vim.v.event.windows or vim.api.nvim_list_wins()
+    for _, win in ipairs(wins) do
+      if vim.api.nvim_win_is_valid(win) then
+        local buf = vim.api.nvim_win_get_buf(win)
+        if nb.bufs[buf] then
+          nb.schedule_render(buf, 50)
+        end
+      end
+    end
   end,
 })
 

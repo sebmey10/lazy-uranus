@@ -41,6 +41,35 @@ function M.setup_highlights()
   for k, v in pairs(links) do
     vim.api.nvim_set_hl(0, k, { link = v, default = true })
   end
+  -- Markdown cells follow the colorscheme's markdown (treesitter) groups.
+  local function pick(...)
+    for _, g in ipairs({ ... }) do
+      if next(get_hl(g)) then
+        return g
+      end
+    end
+    return "Title"
+  end
+  local colors = { "Title", "Constant", "Function", "Type", "Identifier", "Special" }
+  for i = 1, 6 do
+    local target = pick("@markup.heading." .. i .. ".markdown", "@markup.heading." .. i, "markdownH" .. i, colors[i])
+    vim.api.nvim_set_hl(0, "UranusMdH" .. i, { link = target, default = true })
+  end
+  local md = {
+    UranusMdCode = { "@markup.raw.markdown_inline", "@markup.raw", "@text.literal", "String" },
+    UranusMdLink = { "@markup.link.label.markdown_inline", "@markup.link", "@text.reference", "Underlined" },
+    UranusMdBullet = { "@markup.list.markdown", "@markup.list", "Special" },
+    UranusMdQuote = { "@markup.quote.markdown", "@markup.quote", "Comment" },
+    UranusMdMath = { "@markup.math", "Number" },
+    UranusMdFence = { "Comment" },
+  }
+  for k, v in pairs(md) do
+    vim.api.nvim_set_hl(0, k, { link = pick(unpack(v)), default = true })
+  end
+  vim.api.nvim_set_hl(0, "UranusMdBold", { bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UranusMdItalic", { italic = true, default = true })
+  vim.api.nvim_set_hl(0, "UranusMdStrike", { strikethrough = true, default = true })
+  vim.api.nvim_set_hl(0, "UranusRaw", { link = "Comment", default = true })
   -- Markdown prose: normal text colour, not italic comment colour.
   local normal = get_hl("Normal")
   vim.api.nvim_set_hl(0, "UranusMarkdown", { fg = normal.fg, italic = false, default = true })
@@ -64,7 +93,36 @@ function M.ensure_hl(name)
   local hex = name:match("^UranusAnsi_(%x%x%x%x%x%x)$")
   if hex then
     vim.api.nvim_set_hl(0, name, { fg = "#" .. hex })
+    return
   end
+  local fg, bg = name:match("^UranusPx_(%x%x%x%x%x%x)_(%x%x%x%x%x%x)$")
+  if fg then
+    -- upper half block: fg paints the top pixel, bg the bottom one
+    vim.api.nvim_set_hl(0, name, { fg = "#" .. fg, bg = "#" .. bg })
+  end
+end
+
+--- Can snacks.nvim draw real images (kitty graphics protocol) here?
+function M.images_supported()
+  local config = require("uranus.config")
+  if not config.images then
+    return false
+  end
+  local ok, snacks = pcall(require, "snacks")
+  if not ok or not snacks.image then
+    return false
+  end
+  local ok2, sup = pcall(snacks.image.supports_terminal)
+  return ok2 and sup and true or false
+end
+
+--- Size of the colored-block fallback for plots, or false when not wanted.
+function M.blocks_option()
+  local config = require("uranus.config")
+  if not config.images or config.image_blocks == false or M.images_supported() then
+    return false
+  end
+  return { cols = config.image_max_width, rows = config.image_max_height }
 end
 
 function M.open(path)
