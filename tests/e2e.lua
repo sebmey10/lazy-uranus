@@ -78,10 +78,12 @@ local ui_marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespac
 local header
 for _, m in ipairs(ui_marks) do
   if m[2] == 3 and m[4].virt_text then
-    header = m[4].virt_text[1][1]
+    local t = {}
+    for _, c in ipairs(m[4].virt_text) do t[#t + 1] = c[1] end
+    header = table.concat(t)
   end
 end
-check(header == " In [1]: ", "prompt shows execution count (" .. tostring(header) .. ")")
+check(header and header:find("In [1]:", 1, true) and header:find("▶", 1, true), "prompt shows execution count (" .. tostring(header) .. ")")
 
 vim.cmd.write()
 local json = vim.fn.json_decode(table.concat(vim.fn.readfile(path), "\n"))

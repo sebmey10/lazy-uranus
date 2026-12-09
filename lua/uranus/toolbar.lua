@@ -1,0 +1,156 @@
+-- Clickable controls: a winbar toolbar (▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, kernel)
+-- and ▶ / ■ buttons on every cell's prompt line. Also wires the statusline component.
+local M = {}
+
+local api = vim.api
+
+-- Vimscript click handler (works for winbar/statusline `%@...@` regions on every version).
+vim.cmd([[
+function! UranusClick(minwid, clicks, button, mods) abort
+  call v:lua.require'uranus.toolbar'.click(a:minwid, a:clicks, a:button, a:mods)
+endfunction
+]])
+
+M.actions = {
+  { id = 1, icon = "▶", label = "Run", hl = "UranusButtonRun", fn = function() require("uranus.notebook").run("cell") end },
+  { id = 2, icon = "⏭", label = "Run all", hl = "UranusButton", fn = function() require("uranus.notebook").run("all") end },
+  { id = 3, icon = "■", label = "Stop", hl = "UranusButtonStop", fn = function() require("uranus.notebook").interrupt() end },
+  { id = 4, icon = "↻", label = "Restart", hl = "UranusButton", fn = function() require("uranus.notebook").restart(false) end },
+  { id = 5, icon = "⟲", label = "Restart & run all", hl = "UranusButton", fn = function() require("uranus.notebook").restart(true) end },
+  { id = 6, icon = "+", label = "Cell", hl = "UranusButton", fn = function() require("uranus.notebook").insert_cell("below") end },
+  { id = 7, icon = "⌫", label = "Clear", hl = "UranusButton", fn = function() require("uranus.notebook").clear(true) end },
+  { id = 8, icon = "", label = "kernel", hl = "UranusButtonKernel", fn = function() require("uranus.notebook").select_kernel() end },
+}
+
+local function esc(s)
+  return (tostring(s):gsub("%%", "%%%%"))
+end
+
+--- Winbar contents for the window being drawn.
+function M.render()
+  local win = vim.g.statusline_winid or api.nvim_get_current_win()
+  local buf = api.nvim_win_get_buf(win)
+  local nb = require("uranus.notebook")
+  if not nb.bufs[buf] then
+    return ""
+  end
+  local parts = {}
+  for _, a in ipairs(M.actions) do
+    if a.id ~= 8 then
+      table.insert(parts, ("%%#%s#%%%d@UranusClick@ %s %s %%X"):format(a.hl, a.id, a.icon, a.label))
+    end
+  end
+  local k = nb.bufs[buf].kernel or {}
+  local status = esc(nb.status(buf))
+  local khl = (k.state == "busy" and "UranusPromptRunning")
+    or ((k.state == "dead" or k.state == "missing") and "UranusPromptError")
+    or "UranusButtonKernel"
+  return table.concat(parts, "%#UranusToolbar# ")
+    .. "%#UranusToolbar#%="
+    .. ("%%#%s#%%8@UranusClick@ %s %%X"):format(khl, status)
+end
+
+function M.click(minwid)
+  for _, a in ipairs(M.actions) do
+    if a.id == minwid then
+      -- the clicked window becomes current, so actions apply to its notebook
+      local pos = vim.fn.getmousepos()
+      if pos.winid and pos.winid ~= 0 and api.nvim_win_is_valid(pos.winid) then
+        api.nvim_set_current_win(pos.winid)
+      end
+      vim.schedule(a.fn)
+      return
+    end
+  end
+end
+
+function M.attach_window(win)
+  local cfg = require("uranus.config")
+  if not cfg.toolbar or not api.nvim_win_is_valid(win) then
+    return
+  end
+  if vim.wo[win].winbar == "" or vim.wo[win].winbar:find("uranus", 1, true) then
+    vim.wo[win].winbar = "%{%v:lua.require'uranus.toolbar'.render()%}"
+  end
+end
+
+function M.detach_window(win)
+  if api.nvim_win_is_valid(win) and vim.wo[win].winbar:find("uranus", 1, true) then
+    vim.wo[win].winbar = ""
+  end
+end
+
+--- Mouse click in a notebook: clicking the ▶ / ■ at the start of a prompt line runs /
+--- interrupts that cell. Any other click behaves normally.
+function M.mouse(buf)
+  local pos = vim.fn.getmousepos()
+  if pos.winid ~= 0 and api.nvim_win_is_valid(pos.winid) and api.nvim_win_get_buf(pos.winid) == buf and pos.line > 0 then
+    local nb = require("uranus.notebook")
+    local row = pos.line - 1
+    for _, c in ipairs(nb.layout(buf)) do
+      local info = vim.fn.getwininfo(pos.winid)[1]
+      local textcol = pos.wincol - (info and info.textoff or 0)
+      if c.row == row and c.kind == "code" and textcol >= 1 and textcol <= 4 then
+        api.nvim_set_current_win(pos.winid)
+        api.nvim_win_set_cursor(pos.winid, { math.min(c.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })
+        local cs = c.id and nb.bufs[buf].cells[c.id] or {}
+        if cs.state == "running" or cs.state == "queued" then
+          nb.interrupt()
+        else
+          nb.run("cell")
+        end
+        return
+      end
+    end
+  end
+  api.nvim_feedkeys(vim.keycode("<LeftMouse>"), "n", false)
+end
+
+-- ── statusline: add the kernel status to lualine once it is loaded ──
+local function add_lualine()
+  local ok, lualine = pcall(require, "lualine")
+  if not ok or not lualine.get_config then
+    return
+  end
+  local cfg = lualine.get_config()
+  local x = cfg.sections and cfg.sections.lualine_x
+  if type(x) ~= "table" then
+    return
+  end
+  for _, c in ipairs(x) do
+    if type(c) == "table" and c.uranus then
+      return
+    end
+  end
+  table.insert(x, 1, {
+    function()
+      return require("uranus").status()
+    end,
+    cond = function()
+      return require("uranus").is_notebook()
+    end,
+    uranus = true,
+  })
+  lualine.setup(cfg)
+end
+
+function M.setup_statusline()
+  if not require("uranus.config").statusline then
+    return
+  end
+  if package.loaded["lualine"] then
+    vim.schedule(add_lualine)
+  end
+  api.nvim_create_autocmd("User", {
+    group = api.nvim_create_augroup("uranus.lualine", { clear = true }),
+    pattern = "LazyLoad",
+    callback = function(ev)
+      if ev.data == "lualine.nvim" then
+        vim.schedule(add_lualine)
+        return true
+      end
+    end,
+  })
+end
+
+return M

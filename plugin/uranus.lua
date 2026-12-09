@@ -5,6 +5,16 @@ vim.g.loaded_uranus = true
 
 local group = vim.api.nvim_create_augroup("uranus", { clear = true })
 
+-- Notebook buffers take the kernel language's filetype (python, julia, r, ...).
+-- Other .ipynb buffers (e.g. raw JSON after an error) stay json.
+vim.filetype.add({
+  extension = {
+    ipynb = function(_, buf)
+      return vim.b[buf].uranus_ft or "json"
+    end,
+  },
+})
+
 local function ensure_setup()
   local u = require("uranus")
   if not u._setup_done then
@@ -34,6 +44,24 @@ vim.api.nvim_create_autocmd("BufWriteCmd", {
       local lines = vim.api.nvim_buf_get_lines(ev.buf, 0, -1, false)
       vim.fn.writefile(lines, ev.match)
       vim.bo[ev.buf].modified = false
+    end
+  end,
+})
+
+-- Toolbar follows notebook buffers from window to window.
+vim.api.nvim_create_autocmd("BufWinEnter", {
+  group = group,
+  callback = function(ev)
+    if not package.loaded["uranus.toolbar"] then
+      if not vim.b[ev.buf].uranus then
+        return
+      end
+    end
+    local win = vim.api.nvim_get_current_win()
+    if vim.b[ev.buf].uranus then
+      require("uranus.toolbar").attach_window(win)
+    else
+      require("uranus.toolbar").detach_window(win)
     end
   end,
 })

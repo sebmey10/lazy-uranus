@@ -2,3 +2,4 @@
 /bin
 *.ipynb.uranus-*.tmp
 .ipynb_checkpoints/
+doc/tags

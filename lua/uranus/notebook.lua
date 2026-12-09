@@ -195,7 +195,11 @@ local function header(c, cs)
     error = "UranusPromptError",
     aborted = "UranusPromptError",
   })[state] or "UranusPromptIn"
-  local chunks = { { (" In [%s]: "):format(count), hl } }
+  local busy = state == "queued" or state == "running"
+  local chunks = {
+    { busy and " ■ " or " ▶ ", busy and "UranusButtonStop" or "UranusButtonRun" },
+    { ("In [%s]: "):format(count), hl },
+  }
   local status
   if state == "running" then
     status = { "● running ", "UranusPromptRunning" }
@@ -261,25 +265,80 @@ local function draw_images(buf, st, c, cs)
   clear_images(st, c.id, keep)
 end
 
-local function output_lines(cs)
+--- Split one virtual line (list of {text, hl}) into lines of at most `width` cells.
+local function wrap_chunks(line, width)
+  if not width or width < 10 then
+    return { line }
+  end
+  local out, cur, used = {}, {}, 0
+  for _, chunk in ipairs(line) do
+    local text, hl = chunk[1], chunk[2]
+    while text ~= "" do
+      local w = vim.fn.strdisplaywidth(text)
+      if used + w <= width then
+        table.insert(cur, { text, hl })
+        used = used + w
+        break
+      end
+      -- take as many characters as fit
+      local n = vim.fn.strchars(text)
+      local lo, hi = 0, n
+      while lo < hi do
+        local mid = math.floor((lo + hi + 1) / 2)
+        if used + vim.fn.strdisplaywidth(vim.fn.strcharpart(text, 0, mid)) <= width then
+          lo = mid
+        else
+          hi = mid - 1
+        end
+      end
+      if lo == 0 and used == 0 then
+        lo = 1
+      end
+      if lo > 0 then
+        table.insert(cur, { vim.fn.strcharpart(text, 0, lo), hl })
+      end
+      text = vim.fn.strcharpart(text, lo)
+      table.insert(out, cur)
+      cur, used = {}, 0
+    end
+  end
+  table.insert(out, cur)
+  return out
+end
+
+local function output_lines(cs, width)
   local r = cs.rendered
   if not r or not r.lines or #r.lines == 0 then
     return nil
   end
   local border = config.output_border or ""
+  local bw = vim.fn.strdisplaywidth(border)
   local out = {}
   for _, line in ipairs(r.lines) do
-    local vl = { { border, "UranusBorder" } }
+    local chunks = {}
     for _, chunk in ipairs(line) do
       local hl = chunk[2]
-      if hl and hl:sub(1, 11) == "UranusAnsi_" then
+      if hl and hl:sub(1, 11) == "UranusAnsi_" or (hl and hl:sub(1, 9) == "UranusPx_") then
         ui.ensure_hl(hl)
       end
-      table.insert(vl, { chunk[1], hl })
+      table.insert(chunks, { chunk[1], hl })
     end
-    table.insert(out, vl)
+    local pieces = (config.wrap_output and not line.pixels) and wrap_chunks(chunks, width and (width - bw)) or { chunks }
+    for i, piece in ipairs(pieces) do
+      table.insert(piece, 1, { i == 1 and border or string.rep(" ", bw), "UranusBorder" })
+      table.insert(out, piece)
+    end
   end
   return out
+end
+
+local function text_width(buf)
+  local win = vim.fn.win_findbuf(buf)[1]
+  if not win then
+    return nil
+  end
+  local info = vim.fn.getwininfo(win)[1]
+  return api.nvim_win_get_width(win) - (info and info.textoff or 0) - 1
 end
 
 function M.render(buf)
@@ -289,6 +348,7 @@ function M.render(buf)
   end
   local layout = M.layout(buf)
   api.nvim_buf_clear_namespace(buf, ns_ui, 0, -1)
+  local width = text_width(buf)
   local seen = {}
   local clen = #st.comment
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -321,7 +381,7 @@ function M.render(buf)
     end
     -- outputs
     if c.id and cs then
-      local vl = c.kind == "code" and output_lines(cs) or nil
+      local vl = c.kind == "code" and output_lines(cs, width) or nil
       if vl then
         seen[c.id] = true
         st.out_marks[c.id] = api.nvim_buf_set_extmark(buf, ns_out, c.anchor, 0, {
@@ -389,6 +449,10 @@ rpc.handlers.cell = function(p)
   end
   if p.rendered then
     cs.rendered = p.rendered
+  end
+  -- new outputs are unsaved changes, like Jupyter's "dirty" notebook indicator
+  if (p.state == "done" or p.state == "error") and api.nvim_buf_is_valid(buf) then
+    vim.bo[buf].modified = true
   end
   M.schedule_render(buf)
 end
@@ -475,6 +539,9 @@ function M.read(buf, path)
     M.engine_missing(buf, path)
     return
   end
+  -- Reproduce the normal read sequence (BufReadPre … BufReadPost) that a BufReadCmd
+  -- suppresses: LazyVim loads nvim-lspconfig on BufReadPre.
+  api.nvim_exec_autocmds("BufReadPre", { buffer = buf, modeline = false })
   local res, err = rpc.request_sync("open", { path = path, reload = true }, 30000)
   if not res then
     vim.notify("lazy-uranus: cannot open notebook: " .. tostring(err), vim.log.levels.ERROR)
@@ -498,17 +565,18 @@ function M.read(buf, path)
     kernel = {},
   }
   apply_open(buf, res)
-  vim.bo[buf].buftype = "acwrite"
   vim.bo[buf].swapfile = false
-  if vim.bo[buf].filetype ~= res.filetype then
-    vim.bo[buf].filetype = res.filetype
-  end
-  if not config.format_on_save then
-    vim.b[buf].autoformat = false
-  end
   vim.b[buf].uranus = true
+  vim.b[buf].uranus_ft = res.filetype -- picked up by filetype detection (see plugin/uranus.lua)
   if not old then
     M.attach(buf)
+  end
+  -- A BufReadCmd replaces the normal read, so BufReadPost never fires on its own.
+  -- Fire it: filetype detection, LazyVim's "LazyFile" plugins (LSP, gitsigns, ...),
+  -- last-cursor-position and friends all hang off it.
+  api.nvim_exec_autocmds("BufReadPost", { buffer = buf, modeline = false })
+  if api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= res.filetype then
+    vim.bo[buf].filetype = res.filetype
   end
   M.render(buf)
 end
@@ -533,6 +601,7 @@ function M.write(buf, path)
     return
   end
   path = vim.fn.fnamemodify(path, ":p")
+  require("uranus.lsp").format_on_save(buf)
   local res, err = M.sync(buf, "save", path)
   if not res then
     vim.notify("lazy-uranus: save failed: " .. tostring(err), vim.log.levels.ERROR)
@@ -787,6 +856,21 @@ function M.goto_cell(dir)
   if target then
     api.nvim_win_set_cursor(0, { math.min(target.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })
   end
+end
+
+--- Region of the cell under the cursor in mini.ai's format.
+function M.cell_region(buf, around)
+  local c = M.cell_at(buf, cursor_row())
+  if not c then
+    return nil
+  end
+  local from = around and (c.row or c.first) or c.first
+  local to = around and c.last or c.anchor
+  if to < from then
+    return nil
+  end
+  local last = api.nvim_buf_get_lines(buf, to, to + 1, false)[1] or ""
+  return { from = { line = from + 1, col = 1 }, to = { line = to + 1, col = math.max(#last, 1) }, vis_mode = "V" }
 end
 
 --- Text object: inner = cell body, around = marker + body.

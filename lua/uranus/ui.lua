@@ -32,6 +32,11 @@ function M.setup_highlights()
     UranusBorder = "Comment",
     UranusAnsiBold = "Bold",
     UranusMdHeading = "Title",
+    UranusButton = "TabLine",
+    UranusButtonRun = "DiagnosticOk",
+    UranusButtonStop = "DiagnosticError",
+    UranusButtonKernel = "Special",
+    UranusToolbar = "WinBar",
   }
   for k, v in pairs(links) do
     vim.api.nvim_set_hl(0, k, { link = v, default = true })

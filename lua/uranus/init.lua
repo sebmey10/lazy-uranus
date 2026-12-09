@@ -7,6 +7,8 @@ M._setup_done = false
 function M.setup(opts)
   require("uranus.config").setup(opts)
   require("uranus.ui").setup_highlights()
+  require("uranus.lsp").setup()
+  require("uranus.toolbar").setup_statusline()
   M._setup_done = true
 end
 

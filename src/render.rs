@@ -330,8 +330,29 @@ fn data_text(v: &Value) -> String {
     crate::notebook::join_source(v)
 }
 
+/// How to render outputs.
+#[derive(Debug, Clone)]
+pub struct Opts {
+    pub max_lines: usize,
+    pub image_dir: std::path::PathBuf,
+    /// Draw images as coloured half-block characters, at most (cols, rows) cells.
+    /// None = the editor shows images itself (kitty graphics via snacks.nvim).
+    pub blocks: Option<(u32, u32)>,
+}
+
+impl Opts {
+    #[cfg(test)]
+    pub fn test(max_lines: usize) -> Self {
+        Opts {
+            max_lines,
+            image_dir: std::env::temp_dir().join("uranus-test-img"),
+            blocks: None,
+        }
+    }
+}
+
 /// Render a cell's outputs.
-pub fn render(outputs: &[Value], max_lines: usize, image_dir: &Path) -> Rendered {
+pub fn render(outputs: &[Value], o: &Opts) -> Rendered {
     let mut r = Rendered::default();
     for out in outputs {
         let ty = out["output_type"].as_str().unwrap_or("");
@@ -342,7 +363,11 @@ pub fn render(outputs: &[Value], max_lines: usize, image_dir: &Path) -> Rendered
                 } else {
                     "UranusOutput"
                 };
-                r.lines.extend(ansi_lines(&data_text(&out["text"]), base));
+                push_text(
+                    &mut r,
+                    ansi_lines(&data_text(&out["text"]), base),
+                    o.max_lines,
+                );
             }
             "error" => {
                 let tb: Vec<String> = out["traceback"]
@@ -362,10 +387,9 @@ pub fn render(outputs: &[Value], max_lines: usize, image_dir: &Path) -> Rendered
                 } else {
                     tb.join("\n")
                 };
-                r.lines.extend(ansi_lines(&text, "UranusError"));
+                push_text(&mut r, ansi_lines(&text, "UranusError"), o.max_lines);
             }
             "execute_result" | "display_data" => {
-                let data = &out["data"];
                 let prompt = if ty == "execute_result" {
                     out["execution_count"]
                         .as_i64()
@@ -374,7 +398,7 @@ pub fn render(outputs: &[Value], max_lines: usize, image_dir: &Path) -> Rendered
                     None
                 };
                 let start = r.lines.len();
-                render_bundle(data, image_dir, &mut r);
+                render_bundle(&out["data"], o, &mut r);
                 if let Some(p) = prompt
                     && let Some(first) = r.lines.get_mut(start)
                 {
@@ -384,11 +408,121 @@ pub fn render(outputs: &[Value], max_lines: usize, image_dir: &Path) -> Rendered
             _ => {}
         }
     }
-    truncate(&mut r, max_lines);
     r
 }
 
-fn render_bundle(data: &Value, image_dir: &Path, r: &mut Rendered) {
+/// Append text lines, folding the middle of very long outputs.
+fn push_text(r: &mut Rendered, mut lines: Vec<Vec<Chunk>>, max: usize) {
+    if max > 0 && lines.len() > max {
+        let head = max / 3;
+        let tail = max - head - 1;
+        let cut = lines.len() - head - tail;
+        let tail_lines = lines.split_off(lines.len() - tail);
+        lines.truncate(head);
+        lines.push(vec![(
+            format!("… {cut} more lines (<leader>jo shows everything) …"),
+            "UranusDim".into(),
+        )]);
+        lines.extend(tail_lines);
+        r.truncated += cut;
+    }
+    r.lines.extend(lines);
+}
+
+/// Pixel art: each cell is "▀" with fg = upper pixel and bg = lower pixel.
+/// Highlight groups are named UranusPx_<fg>_<bg>; the editor defines them on demand.
+pub fn image_blocks(bytes: &[u8], max_cols: u32, max_rows: u32) -> Option<Vec<Vec<Chunk>>> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 || max_cols == 0 || max_rows == 0 {
+        return None;
+    }
+    // one cell = 1 px wide, 2 px tall → square pixels in a typical terminal font
+    let mut cols = max_cols.min(w);
+    let mut px_rows = ((h as f64) * (cols as f64) / (w as f64)).round().max(2.0) as u32;
+    if px_rows > max_rows * 2 {
+        px_rows = max_rows * 2;
+        cols = (((w as f64) * (px_rows as f64) / (h as f64)).round() as u32).clamp(1, max_cols);
+    }
+    if px_rows % 2 == 1 {
+        px_rows += 1;
+    }
+    let small = image::imageops::resize(&img, cols, px_rows, image::imageops::FilterType::Triangle);
+    let q = |c: u8| -> u8 { ((c as u16 + 4) / 8 * 8).min(255) as u8 };
+    let px = |x: u32, y: u32| -> (u8, u8, u8) {
+        let p = small.get_pixel(x, y).0;
+        // composite over white, like a notebook page
+        let a = p[3] as u16;
+        let mix = |c: u8| -> u8 { ((c as u16 * a + 255 * (255 - a)) / 255) as u8 };
+        (q(mix(p[0])), q(mix(p[1])), q(mix(p[2])))
+    };
+    let mut lines = Vec::with_capacity((px_rows / 2) as usize);
+    for row in 0..px_rows / 2 {
+        let mut chunks: Vec<Chunk> = Vec::new();
+        for x in 0..cols {
+            let (t, b) = (px(x, row * 2), px(x, row * 2 + 1));
+            let hl = format!(
+                "UranusPx_{:02x}{:02x}{:02x}_{:02x}{:02x}{:02x}",
+                t.0, t.1, t.2, b.0, b.1, b.2
+            );
+            match chunks.last_mut() {
+                Some(last) if last.1 == hl => last.0.push('▀'),
+                _ => chunks.push(("▀".into(), hl)),
+            }
+        }
+        lines.push(chunks);
+    }
+    Some(lines)
+}
+
+const PLOTLY_JS: &str = "https://cdn.plot.ly/plotly-2.35.2.min.js";
+
+/// Standalone HTML pages for interactive chart formats.
+fn chart_html(mime: &str, spec: &Value) -> Option<(String, &'static str)> {
+    let json = serde_json::to_string(spec).ok()?.replace("</", "<\\/");
+    let head =
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>lazy-uranus chart</title>";
+    if mime == "application/vnd.plotly.v1+json" {
+        return Some((
+            format!(
+                "{head}<script src=\"{PLOTLY_JS}\"></script></head><body style=\"margin:0\">\
+                 <div id=\"c\" style=\"width:100vw;height:100vh\"></div><script>\
+                 const f={json};Plotly.newPlot('c',f.data,Object.assign({{autosize:true}},f.layout||{{}}),{{responsive:true}});\
+                 </script></body></html>"
+            ),
+            "plotly chart",
+        ));
+    }
+    if mime.starts_with("application/vnd.vegalite.v") || mime.starts_with("application/vnd.vega.v")
+    {
+        return Some((
+            format!(
+                "{head}<script src=\"https://cdn.jsdelivr.net/npm/vega@5\"></script>\
+                 <script src=\"https://cdn.jsdelivr.net/npm/vega-lite@5\"></script>\
+                 <script src=\"https://cdn.jsdelivr.net/npm/vega-embed@6\"></script></head><body>\
+                 <div id=\"c\"></div><script>vegaEmbed('#c',{json});</script></body></html>"
+            ),
+            "vega chart",
+        ));
+    }
+    None
+}
+
+fn wrap_html(fragment: &str) -> String {
+    if fragment
+        .trim_start()
+        .to_lowercase()
+        .starts_with("<!doctype")
+        || fragment.contains("<html")
+    {
+        return fragment.to_string();
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>lazy-uranus output</title></head><body>{fragment}</body></html>"
+    )
+}
+
+fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
     let b64 = base64::engine::general_purpose::STANDARD;
     for (mime, ext) in [
         ("image/png", "png"),
@@ -401,14 +535,12 @@ fn render_bundle(data: &Value, image_dir: &Path, r: &mut Rendered) {
                 .filter(|c| !c.is_whitespace())
                 .collect();
             if let Ok(bytes) = b64.decode(s.as_bytes()) {
-                let size = if mime == "image/png" {
-                    png_size(&bytes)
-                } else if mime == "image/jpeg" {
-                    jpeg_size(&bytes)
-                } else {
-                    None
+                let size = match mime {
+                    "image/png" => png_size(&bytes),
+                    "image/jpeg" => jpeg_size(&bytes),
+                    _ => None,
                 };
-                if let Some(path) = write_cached(image_dir, &bytes, ext) {
+                if let Some(path) = write_cached(&o.image_dir, &bytes, ext) {
                     let dims = size.map(|(w, h)| format!(" {w}×{h}")).unwrap_or_default();
                     r.images.push(Image {
                         path,
@@ -417,15 +549,20 @@ fn render_bundle(data: &Value, image_dir: &Path, r: &mut Rendered) {
                         width: size.map(|s| s.0),
                         height: size.map(|s| s.1),
                     });
-                    r.lines
-                        .push(vec![(format!("󰋩 {mime}{dims}"), "UranusImage".into())]);
+                    let blocks = o.blocks.and_then(|(c, rows)| image_blocks(&bytes, c, rows));
+                    match blocks {
+                        Some(px) => r.lines.extend(px),
+                        None => r
+                            .lines
+                            .push(vec![(format!("󰋩 {mime}{dims}"), "UranusImage".into())]),
+                    }
                     return;
                 }
             }
         }
     }
     if let Some(v) = data.get("image/svg+xml")
-        && let Some(path) = write_cached(image_dir, data_text(v).as_bytes(), "svg")
+        && let Some(path) = write_cached(&o.image_dir, data_text(v).as_bytes(), "svg")
     {
         r.images.push(Image {
             path,
@@ -434,38 +571,56 @@ fn render_bundle(data: &Value, image_dir: &Path, r: &mut Rendered) {
             width: None,
             height: None,
         });
-        r.lines
-            .push(vec![("󰋩 image/svg+xml".into(), "UranusImage".into())]);
+        r.lines.push(vec![(
+            "󰋩 image/svg+xml — <leader>jo to view".into(),
+            "UranusImage".into(),
+        )]);
         return;
+    }
+    // interactive charts → standalone HTML page
+    if let Some(obj) = data.as_object() {
+        for (mime, spec) in obj {
+            if let Some((html, what)) = chart_html(mime, spec)
+                && let Some(path) = write_cached(&o.image_dir, html.as_bytes(), "html")
+            {
+                r.files.push(path);
+                r.lines.push(vec![(
+                    format!("󰄧 interactive {what} — <leader>jo opens it in your browser"),
+                    "UranusImage".into(),
+                )]);
+                return;
+            }
+        }
     }
     let html = data.get("text/html").map(data_text);
     if let Some(h) = &html
-        && let Some(path) = write_cached(image_dir, h.as_bytes(), "html")
+        && let Some(path) = write_cached(&o.image_dir, wrap_html(h).as_bytes(), "html")
     {
         r.files.push(path);
     }
+    if let Some(v) = data.get("text/markdown") {
+        push_text(r, markdown_lines(&data_text(v)), o.max_lines);
+        return;
+    }
     if let Some(v) = data.get("text/plain") {
         let text = data_text(v);
-        // Widgets and rich objects often only have an unhelpful repr; still better than nothing.
-        r.lines.extend(ansi_lines(&text, "UranusOutput"));
+        push_text(r, ansi_lines(&text, "UranusOutput"), o.max_lines);
         if html.is_some() && text.starts_with('<') && text.ends_with('>') {
             r.lines.push(vec![(
-                "  (rich HTML output — open with <leader>jo)".into(),
+                "  (rich HTML output — <leader>jo opens it in your browser)".into(),
                 "UranusDim".into(),
             )]);
         }
         return;
     }
-    for mime in ["text/markdown", "text/latex"] {
-        if let Some(v) = data.get(mime) {
-            r.lines.extend(ansi_lines(&data_text(v), "UranusOutput"));
-            return;
-        }
+    if let Some(v) = data.get("text/latex") {
+        push_text(r, ansi_lines(&data_text(v), "UranusOutput"), o.max_lines);
+        return;
     }
     if let Some(h) = html {
-        r.lines.extend(ansi_lines(&strip_html(&h), "UranusOutput"));
+        push_text(r, ansi_lines(&strip_html(&h), "UranusOutput"), o.max_lines);
         r.lines.push(vec![(
-            "  (HTML output — open with <leader>jo)".into(),
+            "  (HTML output — <leader>jo opens it in your browser)".into(),
             "UranusDim".into(),
         )]);
         return;
@@ -476,7 +631,7 @@ fn render_bundle(data: &Value, image_dir: &Path, r: &mut Rendered) {
     {
         let s = serde_json::to_string_pretty(v).unwrap_or_default();
         r.lines.push(vec![(format!("{mime}:"), "UranusDim".into())]);
-        r.lines.extend(ansi_lines(&s, "UranusOutput"));
+        push_text(r, ansi_lines(&s, "UranusOutput"), o.max_lines);
         return;
     }
     if let Some(o) = data.as_object() {
@@ -488,37 +643,109 @@ fn render_bundle(data: &Value, image_dir: &Path, r: &mut Rendered) {
     }
 }
 
-fn truncate(r: &mut Rendered, max: usize) {
-    if max == 0 || r.lines.len() <= max {
-        return;
-    }
-    let head = max / 3;
-    let tail = max - head - 1;
-    let cut = r.lines.len() - head - tail;
-    let tail_start = r.lines.len() - tail;
-    let mut lines = Vec::with_capacity(max);
-    lines.extend(r.lines.drain(..head));
-    lines.push(vec![(
-        format!("… {cut} more lines (<leader>jo shows everything) …"),
-        "UranusDim".into(),
-    )]);
-    let tail_lines: Vec<_> = r.lines.drain(tail_start - head..).collect();
-    lines.extend(tail_lines);
-    // keep image placeholders that survived, re-indexed
-    let removed_from = head;
-    let removed_to = tail_start;
-    r.images.retain_mut(|im| {
-        if im.line < removed_from {
-            true
-        } else if im.line >= removed_to {
-            im.line = im.line - cut + 1;
-            true
-        } else {
-            false
+/// Minimal markdown → styled lines, for `display(Markdown(...))` outputs.
+pub fn markdown_lines(md: &str) -> Vec<Vec<Chunk>> {
+    let mut out = Vec::new();
+    let mut in_code = false;
+    for raw in md.trim_end().split('\n') {
+        let line = raw.trim_end_matches('\r');
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            continue;
         }
-    });
-    r.lines = lines;
-    r.truncated = cut;
+        if in_code {
+            out.push(vec![(format!("  {line}"), "UranusMdCode".into())]);
+            continue;
+        }
+        let t = line.trim_start();
+        let hashes = t.chars().take_while(|c| *c == '#').count();
+        if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
+            out.push(vec![(
+                t[hashes + 1..].to_string(),
+                format!("UranusMdH{hashes}"),
+            )]);
+            continue;
+        }
+        if t == "---" || t == "***" || t == "___" {
+            out.push(vec![("─".repeat(40), "UranusRule".into())]);
+            continue;
+        }
+        let indent = &line[..line.len() - t.len()];
+        let (prefix, rest) = if let Some(r) = t
+            .strip_prefix("- ")
+            .or_else(|| t.strip_prefix("* "))
+            .or_else(|| t.strip_prefix("+ "))
+        {
+            (format!("{indent}• "), r)
+        } else if let Some(r) = t.strip_prefix("> ") {
+            (format!("{indent}▍ "), r)
+        } else {
+            (indent.to_string(), t)
+        };
+        let mut chunks: Vec<Chunk> = Vec::new();
+        if !prefix.is_empty() {
+            chunks.push((prefix, "UranusMdBullet".into()));
+        }
+        chunks.extend(inline_md(rest));
+        if chunks.is_empty() {
+            chunks.push((String::new(), "UranusOutput".into()));
+        }
+        out.push(chunks);
+    }
+    out
+}
+
+/// **bold**, *italic* / _italic_, `code`, [link](url)
+fn inline_md(s: &str) -> Vec<Chunk> {
+    let mut out: Vec<Chunk> = Vec::new();
+    let mut buf = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let flush = |buf: &mut String, out: &mut Vec<Chunk>| {
+        if !buf.is_empty() {
+            out.push((std::mem::take(buf), "UranusOutput".into()));
+        }
+    };
+    let find = |from: usize, pat: &[char]| -> Option<usize> {
+        (from..chars.len().saturating_sub(pat.len() - 1)).find(|&j| chars[j..j + pat.len()] == *pat)
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '`' {
+            if let Some(e) = find(i + 1, &['`']) {
+                flush(&mut buf, &mut out);
+                out.push((chars[i + 1..e].iter().collect(), "UranusMdCode".into()));
+                i = e + 1;
+                continue;
+            }
+        } else if c == '*' && chars.get(i + 1) == Some(&'*') {
+            if let Some(e) = find(i + 2, &['*', '*']) {
+                flush(&mut buf, &mut out);
+                out.push((chars[i + 2..e].iter().collect(), "UranusMdBold".into()));
+                i = e + 2;
+                continue;
+            }
+        } else if (c == '*' || c == '_') && chars.get(i + 1).is_some_and(|n| !n.is_whitespace()) {
+            if let Some(e) = find(i + 1, &[c]) {
+                flush(&mut buf, &mut out);
+                out.push((chars[i + 1..e].iter().collect(), "UranusMdItalic".into()));
+                i = e + 1;
+                continue;
+            }
+        } else if c == '['
+            && let Some(close) = find(i + 1, &[']', '('])
+            && let Some(end) = find(close + 2, &[')'])
+        {
+            flush(&mut buf, &mut out);
+            out.push((chars[i + 1..close].iter().collect(), "UranusMdLink".into()));
+            i = end + 1;
+            continue;
+        }
+        buf.push(c);
+        i += 1;
+    }
+    flush(&mut buf, &mut out);
+    out
 }
 
 /// Plain text of all outputs (no ANSI), for the full-output viewer.
@@ -583,19 +810,17 @@ mod tests {
 
     #[test]
     fn renders_execute_result_and_truncates() {
-        let dir = std::env::temp_dir().join("uranus-test-img");
         let outs = vec![
             json!({"output_type": "stream", "name": "stdout", "text": "a\nb\n"}),
             json!({"output_type": "execute_result", "execution_count": 4, "data": {"text/plain": "42"}, "metadata": {}}),
         ];
-        let r = render(&outs, 0, &dir);
+        let r = render(&outs, &Opts::test(0));
         assert_eq!(r.lines.len(), 3);
         assert_eq!(r.lines[2][0].0, "Out[4]: ");
         let many: String = (0..100).map(|i| format!("{i}\n")).collect();
         let r = render(
             &[json!({"output_type": "stream", "name": "stdout", "text": many})],
-            30,
-            &dir,
+            &Opts::test(30),
         );
         assert_eq!(r.lines.len(), 30);
         assert_eq!(r.truncated, 71);
@@ -606,17 +831,57 @@ mod tests {
     fn png_image_written() {
         // 1x1 png
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-        let dir = std::env::temp_dir().join("uranus-test-img");
-        let r = render(
-            &[
-                json!({"output_type": "display_data", "data": {"image/png": png, "text/plain": "<Figure>"}, "metadata": {}}),
-            ],
-            0,
-            &dir,
-        );
+        let out = json!({"output_type": "display_data", "data": {"image/png": png, "text/plain": "<Figure>"}, "metadata": {}});
+        let r = render(std::slice::from_ref(&out), &Opts::test(0));
         assert_eq!(r.images.len(), 1);
         assert_eq!(r.images[0].width, Some(1));
         assert!(std::path::Path::new(&r.images[0].path).exists());
+        // block fallback draws pixels instead of the placeholder
+        let mut o = Opts::test(0);
+        o.blocks = Some((80, 20));
+        let r = render(&[out], &o);
+        assert_eq!(r.lines.len(), 1);
+        assert!(r.lines[0][0].1.starts_with("UranusPx_"));
+        assert_eq!(r.lines[0][0].0, "▀");
+    }
+
+    #[test]
+    fn blocks_keep_aspect_ratio() {
+        let img = image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 0, 0, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let lines = image_blocks(png.get_ref(), 80, 30).unwrap();
+        // 200x100 at 80 cols -> 40 px tall -> 20 rows
+        assert_eq!(lines.len(), 20);
+        assert_eq!(lines[0].len(), 1, "same colour merges into one chunk");
+        assert_eq!(lines[0][0].0.chars().count(), 80);
+        assert_eq!(lines[0][0].1, "UranusPx_ff0000_ff0000");
+        // height limit wins
+        let lines = image_blocks(png.get_ref(), 200, 10).unwrap();
+        assert_eq!(lines.len(), 10);
+        assert_eq!(lines[0][0].0.chars().count(), 40);
+    }
+
+    #[test]
+    fn plotly_becomes_html_page() {
+        let out = json!({"output_type": "display_data", "metadata": {}, "data": {
+            "application/vnd.plotly.v1+json": {"data": [{"y": [1, 2]}], "layout": {}},
+            "text/html": "<div>plotly</div>", "text/plain": "Figure()"}});
+        let r = render(&[out], &Opts::test(0));
+        assert_eq!(r.files.len(), 1);
+        let html = std::fs::read_to_string(&r.files[0]).unwrap();
+        assert!(html.contains("Plotly.newPlot") && html.contains("\"y\":[1,2]"));
+        assert!(r.lines[0][0].0.contains("plotly"));
+    }
+
+    #[test]
+    fn markdown_output_is_styled() {
+        let l = markdown_lines("# Title\n- **bold** and `code` [link](http://x)\n");
+        assert_eq!(l[0][0], ("Title".into(), "UranusMdH1".into()));
+        assert_eq!(l[1][0].0, "• ");
+        assert_eq!(l[1][1], ("bold".into(), "UranusMdBold".into()));
+        assert!(l[1].iter().any(|c| c.0 == "code" && c.1 == "UranusMdCode"));
+        assert!(l[1].iter().any(|c| c.0 == "link" && c.1 == "UranusMdLink"));
     }
 
     #[test]

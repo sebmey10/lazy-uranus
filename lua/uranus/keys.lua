@@ -57,8 +57,34 @@ function M.setup(buf)
   local nb = require("uranus.notebook")
   vim.keymap.set({ "n", "x", "o" }, "]j", function() nb.goto_cell(1) end, { buffer = buf, desc = "Next cell" })
   vim.keymap.set({ "n", "x", "o" }, "[j", function() nb.goto_cell(-1) end, { buffer = buf, desc = "Previous cell" })
-  vim.keymap.set({ "x", "o" }, "ij", function() nb.select_cell(false) end, { buffer = buf, desc = "inner cell" })
-  vim.keymap.set({ "x", "o" }, "aj", function() nb.select_cell(true) end, { buffer = buf, desc = "a cell" })
+  -- cell text objects: through mini.ai when present (LazyVim), plain mappings otherwise
+  if package.loaded["mini.ai"] or pcall(require, "mini.ai") then
+    local cfg_b = vim.b[buf].miniai_config or {}
+    cfg_b.custom_textobjects = cfg_b.custom_textobjects or {}
+    cfg_b.custom_textobjects.j = function(ai_type)
+      return nb.cell_region(buf, ai_type == "a")
+    end
+    vim.b[buf].miniai_config = cfg_b
+  else
+    vim.keymap.set({ "x", "o" }, "ij", function() nb.select_cell(false) end, { buffer = buf, desc = "inner cell" })
+    vim.keymap.set({ "x", "o" }, "aj", function() nb.select_cell(true) end, { buffer = buf, desc = "a cell" })
+  end
+  -- <CR> on a cell's prompt line runs it (like clicking ▶)
+  vim.keymap.set("n", "<CR>", function()
+    local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+    for _, c in ipairs(nb.layout(buf)) do
+      if c.row == row and c.kind == "code" then
+        vim.schedule(function() nb.run("cell") end)
+        return ""
+      end
+    end
+    return "<CR>"
+  end, { buffer = buf, expr = true, desc = "Run cell (on prompt line)" })
+  if cfg.mouse then
+    vim.keymap.set({ "n", "i" }, "<LeftMouse>", function()
+      require("uranus.toolbar").mouse(buf)
+    end, { buffer = buf, desc = "Click ▶ to run a cell" })
+  end
   local ok, wk = pcall(require, "which-key")
   if ok and wk.add then
     wk.add({ { prefix, group = "jupyter", icon = { icon = "󰠮", color = "orange" }, buffer = buf } })

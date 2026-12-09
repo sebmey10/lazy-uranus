@@ -17,14 +17,23 @@ M.defaults = {
   image_max_width = 80,
   -- Gutter drawn in front of output lines
   output_border = "│ ",
-  -- Run your formatter (conform / LazyVim autoformat) when saving notebooks
-  format_on_save = false,
+  -- Format on save. nil = follow LazyVim's autoformat setting (<leader>uf),
+  -- true = always (conform / LSP), false = never.
+  format_on_save = nil,
   -- Hide the comment leader of markdown cells so they read like prose
   conceal_markdown = true,
   -- Offer to download / build the engine automatically when it's missing
   auto_install = true,
   -- Shut the kernel down when the notebook buffer is deleted
   shutdown_on_close = true,
+  -- Clickable toolbar in the window bar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, kernel
+  toolbar = true,
+  -- Click the ▶ / ■ on a cell's prompt to run / stop it (needs 'mouse', on in LazyVim)
+  mouse = true,
+  -- Add the kernel status to lualine (LazyVim's statusline)
+  statusline = true,
+  -- Wrap long output lines to the window width (false = clip like a terminal)
+  wrap_output = true,
 }
 
 ---@type uranus.Config

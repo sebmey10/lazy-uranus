@@ -65,9 +65,16 @@ struct State {
     docs: HashMap<String, Doc>,
     replies: HashMap<String, oneshot::Sender<Value>>,
     generation: u64,
-    max_lines: usize,
-    image_dir: PathBuf,
+    render: render::Opts,
     specs_cache: Option<Vec<KernelSpec>>,
+    /// cells with new output not yet sent to the editor (flushed every 30 ms)
+    dirty: Vec<(String, String)>,
+}
+
+fn mark_dirty(st: &mut State, nb: &str, cell: &str) {
+    if !st.dirty.iter().any(|(n, c)| n == nb && c == cell) {
+        st.dirty.push((nb.to_string(), cell.to_string()));
+    }
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -121,7 +128,7 @@ fn cell_payload(st: &State, nb_id: &str, cell_id: &str, cell_state: &str) -> Val
     let Some(c) = st.docs.get(nb_id).and_then(|d| d.nb.cell(cell_id)) else {
         return Value::Null;
     };
-    let r = render::render(&c.outputs, st.max_lines, &st.image_dir);
+    let r = render::render(&c.outputs, &st.render);
     json!({
         "nb": nb_id, "cell": cell_id, "state": cell_state,
         "count": c.execution_count, "rendered": r,
@@ -359,7 +366,7 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
                 }
                 push_output(&mut c.outputs, o);
             }
-            out.event("cell", cell_payload(st, &nb_id, &cid, "running"));
+            mark_dirty(st, &nb_id, &cid);
         }
         (Channel::IoPub, "update_display_data") => {
             let Some(did) = m.content["transient"]["display_id"].as_str() else {
@@ -402,10 +409,12 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
                 }
             }
             if !wait {
-                out.event("cell", cell_payload(st, &nb_id, &cid, "running"));
+                mark_dirty(st, &nb_id, &cid);
             }
         }
         (Channel::Shell, "execute_reply") => {
+            st.dirty
+                .retain(|(n, c)| !(n == &nb_id && Some(c) == doc.running.get(&parent)));
             let Some(cid) = doc.running.remove(&parent) else {
                 return;
             };
@@ -466,10 +475,17 @@ async fn handle_request(
         "configure" => {
             let mut st = shared.lock().await;
             if let Some(n) = p["max_lines"].as_u64() {
-                st.max_lines = n as usize;
+                st.render.max_lines = n as usize;
             }
             if let Some(d) = p["image_dir"].as_str() {
-                st.image_dir = PathBuf::from(d);
+                st.render.image_dir = PathBuf::from(d);
+            }
+            if p["blocks"].is_object() {
+                let c = p["blocks"]["cols"].as_u64().unwrap_or(80) as u32;
+                let r = p["blocks"]["rows"].as_u64().unwrap_or(20) as u32;
+                st.render.blocks = Some((c, r));
+            } else if p.get("blocks").is_some() {
+                st.render.blocks = None;
             }
             Ok(json!(true))
         }
@@ -775,7 +791,11 @@ async fn handle_request(
             let st = shared.lock().await;
             let doc = st.docs.get(nb_id).context("notebook is not open")?;
             let c = doc.nb.cell(p_str(p, "cell")?).context("no such cell")?;
-            let r = render::render(&c.outputs, 0, &st.image_dir);
+            let opts = render::Opts {
+                max_lines: 0,
+                ..st.render.clone()
+            };
+            let r = render::render(&c.outputs, &opts);
             Ok(
                 json!({ "text": render::plain_text(&c.outputs), "images": r.images, "files": r.files }),
             )
@@ -841,9 +861,13 @@ async fn main() -> Result<()> {
         docs: HashMap::new(),
         replies: HashMap::new(),
         generation: 0,
-        max_lines: 40,
-        image_dir,
+        render: render::Opts {
+            max_lines: 40,
+            image_dir,
+            blocks: None,
+        },
         specs_cache: None,
+        dirty: Vec::new(),
     }));
 
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<KernelEvent>();
@@ -853,6 +877,32 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             while let Some(ev) = ev_rx.recv().await {
                 handle_kernel_event(&shared, &out, ev).await;
+            }
+        });
+    }
+
+    // Coalesce streaming output: at most one update per cell every 30 ms.
+    {
+        let shared = shared.clone();
+        let out = out.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(30));
+            loop {
+                tick.tick().await;
+                let mut st = shared.lock().await;
+                if st.dirty.is_empty() {
+                    continue;
+                }
+                let dirty = std::mem::take(&mut st.dirty);
+                for (nb, cell) in dirty {
+                    let running = st
+                        .docs
+                        .get(&nb)
+                        .is_some_and(|d| d.running.values().any(|c| *c == cell));
+                    if running {
+                        out.event("cell", cell_payload(&st, &nb, &cell, "running"));
+                    }
+                }
             }
         });
     }
