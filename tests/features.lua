@@ -108,15 +108,34 @@ check(concealed >= 8, "markdown markers concealed (" .. concealed .. ")")
 -- Colab-style boxes: code rows carry the cell panel, the cursor's cell is brighter
 vim.api.nvim_win_set_cursor(0, { 11, 0 }) -- inside the last code cell
 nb.render(buf)
-local panel = {}
-for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
-  if m[4].line_hl_group then
-    panel[m[2]] = m[4].line_hl_group
+if vim.fn.has("nvim-0.10") == 1 then
+  -- outlined boxes: ╭───┬ top on the prompt row, │ ▶ │ button column on code rows
+  local strip, top = {}, {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    local d = m[4]
+    if d.virt_text_pos == "inline" and d.virt_text and d.virt_text[1][1] == "│" then
+      strip[m[2]] = (strip[m[2]] or "") .. d.virt_text[2][1]
+      strip.hl = strip.hl or {}
+      strip.hl[m[2]] = d.virt_text[1][2]
+    elseif d.virt_text_pos == "overlay" and d.virt_text and d.virt_text[1][1]:find("╭", 1, true) then
+      top[m[2]] = true
+    end
   end
+  check(top[6] and top[9], "code cells are outlined boxes")
+  check(strip[7] and strip[10] and strip[10]:find("▶", 1, true), "left button column with ▶")
+  check(strip.hl and strip.hl[10] == "UranusCellBorderActive" and strip.hl[7] == "UranusCellBorder", "selected cell box is highlighted")
+  check(strip[1] == nil and strip[2] == nil, "markdown cells have no box")
+else
+  local panel = {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    if m[4].line_hl_group then
+      panel[m[2]] = m[4].line_hl_group
+    end
+  end
+  check(panel[6] == "UranusCell" and panel[7] == "UranusCell", "code cell rows sit in a shaded box")
+  check(panel[9] == "UranusCellActive" and panel[10] == "UranusCellActive", "selected cell box is highlighted")
+  check(panel[1] == nil, "markdown cells have no box")
 end
-check(panel[6] == "UranusCell" and panel[7] == "UranusCell", "code cell rows sit in a shaded box")
-check(panel[9] == "UranusCellActive" and panel[10] == "UranusCellActive", "selected cell box is highlighted")
-check(panel[1] == nil, "markdown cells have no box")
 
 -- VS Code-style "+ Code / + Markdown" bar under the selected cell
 local bar = nb.bufs[buf].bar

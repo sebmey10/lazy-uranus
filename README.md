@@ -35,8 +35,10 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
 - **Open any notebook**: yours, a colleague's, one from GitHub. Outputs, metadata,
   attachments and unknown fields are preserved, and files are written exactly the way
   Jupyter writes them, so git diffs stay clean.
-- **Looks like Google Colab**: each code cell sits in its own shaded box with a ▶ button
-  and its `[n]` count, the selected cell is highlighted, outputs and plots appear right
+- **Looks like Google Colab**: each code cell sits in its own rounded, outlined box
+  (`╭───┬─ [n] ✓ 1.2s ──╮`) with a narrow column on its left that is one big ▶ run button
+  (■ to stop while it runs); click anywhere in that column. The selected cell's outline is
+  highlighted, outputs and plots appear right
   under the box, and markdown cells read as plain, rendered prose. Prefer the classic
   Jupyter look? Set `boxed_cells = false`.
 - **Add cells like in VS Code**: a `+ Code  + Markdown` bar sits under the selected cell;
@@ -191,7 +193,8 @@ Every highlight group is `default`-linked, so you can restyle with `UranusOutput
 `UranusStderr`, `UranusPromptIn`, `UranusPromptRunning`, `UranusPromptDone`,
 `UranusPromptError`, `UranusRule`, `UranusBorder`, `UranusMarkdown`, `UranusMdH1`…`UranusMdH6`,
 `UranusMdBold`, `UranusMdItalic`, `UranusMdCode`, `UranusMdLink`, `UranusMdQuote`,
-`UranusCell`, `UranusCellActive` (code box backgrounds), `UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
+`UranusCellBorder`, `UranusCellBorderActive` (box outlines), `UranusStrip`, `UranusStripRun`,
+`UranusStripStop` (the button column), `UranusCell`, `UranusCellActive` (Neovim 0.9 panels), `UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
 
 Statusline component: `require("uranus").status()`.
 

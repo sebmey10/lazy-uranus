@@ -3,6 +3,12 @@
 Newest first. One entry per working session: what changed, what was verified, what is
 left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 
+## 2026-12-09 (outlined boxes)
+- Code cells drawn as rounded outlines with a left ▶ column (whole column clickable,
+  ■ while running), outputs aligned with the code, per the maintainer's sketch.
+- Verified with SGR mouse clicks on top / column / bottom edge in LazyVim; typing at
+  column 0 stays right of the strip. Tests updated (0.10+ outline, 0.9 panel).
+
 ## 2026-12-09 (insert buttons)
 - `+ Code  + Markdown` bar under the selected cell, clickable; new cells open in insert
   mode, markdown cells start with the comment leader, empty markdown cells show a hint.

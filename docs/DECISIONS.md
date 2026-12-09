@@ -38,3 +38,9 @@ date, decision, why, what it rules out.
     cells: a terminal has no hover, and a bar after every cell would double the
     clutter. Clicks on virtual lines are resolved by comparing `getmousepos()` screen
     rows with `screenpos()` of the owning line (Neovim reports the next real line).
+13. **Outlined boxes with a button column** (2026-12, from the maintainer's sketch): top
+    edge is an overlay on the `# %%` row, the `│ ▶ │` column is inline virtual text at
+    col 0 of every code row (`right_gravity = false`, so typing stays to its right), the
+    right edge is `virt_text_win_col`, the bottom edge is the first virtual line under
+    the cell. Inline virtual text needs Neovim 0.10; 0.9 falls back to shaded panels.
+    Clicks in the column (5 cells) on any box row, real or virtual, run the cell.

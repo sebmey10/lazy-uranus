@@ -185,7 +185,57 @@ local function cursor_row()
   return api.nvim_win_get_cursor(0)[1] - 1
 end
 
+--- Outlined code boxes need inline virtual text (Neovim 0.10+); 0.9 gets shaded panels.
+local has_inline = vim.fn.has("nvim-0.10") == 1
+local function outline()
+  return config.boxed_cells and has_inline
+end
+M._outline = outline
+
+-- Box geometry: │ ▶ │ code …  │   (the left column is the run button)
+local STRIP = 5 -- display cells of "│ ▶ │"
+
+local function cell_status(cs)
+  local state = cs.state
+  local count = (state == "queued" or state == "running") and "*" or (cs.count and tostring(cs.count) or " ")
+  local hl = ({
+    queued = "UranusPromptQueued",
+    running = "UranusPromptRunning",
+    error = "UranusPromptError",
+    aborted = "UranusPromptError",
+  })[state] or "UranusPromptIn"
+  local status
+  if state == "running" then
+    status = { "● running", "UranusPromptRunning" }
+  elseif state == "queued" then
+    status = { "◌ queued", "UranusPromptQueued" }
+  elseif state == "error" then
+    status = { "✗ " .. (fmt_time(cs.elapsed) or ""), "UranusPromptError" }
+  elseif state == "aborted" then
+    status = { "⊘ skipped", "UranusPromptError" }
+  elseif state == "done" and cs.elapsed then
+    status = { "✓ " .. fmt_time(cs.elapsed), "UranusPromptDone" }
+  end
+  return count, hl, status
+end
+
+--- Top edge of an outlined box: ╭───┬─ [3] ✓ 1.2s ─────╮
+local function box_top(cs, width, bhl)
+  local count, hl, status = cell_status(cs or {})
+  local chunks = { { "╭───┬─ ", bhl }, { ("[%s]"):format(count), hl } }
+  local used = 7 + vim.fn.strdisplaywidth(("[%s]"):format(count))
+  if status then
+    table.insert(chunks, { " " .. status[1], status[2] })
+    used = used + 1 + vim.fn.strdisplaywidth(status[1])
+  end
+  table.insert(chunks, { " " .. string.rep("─", math.max(1, width - used - 1)) .. "╮", bhl })
+  return chunks
+end
+
 local function header(c, cs, width)
+  if c.kind == "code" and outline() then
+    return box_top(cs, width, c.box_hl or "UranusCellBorder")
+  end
   if c.kind == "markdown" and config.boxed_cells then
     -- Colab style: markdown is plain prose, the marker row stays quiet
     return { { string.rep(" ", width or 200), "UranusMarkdownMarker" } }
@@ -337,11 +387,10 @@ local function insert_bar(width)
   return line, buttons
 end
 
-local function output_lines(cs, width, active)
+local function output_lines(cs, width, head)
   local out = {}
-  if config.boxed_cells then
-    -- bottom edge of the code box, then a little air before the output
-    table.insert(out, { { string.rep(" ", (width or 80) + 1), active and "UranusCellActive" or "UranusCell" } })
+  for _, l in ipairs(head or {}) do
+    table.insert(out, l)
   end
   local r = cs and cs.rendered
   if not r or not r.lines or #r.lines == 0 then
@@ -351,6 +400,10 @@ local function output_lines(cs, width, active)
     table.insert(out, { { "", "UranusOutput" } })
   end
   local border = config.output_border or ""
+  if outline() then
+    -- outputs line up with the code inside the box
+    border = string.rep(" ", STRIP + 1)
+  end
   local bw = vim.fn.strdisplaywidth(border)
   for _, line in ipairs(r.lines) do
     local chunks = {}
@@ -394,8 +447,17 @@ function M.render(buf)
   st.bar = nil
   local clen = #st.comment
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  st.box_heads = {}
   for _, c in ipairs(layout) do
     local cs = c.id and st.cells[c.id] or nil
+    local active = active_row >= (c.row or c.first) and active_row <= c.last
+    local head -- virtual lines that close the code box, before the outputs
+    if c.kind == "code" and config.boxed_cells and active then
+      st.active = c.id or c.first
+    end
+    if c.kind == "code" and outline() then
+      c.box_hl = active and "UranusCellBorderActive" or "UranusCellBorder"
+    end
     if c.row then
       api.nvim_buf_set_extmark(buf, ns_ui, c.row, 0, {
         virt_text = header(c, cs, width),
@@ -404,12 +466,49 @@ function M.render(buf)
         priority = 200,
       })
     end
-    if c.kind == "code" and config.boxed_cells then
-      -- the code box: a shaded panel from the prompt row to the last code line
-      local active = active_row >= (c.row or c.first) and active_row <= c.last
-      if active then
-        st.active = c.id or c.first
+    if c.kind == "code" and outline() then
+      -- outlined box; the left column is one big run (■ stop) button
+      local bhl = c.box_hl
+      local busy = cs and (cs.state == "running" or cs.state == "queued")
+      local btn = busy and " ■ " or " ▶ "
+      local btn_hl = busy and "UranusStripStop" or "UranusStripRun"
+      local first_body = c.row and c.row + 1 or c.first
+      local body_last = c.anchor
+      local mid = math.floor((first_body + body_last) / 2)
+      local function strip(show)
+        return {
+          { "│", bhl },
+          { show and btn or "   ", show and btn_hl or "UranusStrip" },
+          { "│", bhl },
+          { " ", "" },
+        }
       end
+      for r = first_body, body_last do
+        api.nvim_buf_set_extmark(buf, ns_ui, r, 0, {
+          virt_text = strip(r == mid),
+          virt_text_pos = "inline",
+          priority = 150,
+          right_gravity = false,
+        })
+        api.nvim_buf_set_extmark(buf, ns_ui, r, 0, {
+          virt_text = { { "│", bhl } },
+          virt_text_win_col = width,
+          priority = 150,
+        })
+      end
+      head = {}
+      if body_last < first_body then
+        -- empty cell: one virtual row so the button has somewhere to live
+        local row = strip(true)
+        table.insert(row, { string.rep(" ", math.max(0, width - STRIP - 1)), "" })
+        table.insert(row, { "│", bhl })
+        table.insert(head, row)
+      end
+      table.insert(head, { { "╰───┴" .. string.rep("─", math.max(0, width - STRIP)) .. "╯", bhl } })
+      st.box_heads[c.id or c.first] = #head
+    elseif c.kind == "code" and config.boxed_cells then
+      -- Neovim 0.9: a shaded panel from the prompt row to the last code line
+      head = { { { string.rep(" ", width + 1), active and "UranusCellActive" or "UranusCell" } } }
       for r = c.row or c.first, c.anchor do
         api.nvim_buf_set_extmark(buf, ns_ui, r, 0, {
           line_hl_group = active and "UranusCellActive" or "UranusCell",
@@ -461,8 +560,8 @@ function M.render(buf)
     end
     -- outputs
     local bar_before = st.bar
-    if c.id and (cs or (c.kind == "code" and config.boxed_cells)) then
-      local vl = c.kind == "code" and output_lines(cs, width, st.active == (c.id or c.first)) or nil
+    if c.id and (cs or head) then
+      local vl = c.kind == "code" and output_lines(cs, width, head) or nil
       if vl and config.insert_buttons and st.active == (c.id or c.first) then
         local bar, buttons = insert_bar(width)
         table.insert(vl, { { "", "UranusOutput" } })
@@ -481,9 +580,18 @@ function M.render(buf)
         end
       end
     end
-    -- a code cell with no output mark yet still gets the insert bar
-    if c.kind == "code" and config.insert_buttons and st.bar == bar_before
-      and active_row >= (c.row or c.first) and active_row <= c.last then
+    -- a code cell not synced yet (no id): box edge and insert bar on a UI mark
+    if c.kind == "code" and not c.id then
+      local vl = head and vim.deepcopy(head) or {}
+      if config.insert_buttons and st.bar == bar_before and active then
+        local bar, buttons = insert_bar(width)
+        table.insert(vl, bar)
+        st.bar = { row = c.anchor, index = #vl - 1, buttons = buttons }
+      end
+      if #vl > 0 then
+        api.nvim_buf_set_extmark(buf, ns_ui, c.anchor, 0, { virt_lines = vl, priority = 100 })
+      end
+    elseif c.kind == "code" and config.insert_buttons and st.bar == bar_before and active then
       local bar, buttons = insert_bar(width)
       api.nvim_buf_set_extmark(buf, ns_ui, c.anchor, 0, { virt_lines = { bar }, priority = 100 })
       st.bar = { row = c.anchor, index = 0, buttons = buttons }

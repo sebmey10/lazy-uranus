@@ -101,6 +101,17 @@ function M.setup_highlights()
   vim.api.nvim_set_hl(0, "UranusInsertRule", { link = "WinSeparator", default = true })
   vim.api.nvim_set_hl(0, "UranusInsertButton", { fg = normal.fg, bg = active_bg, bold = true, default = true })
   vim.api.nvim_set_hl(0, "UranusCellActive", { bg = active_bg, default = true })
+  -- Outlined boxes: quiet border, accent border on the selected cell, shaded button column
+  local fg = normal.fg or (vim.o.background == "dark" and 0xffffff or 0)
+  local border = normal.bg and blend(normal.bg, fg, 0.28) or nil
+  vim.api.nvim_set_hl(0, "UranusCellBorder", border and { fg = border, default = true } or { link = "WinSeparator", default = true })
+  local accent = get_hl("Function").fg or get_hl("Title").fg
+  vim.api.nvim_set_hl(0, "UranusCellBorderActive", accent and { fg = accent, default = true } or { link = "FloatBorder", default = true })
+  vim.api.nvim_set_hl(0, "UranusStrip", { bg = cell_bg, default = true })
+  local ok_fg = get_hl("DiagnosticOk").fg or get_hl("String").fg
+  local err_fg = get_hl("DiagnosticError").fg or get_hl("ErrorMsg").fg
+  vim.api.nvim_set_hl(0, "UranusStripRun", { fg = ok_fg, bg = cell_bg, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UranusStripStop", { fg = err_fg, bg = cell_bg, bold = true, default = true })
   for i, name in ipairs(ansi) do
     local c = vim.g["terminal_color_" .. (i - 1)] or fallback[i]
     local b = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8]

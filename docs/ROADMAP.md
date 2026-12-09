@@ -27,6 +27,7 @@ an item is done when it is tested.
 - [ ] ipywidgets (would need a comm implementation; show a notice for now)
 
 - [x] Google Colab look: boxed code cells, highlighted selected cell, output under the box
+- [x] Outlined rounded boxes with a narrow left column that is the run button (sketch)
 - [ ] Colab-style collapsible outputs / per-cell "hide code" (form view)
 
 ## Controls

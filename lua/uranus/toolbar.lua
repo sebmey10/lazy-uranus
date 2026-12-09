@@ -141,6 +141,25 @@ function M.mouse(buf)
     local info = vim.fn.getwininfo(pos.winid)[1]
     local textcol = pos.wincol - (info and info.textoff or 0)
     local owner, idx = virtual_hit(pos, buf)
+    local outline = nb._outline()
+    local function press(c)
+      api.nvim_set_current_win(pos.winid)
+      api.nvim_win_set_cursor(pos.winid, { math.min(c.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })
+      local cs = c.id and nb.bufs[buf].cells[c.id] or {}
+      if cs.state == "running" or cs.state == "queued" then
+        nb.interrupt()
+      else
+        nb.run("cell")
+      end
+    end
+    if owner and outline and textcol >= 1 and textcol <= 5 then
+      -- the bottom edge (and the button row of an empty cell) belong to the button column
+      for _, c in ipairs(nb.layout(buf)) do
+        if c.kind == "code" and c.anchor + 1 == owner and idx < ((st.box_heads or {})[c.id or c.first] or 0) then
+          return press(c)
+        end
+      end
+    end
     if owner then
       -- "+ Code" / "+ Markdown" bar under the selected cell
       local bar = st and st.bar
@@ -160,16 +179,13 @@ function M.mouse(buf)
     end
     local row = pos.line - 1
     for _, c in ipairs(nb.layout(buf)) do
-      if c.row == row and c.kind == "code" and textcol >= 1 and textcol <= 4 then
-        api.nvim_set_current_win(pos.winid)
-        api.nvim_win_set_cursor(pos.winid, { math.min(c.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })
-        local cs = c.id and nb.bufs[buf].cells[c.id] or {}
-        if cs.state == "running" or cs.state == "queued" then
-          nb.interrupt()
-        else
-          nb.run("cell")
+      if c.kind == "code" then
+        -- outlined box: the whole left column, any row of the box; otherwise the ▶ of the prompt
+        local hit = outline and (row >= (c.row or c.first) and row <= c.anchor and textcol >= 1 and textcol <= 5)
+          or (not outline and c.row == row and textcol >= 1 and textcol <= 4)
+        if hit then
+          return press(c)
         end
-        return
       end
     end
   end
