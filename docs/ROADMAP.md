@@ -33,6 +33,9 @@ an item is done when it is tested.
 
 - [x] Google Colab look: boxed code cells, highlighted selected cell, output under the box
 - [x] Outlined rounded boxes with a narrow left column that is the run button (sketch)
+- [x] Run above / Run below / Delete buttons on the selected cell
+- [x] Inline HTML, entities and pipe tables in markdown cells; stronger headings
+- [ ] Diagnostics virtual text can run past a box's right edge (eol text wins over the edge)
 - [ ] Colab-style collapsible outputs / per-cell "hide code" (form view)
 
 ## Controls

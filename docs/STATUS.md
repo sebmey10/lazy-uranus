@@ -4,7 +4,7 @@
 > start. Update it before you stop (see "Session protocol" in AGENTS.md).
 
 **Last updated:** 2026-12-09
-**Branch:** `claude/zero-setup-kernels` (PR into `claude/lazy-uranus-jupyter-plugin-n8tk0s`)
+**Branch:** `fix/editing-and-looks`
 
 ## State
 Feature-complete for everyday notebook work in LazyVim: open/create/save `.ipynb`,
@@ -12,8 +12,9 @@ run cells with ▶ buttons, toolbar and keys, plots inline (snacks images or col
 blocks), rendered markdown cells, LSP without IPython false positives, autoformat on
 save, reload on external change. Kernels need no setup: the project venv gets
 ipykernel, uv projects are synced, else an own env is created (`src/kernel/env.rs`).
-GPU detected and shown; kernel process groups die on close. All four Lua suites pass
-on Neovim 0.11.5 (`auto_env` needs uv + network).
+GPU detected and shown; kernel process groups die on close. Selected cells have
+Run above / Run below / Delete; new cells are typed inside their box; markdown renders
+inline HTML and tables. Verified in LazyVim on Neovim 0.12.6.
 
 ## Next up
 See unchecked items in `docs/ROADMAP.md`. Highest value:
@@ -22,6 +23,8 @@ See unchecked items in `docs/ROADMAP.md`. Highest value:
 3. Tag `v0.1.0` so `install.lua` can download prebuilt engines.
 
 ## Known gaps
+- Diagnostics virtual text can overflow a box's right edge.
+- e2e "kernelspec recorded" assumes the kernel found is named `python3`.
 - Zero-setup not yet tried on a real GPU, macOS or Windows; poetry/pixi envs not found.
 - ipywidgets are not supported (no comm channel handling).
 - Interactive charts open in the browser, not in the terminal.

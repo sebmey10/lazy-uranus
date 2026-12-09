@@ -111,13 +111,14 @@ nb.render(buf)
 if vim.fn.has("nvim-0.10") == 1 then
   -- outlined boxes: ╭───┬ top on the prompt row, │ ▶ │ button column on code rows
   local strip, top = {}, {}
+  local B = nb._box()
   for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
     local d = m[4]
-    if d.virt_text_pos == "inline" and d.virt_text and d.virt_text[1][1] == "│" then
+    if d.virt_text_pos == "inline" and d.virt_text and d.virt_text[1][1] == B.v then
       strip[m[2]] = (strip[m[2]] or "") .. d.virt_text[2][1]
       strip.hl = strip.hl or {}
       strip.hl[m[2]] = d.virt_text[1][2]
-    elseif d.virt_text_pos == "overlay" and d.virt_text and d.virt_text[1][1]:find("╭", 1, true) then
+    elseif d.virt_text_pos == "overlay" and d.virt_text and d.virt_text[1][1]:find(B.tl, 1, true) then
       top[m[2]] = true
     end
   end
@@ -146,6 +147,103 @@ nb.insert_cell("below", "markdown")
 local cur = api.nvim_get_current_line()
 check(#nb.layout(buf) == n_before + 1 and cur == "# ", "+ Markdown adds a cell ready for markdown text")
 vim.cmd("undo")
+
+-- a new code cell: its (blank) line is inside the box, so typing lands in the box
+api.nvim_buf_set_lines(buf, 0, -1, false, {
+  "# %% [markdown]",
+  "# Text",
+  "",
+  "# %%",
+  "x = 1",
+  "",
+  "# %%",
+  "y = 2",
+  "z = 3",
+})
+api.nvim_win_set_cursor(0, { 5, 0 })
+nb.insert_cell("below")
+nb.render(buf)
+do
+  local row = api.nvim_win_get_cursor(0)[1] - 1
+  local c = nb.cell_at(buf, row)
+  check(c and c.kind == "code" and c.anchor == row, "new code cell: the line to type on is inside its box")
+  local strip_here = false
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, { row, 0 }, { row, -1 }, { details = true })) do
+    if m[4].virt_text_pos == "inline" and m[4].virt_text and m[4].virt_text[1][1] == nb._box().v then
+      strip_here = true
+    end
+  end
+  check(strip_here, "new code cell: the button column is drawn on its line")
+  -- Run above / Run below / Delete buttons on the selected cell
+  local acts = nb.bufs[buf].actions
+  local names = {}
+  for _, b in ipairs(acts and acts.buttons or {}) do
+    names[#names + 1] = b.action
+  end
+  check(acts and acts.row == c.row and table.concat(names, ",") == "above,below,delete", "selected cell has Run above / Run below / Delete")
+  local n = #nb.layout(buf)
+  nb.cell_action(c.row, "delete")
+  check(#nb.layout(buf) == n - 1, "Delete button removes the cell")
+end
+-- `o` at the end of a cell: the new blank line stays inside the box
+api.nvim_win_set_cursor(0, { 5, 0 })
+api.nvim_buf_set_lines(buf, 5, 5, false, { "" })
+api.nvim_win_set_cursor(0, { 6, 0 })
+do
+  local row = api.nvim_win_get_cursor(0)[1] - 1
+  check(nb.cell_at(buf, row).anchor == row, "blank line under the cursor stays inside the box")
+end
+-- the cursor line is drawn by the plugin and the window's own one is off
+nb.own_cursorline(buf)
+check(vim.wo.cursorlineopt == "number" or not vim.wo.cursorline, "window cursor line limited to the number column")
+
+-- HTML, entities and tables in markdown cells
+local md = require("uranus.markdown")
+local function text_of(chunks)
+  local t = {}
+  for _, c in ipairs(chunks) do
+    t[#t + 1] = c[1]
+  end
+  return table.concat(t)
+end
+local ch, lvl = md.render_line('<h5><b>Teacher:</b> Mike &amp; co, <a href="https://x.org" target="_blank">x.org</a></h5>')
+check(text_of(ch) == "Teacher: Mike & co, x.org" and lvl == 5, "HTML tags and entities rendered (" .. text_of(ch) .. ")")
+ch = md.render_line('<img src="pics/plot.png" alt="A plot"> and <i>it</i> <!-- hidden -->')
+check(text_of(ch):find("A plot", 1, true) and not text_of(ch):find("hidden", 1, true), "img alt shown, comments hidden")
+api.nvim_buf_set_lines(buf, 0, -1, false, {
+  "# %% [markdown]",
+  "# |<h2>Course:</h2>|<h1>Title</h1>|",
+  "# |-|:-:|",
+  "# |a|b|",
+  "# <br>",
+  "# # Big heading",
+  "",
+  "# %%",
+  "1",
+})
+api.nvim_win_set_cursor(0, { 9, 0 })
+nb.render(buf)
+do
+  local inline_rows, above, band, rule = {}, false, false, false
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    local d = m[4]
+    if d.virt_text_pos == "inline" and d.virt_text then
+      inline_rows[m[2]] = (inline_rows[m[2]] or "") .. text_of(d.virt_text)
+    end
+    if d.virt_lines_above then
+      above = true
+    end
+    if d.line_hl_group == "UranusMdH1Bg" then
+      band = true
+    end
+    if d.virt_lines and d.virt_lines[1][1] and d.virt_lines[1][1][2] == "UranusMdH1Rule" then
+      rule = true
+    end
+  end
+  check((inline_rows[1] or ""):find("│ Course: │", 1, true) and not (inline_rows[1] or ""):find("<h2>", 1, true), "table row drawn with borders, HTML gone")
+  check((inline_rows[2] or ""):find("┼", 1, true) and above, "table separator and top border")
+  check(band and rule, "H1 has a band and a rule under it")
+end
 
 -- toolbar
 local tb = require("uranus.toolbar")

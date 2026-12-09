@@ -63,3 +63,18 @@ date, decision, why, what it rules out.
     otherwise keep RAM and GPU memory after the notebook is gone.
 17. **Kernel discovery is cached per notebook directory**, so two notebooks in two
     projects get their own environments.
+18. **The box grows to hold the line being typed** (2026-12, from real use: new cells
+    "couldn't be typed into"). `layout()` extends a cell's `anchor` to an empty cell's
+    blank line and to a trailing blank line under the cursor; the engine still strips
+    trailing blanks on sync, so nothing changes in the saved notebook.
+19. **The plugin draws the cursor line in notebook windows** (`cursorlineopt=number`,
+    an `hl_eol` extmark on the cursor row). The native CursorLine paints the whole
+    screen line, inline virtual text included, so it ran through the ▶ column.
+20. **Markdown HTML and tables are drawn as replacement lines**: the line's text is
+    concealed and an inline virtual text with the rendered chunks takes its place
+    (multi-group chunks, 0.10+). The cursor's line is left raw, so editing shows the
+    source as before. Headings can't be bigger in a terminal; they get weight instead
+    (bold, tinted band for H1–H3, rule under H1/H2).
+21. **Heavy box borders by default** (asked for thicker lines); `border = "rounded"`
+    keeps the earlier thin look.
+

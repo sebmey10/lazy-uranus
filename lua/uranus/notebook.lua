@@ -11,6 +11,7 @@ local api = vim.api
 local ns_cells = api.nvim_create_namespace("uranus.cells") -- one extmark per cell marker → cell id
 local ns_ui = api.nvim_create_namespace("uranus.ui") -- prompts, markdown styling
 local ns_out = api.nvim_create_namespace("uranus.out") -- output virtual lines
+local ns_cur = api.nvim_create_namespace("uranus.cursor") -- cursor line inside the box
 local has_invalidate = vim.fn.has("nvim-0.10") == 1
 local uv = vim.uv or vim.loop
 
@@ -60,10 +61,17 @@ end
 ---@field id? string
 
 --- Current cell layout of the buffer.
+---
+--- `anchor` is where the cell's box ends and its outputs hang. It is the last non-blank
+--- line, except that the box also takes in:
+---   * the blank line of an empty cell (so a new cell has a real line to type on), and
+---   * a trailing blank line holding the cursor (after `o` at the end of a cell), so
+---     the line being typed never sits below the box, its outputs and the insert bar.
 ---@return uranus.Cell[]
 function M.layout(buf)
   local st = M.bufs[buf]
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  local crow = api.nvim_get_current_buf() == buf and (api.nvim_win_get_cursor(0)[1] - 1) or -1
   local idrow = {}
   for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns_cells, 0, -1, { details = true })) do
     local id = st.ids[m[1]]
@@ -84,6 +92,12 @@ function M.layout(buf)
         cur.anchor = r
         break
       end
+    end
+    if cur.row and cur.anchor == cur.row and cur.first <= last then
+      cur.anchor = cur.first -- empty cell: its blank line is the place to type
+    end
+    if crow > cur.anchor and crow <= last and (cur.row or cur.first) <= crow then
+      cur.anchor = crow
     end
     if cur.row or cur.anchor ~= cur.first or (lines[cur.first + 1] or ""):match("%S") then
       table.insert(cells, cur)
@@ -192,8 +206,18 @@ local function outline()
 end
 M._outline = outline
 
--- Box geometry: │ ▶ │ code …  │   (the left column is the run button)
-local STRIP = 5 -- display cells of "│ ▶ │"
+-- Box geometry: ┃ ▶ ┃ code …  ┃   (the left column is the run button)
+local STRIP = 5 -- display cells of "┃ ▶ ┃"
+
+local BORDERS = {
+  heavy = { tl = "┏", tr = "┓", bl = "┗", br = "┛", h = "━", v = "┃", td = "┳", tu = "┻" },
+  rounded = { tl = "╭", tr = "╮", bl = "╰", br = "╯", h = "─", v = "│", td = "┬", tu = "┴" },
+}
+--- Characters of the box outline (config.border).
+local function bx()
+  return BORDERS[config.border] or BORDERS.heavy
+end
+M._box = bx
 
 local function cell_status(cs)
   local state = cs.state
@@ -219,16 +243,17 @@ local function cell_status(cs)
   return count, hl, status
 end
 
---- Top edge of an outlined box: ╭───┬─ [3] ✓ 1.2s ─────╮
+--- Top edge of an outlined box: ┏━━━┳━ [3] ✓ 1.2s ━━━━━┓
 local function box_top(cs, width, bhl)
+  local b = bx()
   local count, hl, status = cell_status(cs or {})
-  local chunks = { { "╭───┬─ ", bhl }, { ("[%s]"):format(count), hl } }
+  local chunks = { { b.tl .. b.h:rep(3) .. b.td .. b.h .. " ", bhl }, { ("[%s]"):format(count), hl } }
   local used = 7 + vim.fn.strdisplaywidth(("[%s]"):format(count))
   if status then
     table.insert(chunks, { " " .. status[1], status[2] })
     used = used + 1 + vim.fn.strdisplaywidth(status[1])
   end
-  table.insert(chunks, { " " .. string.rep("─", math.max(1, width - used - 1)) .. "╮", bhl })
+  table.insert(chunks, { " " .. b.h:rep(math.max(1, width - used - 1)) .. b.tr, bhl })
   return chunks
 end
 
@@ -387,6 +412,44 @@ local function insert_bar(width)
   return line, buttons
 end
 
+--- "Run above / Run below / Delete" buttons for the selected cell, right-aligned so
+--- they end at text column `right` (exclusive). Returns the chunks, the column where
+--- they start and the buttons' text-column ranges (0-based, end exclusive).
+local ACTIONS = {
+  { "above", "󰁝", "Run above", "UranusCellAction" },
+  { "below", "󰁅", "Run below", "UranusCellAction" },
+  { "delete", "󰆴", "Delete", "UranusCellActionDelete" },
+}
+local function action_buttons(right, join, join_hl)
+  local function build(labels)
+    local chunks, ranges, col = {}, {}, 0
+    for i, a in ipairs(ACTIONS) do
+      if i > 1 then
+        table.insert(chunks, { join, join_hl })
+        col = col + vim.fn.strdisplaywidth(join)
+      end
+      local text = labels and (" %s %s "):format(a[2], a[3]) or (" %s "):format(a[2])
+      local w = vim.fn.strdisplaywidth(text)
+      table.insert(chunks, { text, a[4] })
+      table.insert(ranges, { action = a[1], s = col, e = col + w })
+      col = col + w
+    end
+    return chunks, ranges, col
+  end
+  local chunks, ranges, w = build(true)
+  if w > right / 2 then
+    chunks, ranges, w = build(false)
+  end
+  local start = right - w
+  if start < 20 then
+    return nil
+  end
+  for _, r in ipairs(ranges) do
+    r.s, r.e = r.s + start, r.e + start
+  end
+  return chunks, start, ranges
+end
+
 local function output_lines(cs, width, head)
   local out = {}
   for _, l in ipairs(head or {}) do
@@ -445,7 +508,10 @@ function M.render(buf)
   local seen = {}
   local active_row = api.nvim_get_current_buf() == buf and cursor_row() or -1
   st.active = false
+  st.active_key = false
+  st.md_row = nil
   st.bar = nil
+  st.actions = nil
   local clen = #st.comment
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
   st.box_heads = {}
@@ -455,6 +521,12 @@ function M.render(buf)
     local head -- virtual lines that close the code box, before the outputs
     if c.kind == "code" and config.boxed_cells and active then
       st.active = c.id or c.first
+    end
+    if active then
+      st.active_key = M._cell_key(c)
+      if c.kind ~= "code" then
+        st.md_row = active_row
+      end
     end
     if c.kind == "code" and outline() then
       c.box_hl = active and "UranusCellBorderActive" or "UranusCellBorder"
@@ -466,10 +538,24 @@ function M.render(buf)
         hl_mode = "combine",
         priority = 200,
       })
+      if active and config.cell_actions then
+        -- on the box's top edge (code) or the quiet marker row (markdown), like VS Code
+        local boxed = c.kind == "code" and outline()
+        local chunks, start, ranges = action_buttons(boxed and width - 1 or width + 1, boxed and bx().h or " ", c.box_hl)
+        if chunks then
+          api.nvim_buf_set_extmark(buf, ns_ui, c.row, 0, {
+            virt_text = chunks,
+            virt_text_win_col = start,
+            priority = 210,
+          })
+          st.actions = { row = c.row, buttons = ranges }
+        end
+      end
     end
     if c.kind == "code" and outline() then
       -- outlined box; the left column is one big run (■ stop) button
       local bhl = c.box_hl
+      local b = bx()
       local busy = cs and (cs.state == "running" or cs.state == "queued")
       local btn = busy and " ■ " or " ▶ "
       local btn_hl = busy and "UranusStripStop" or "UranusStripRun"
@@ -478,9 +564,9 @@ function M.render(buf)
       local mid = math.floor((first_body + body_last) / 2)
       local function strip(show)
         return {
-          { "│", bhl },
+          { b.v, bhl },
           { show and btn or "   ", show and btn_hl or "UranusStrip" },
-          { "│", bhl },
+          { b.v, bhl },
           { " ", "" },
         }
       end
@@ -492,7 +578,7 @@ function M.render(buf)
           right_gravity = false,
         })
         api.nvim_buf_set_extmark(buf, ns_ui, r, 0, {
-          virt_text = { { "│", bhl } },
+          virt_text = { { b.v, bhl } },
           virt_text_win_col = width,
           priority = 150,
         })
@@ -502,10 +588,10 @@ function M.render(buf)
         -- empty cell: one virtual row so the button has somewhere to live
         local row = strip(true)
         table.insert(row, { string.rep(" ", math.max(0, width - STRIP - 1)), "" })
-        table.insert(row, { "│", bhl })
+        table.insert(row, { b.v, bhl })
         table.insert(head, row)
       end
-      table.insert(head, { { "╰───┴" .. string.rep("─", math.max(0, width - STRIP)) .. "╯", bhl } })
+      table.insert(head, { { b.bl .. b.h:rep(3) .. b.tu .. b.h:rep(math.max(0, width - STRIP)) .. b.br, bhl } })
       st.box_heads[c.id or c.first] = #head
     elseif c.kind == "code" and config.boxed_cells then
       -- Neovim 0.9: a shaded panel from the prompt row to the last code line
@@ -535,7 +621,10 @@ function M.render(buf)
         end
       end
       if c.kind == "markdown" then
-        markdown.decorate(buf, ns_ui, md, config.conceal_markdown)
+        markdown.decorate(buf, ns_ui, md, config.conceal_markdown, {
+          cursor_row = active and active_row or nil,
+          width = width,
+        })
         -- an empty markdown cell would be invisible: show where to type
         local empty = true
         for r = c.first, c.last do
@@ -604,6 +693,42 @@ function M.render(buf)
       st.out_marks[id] = nil
       clear_images(st, id)
     end
+  end
+  M.draw_cursorline(buf)
+end
+
+--- Identity of a cell for "did the cursor enter another cell / grow the box".
+function M._cell_key(c)
+  return ("%s:%d"):format(c.id or c.first, c.anchor)
+end
+
+--- The plugin draws the cursor line itself in notebook windows ('cursorlineopt' is
+--- "number" there): a plain highlight on the text, which stops where the button
+--- column's virtual text starts instead of running through it.
+function M.draw_cursorline(buf)
+  api.nvim_buf_clear_namespace(buf, ns_cur, 0, -1)
+  if api.nvim_get_current_buf() ~= buf or not vim.w.uranus_cursorline then
+    return
+  end
+  local row = cursor_row()
+  pcall(api.nvim_buf_set_extmark, buf, ns_cur, row, 0, {
+    end_row = row + 1,
+    end_col = 0,
+    hl_group = "UranusCursorLine",
+    hl_eol = true,
+    priority = 1,
+  })
+end
+
+--- Take over the cursor line in the current window (see draw_cursorline).
+function M.own_cursorline(buf)
+  if not outline() or api.nvim_get_current_buf() ~= buf then
+    return
+  end
+  local win = api.nvim_get_current_win()
+  if vim.wo[win].cursorline then
+    vim.w[win].uranus_cursorline = true
+    api.nvim_set_option_value("cursorlineopt", "number", { scope = "local", win = win })
   end
 end
 
@@ -979,6 +1104,27 @@ function M.insert_cell(where, kind)
   M.schedule_render(buf, 0)
 end
 
+--- A click on one of the selected cell's buttons (Run above / Run below / Delete).
+---@param row integer 0-based marker row of the cell
+function M.cell_action(row, action)
+  local buf = api.nvim_get_current_buf()
+  if not M.bufs[buf] then
+    return
+  end
+  local c = M.cell_at(buf, row)
+  if not c then
+    return
+  end
+  api.nvim_win_set_cursor(0, { math.min(c.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })
+  if action == "above" then
+    M.run("above")
+  elseif action == "below" then
+    M.run("below")
+  elseif action == "delete" then
+    M.delete_cell()
+  end
+end
+
 function M.delete_cell()
   local buf, st = buf_state()
   if not st then
@@ -1348,12 +1494,16 @@ function M.attach(buf)
     buffer = buf,
     callback = function()
       local st = M.bufs[buf]
-      if not st or not config.boxed_cells then
+      if not st then
         return
       end
-      local c = M.cell_at(buf, cursor_row())
-      local key = c and (c.id or c.first) or false
-      if key ~= st.active then
+      M.draw_cursorline(buf)
+      local row = cursor_row()
+      local c = M.cell_at(buf, row)
+      local key = c and M._cell_key(c) or false
+      -- redraw when the cursor enters another cell (or grows its box), and on every
+      -- line change in markdown: the cursor line shows its raw text
+      if key ~= st.active_key or (c and c.kind ~= "code" and row ~= st.md_row) then
         M.schedule_render(buf, 0)
       end
     end,
@@ -1365,6 +1515,7 @@ function M.attach(buf)
       if config.conceal_markdown and vim.wo.conceallevel == 0 then
         vim.wo.conceallevel = 2
       end
+      M.own_cursorline(buf)
       M.schedule_render(buf, 0)
     end,
   })
@@ -1378,6 +1529,13 @@ function M.attach(buf)
   })
   if config.conceal_markdown and api.nvim_get_current_buf() == buf and vim.wo.conceallevel == 0 then
     vim.wo.conceallevel = 2
+  end
+  M.own_cursorline(buf)
+  if outline() then
+    -- Indent guides are drawn at window columns that don't know about the button
+    -- column's inline text: they land on the box's left edge. Turn them off here.
+    vim.b[buf].snacks_indent = false
+    vim.b[buf].miniindentscope_disable = true
   end
   require("uranus.keys").setup(buf)
 end

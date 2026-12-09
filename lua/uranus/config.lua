@@ -23,6 +23,10 @@ M.defaults = {
   boxed_cells = true,
   -- VS Code-style "+ Code  + Markdown" buttons under the selected cell
   insert_buttons = true,
+  -- "Run above / Run below / Delete" buttons on the selected cell's top edge
+  cell_actions = true,
+  -- Box outline: "heavy" (thick lines) or "rounded" (thin, rounded corners)
+  border = "heavy",
   -- Gutter drawn in front of output lines ("│ " suits boxed_cells = false)
   output_border = " ",
   -- Format on save. nil = follow LazyVim's autoformat setting (<leader>uf),

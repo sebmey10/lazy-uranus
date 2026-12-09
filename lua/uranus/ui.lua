@@ -7,6 +7,18 @@ local fallback = {
   "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
 }
 
+--- Mix two 0xRRGGBB colours: t = 0 gives a, t = 1 gives b.
+function M.blend(a, b, t)
+  local function ch(x, sh)
+    return math.floor(x / 2 ^ sh) % 256
+  end
+  local r = {}
+  for _, sh in ipairs({ 16, 8, 0 }) do
+    r[#r + 1] = math.floor(ch(a, sh) * (1 - t) + ch(b, sh) * t + 0.5)
+  end
+  return ("#%02x%02x%02x"):format(r[1], r[2], r[3])
+end
+
 local function get_hl(name)
   local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
   return ok and hl or {}
@@ -51,10 +63,29 @@ function M.setup_highlights()
     return "Title"
   end
   local colors = { "Title", "Constant", "Function", "Type", "Identifier", "Special" }
+  local normal = get_hl("Normal")
+  local dark = vim.o.background == "dark"
+  -- Transparent themes have no Normal background: assume the terminal's is near black/white.
+  local base_bg = normal.bg or (dark and 0x101010 or 0xf8f8f8)
   for i = 1, 6 do
     local target = pick("@markup.heading." .. i .. ".markdown", "@markup.heading." .. i, "markdownH" .. i, colors[i])
-    vim.api.nvim_set_hl(0, "UranusMdH" .. i, { link = target, default = true })
+    local hfg = get_hl(target).fg or normal.fg
+    -- A terminal can't use a bigger font, so headings get weight instead: bold text on a
+    -- tinted band (H1–H3), with a rule under H1 and H2.
+    vim.api.nvim_set_hl(0, "UranusMdH" .. i, { fg = hfg, bold = true, default = true })
+    if hfg then
+      local t = ({ 0.30, 0.22, 0.15 })[i]
+      if t then
+        vim.api.nvim_set_hl(0, "UranusMdH" .. i .. "Bg", { bg = M.blend(base_bg, hfg, t), default = true })
+      end
+      vim.api.nvim_set_hl(0, "UranusMdH" .. i .. "Rule", { fg = hfg, default = true })
+    else
+      vim.api.nvim_set_hl(0, "UranusMdH" .. i .. "Bg", { link = "CursorLine", default = true })
+      vim.api.nvim_set_hl(0, "UranusMdH" .. i .. "Rule", { link = target, default = true })
+    end
   end
+  vim.api.nvim_set_hl(0, "UranusMdUnderline", { underline = true, default = true })
+  vim.api.nvim_set_hl(0, "UranusMdTable", { link = "WinSeparator", default = true })
   local md = {
     UranusMdCode = { "@markup.raw.markdown_inline", "@markup.raw", "@text.literal", "String" },
     UranusMdLink = { "@markup.link.label.markdown_inline", "@markup.link", "@text.reference", "Underlined" },
@@ -72,20 +103,10 @@ function M.setup_highlights()
   vim.api.nvim_set_hl(0, "UranusRaw", { link = "Comment", default = true })
   -- Markdown prose: normal text colour, not italic comment colour.
   -- nocombine: the comment syntax underneath must not leak its italic.
-  local normal = get_hl("Normal")
   vim.api.nvim_set_hl(0, "UranusMarkdown", { fg = normal.fg, nocombine = true, default = true })
   vim.api.nvim_set_hl(0, "UranusMarkdownMarker", { fg = normal.bg, bg = normal.bg, nocombine = true, default = true })
   -- Code cell box (Colab style): Normal background nudged towards the text colour.
-  local function blend(a, b, t)
-    local function ch(x, sh)
-      return math.floor(x / 2 ^ sh) % 256
-    end
-    local r = {}
-    for _, sh in ipairs({ 16, 8, 0 }) do
-      r[#r + 1] = math.floor(ch(a, sh) * (1 - t) + ch(b, sh) * t + 0.5)
-    end
-    return ("#%02x%02x%02x"):format(r[1], r[2], r[3])
-  end
+  local blend = M.blend
   local cell_bg
   if normal.bg then
     local fg = normal.fg or (vim.o.background == "dark" and 0xffffff or 0)
@@ -107,11 +128,23 @@ function M.setup_highlights()
   vim.api.nvim_set_hl(0, "UranusCellBorder", border and { fg = border, default = true } or { link = "WinSeparator", default = true })
   local accent = get_hl("Function").fg or get_hl("Title").fg
   vim.api.nvim_set_hl(0, "UranusCellBorderActive", accent and { fg = accent, default = true } or { link = "FloatBorder", default = true })
-  vim.api.nvim_set_hl(0, "UranusStrip", { bg = cell_bg, default = true })
+  -- The button column must not look like the cursor line: with a transparent theme
+  -- cell_bg falls back to CursorLine's colour, so tint it with the run colour instead.
   local ok_fg = get_hl("DiagnosticOk").fg or get_hl("String").fg
   local err_fg = get_hl("DiagnosticError").fg or get_hl("ErrorMsg").fg
-  vim.api.nvim_set_hl(0, "UranusStripRun", { fg = ok_fg, bg = cell_bg, bold = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusStripStop", { fg = err_fg, bg = cell_bg, bold = true, default = true })
+  local cul_bg = get_hl("CursorLine").bg
+  local strip_bg = cell_bg
+  if ok_fg and (not normal.bg or (cul_bg and ("#%06x"):format(cul_bg) == cell_bg)) then
+    strip_bg = blend(base_bg, ok_fg, 0.12)
+  end
+  vim.api.nvim_set_hl(0, "UranusStrip", { bg = strip_bg, default = true })
+  vim.api.nvim_set_hl(0, "UranusStripRun", { fg = ok_fg, bg = strip_bg, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UranusStripStop", { fg = err_fg, bg = strip_bg, bold = true, default = true })
+  -- cursor line drawn by the plugin inside the box (see notebook.lua: draw_cursorline)
+  vim.api.nvim_set_hl(0, "UranusCursorLine", { link = "CursorLine", default = true })
+  -- Run above / Run below / Delete on the selected cell
+  vim.api.nvim_set_hl(0, "UranusCellAction", { fg = normal.fg, bg = active_bg, default = true })
+  vim.api.nvim_set_hl(0, "UranusCellActionDelete", { fg = err_fg, bg = active_bg, default = true })
   for i, name in ipairs(ansi) do
     local c = vim.g["terminal_color_" .. (i - 1)] or fallback[i]
     local b = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8]

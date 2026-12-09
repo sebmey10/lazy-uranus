@@ -3,6 +3,26 @@
 Newest first. One entry per working session: what changed, what was verified, what is
 left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 
+## 2026-12-09 (editing fixes from real use)
+- New/empty cells: the box now takes in an empty cell's blank line and a trailing blank
+  line holding the cursor (`o` at the end of a cell), so typing never lands below the
+  box / outputs / insert bar. A click inside an empty box at the end of the buffer adds
+  a line and starts insert mode. Toolbar `+ Cell` enters insert mode too.
+- Selected cell gets clickable `Run above · Run below · Delete` on its top edge
+  (markdown: on the hidden marker row); `nb.cell_action`.
+- Cursor line drawn by the plugin inside the box (`cursorlineopt=number` in notebook
+  windows); the button column has its own tint, it matched CursorLine on transparent
+  themes. Indent guides (snacks / mini.indentscope) off in notebook buffers: they drew
+  over the box's left edge.
+- Markdown: inline HTML (`<h1>`…`<h6>`, `<b>`, `<a>`, `<img>`, `<br>`, comments,
+  entities) and GFM pipe tables rendered; headings bold on a tinted band, rules under
+  H1/H2; the cursor's line shows raw text. Heavy box borders (`border = "rounded"` for
+  the old look).
+- Engine no longer reports "kernel died" for kernels it stopped while Neovim quits.
+- Verified in the maintainer's LazyVim (Neovim 0.12.6, tmux + SGR mouse clicks) on the
+  llm-course notebooks. features + kernel_ops pass; e2e passes except "kernelspec
+  recorded", which assumes the found kernel is named `python3`.
+
 ## 2026-12-09 (zero setup)
 - Kernels need no setup: ipykernel is installed into a bare project venv, uv projects
   without a venv are synced, and with no Python kernel at all the engine creates its

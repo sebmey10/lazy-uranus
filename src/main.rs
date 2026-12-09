@@ -375,6 +375,10 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
     }
     let (channel, m) = match ev.kind {
         KernelEventKind::Died(why) => {
+            if doc.kernel.conn.is_none() {
+                // we stopped it ourselves (engine exit): not a crash to report
+                return;
+            }
             doc.kernel.state = KState::Dead;
             doc.kernel.conn = None;
             doc.replied.clear();

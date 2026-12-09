@@ -35,8 +35,8 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
 - **Open any notebook**: yours, a colleague's, one from GitHub. Outputs, metadata,
   attachments and unknown fields are preserved, and files are written exactly the way
   Jupyter writes them, so git diffs stay clean.
-- **Looks like Google Colab**: each code cell sits in its own rounded, outlined box
-  (`╭───┬─ [n] ✓ 1.2s ──╮`) with a narrow column on its left that is one big ▶ run button
+- **Looks like Google Colab**: each code cell sits in its own outlined box
+  (`┏━━━┳━ [n] ✓ 1.2s ━━┓`) with a narrow column on its left that is one big ▶ run button
   (■ to stop while it runs); click anywhere in that column. The selected cell's outline is
   highlighted, outputs and plots appear right
   under the box, and markdown cells read as plain, rendered prose. Prefer the classic
@@ -44,6 +44,8 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
 - **Add cells like in VS Code**: a `+ Code  + Markdown` bar sits under the selected cell;
   click a button and start typing in the new cell. (`<leader>jb` / `<leader>jB` do the
   same from the keyboard.)
+- **Cell buttons**: the selected cell shows `Run above`, `Run below` and `Delete` on its
+  top edge (`<leader>ju`, `<leader>je`, `<leader>jd` from the keyboard).
 - **Press play**: every cell has a ▶ button (click it, or press `<CR>` on the prompt
   line; it turns into ■ to stop a running cell), and the window bar has a toolbar:
   ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear and the
@@ -63,9 +65,10 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
   so LSP, Treesitter, completion, snippets and formatting all work. IPython syntax
   (`%magic`, `!cmd`, `obj?`, top-level `await`, a bare expression at the end of a cell)
   doesn't produce false LSP errors, and LazyVim's autoformat runs on save.
-- **Rendered markdown cells**: headings, **bold**, *italic*, `code`, links, bullet and
-  task lists, quotes, rules, fenced code and math are shown rendered; the raw markdown
-  comes back on the line you're editing.
+- **Rendered markdown cells**: headings (bold, on a coloured band), **bold**, *italic*,
+  `code`, links, bullet and task lists, quotes, rules, tables, fenced code, math and
+  inline HTML (`<h1>`, `<b>`, `<a>`, `<img>`, `<br>`, entities, …) are shown rendered;
+  the raw markdown comes back on the line you're editing.
 - **Cell operations**: insert above or below, delete, split, merge, move, change type
   (code / markdown), `]j` / `[j` motions and `ij` / `aj` text objects.
 - **Kernels just work, no setup**: there is no kernel to pick. The plugin uses your
@@ -201,6 +204,8 @@ Defaults are shown below. Pass any of them in `opts`:
     image_blocks = true,       -- other terminals: draw plots with colored blocks
     boxed_cells = true,        -- Colab-style boxes (false: classic Jupyter "In [n]:" rules)
     insert_buttons = true,     -- "+ Code  + Markdown" bar under the selected cell
+    cell_actions = true,       -- Run above / Run below / Delete on the selected cell
+    border = "heavy",          -- box outline: "heavy" or "rounded"
     output_border = " ",       -- gutter before output lines ("│ " suits boxed_cells = false)
     wrap_output = true,        -- wrap long output lines to the window
     format_on_save = nil,      -- nil: follow LazyVim autoformat; true: always; false: never
@@ -221,7 +226,8 @@ Every highlight group is `default`-linked, so you can restyle with `UranusOutput
 `UranusPromptError`, `UranusRule`, `UranusBorder`, `UranusMarkdown`, `UranusMdH1`…`UranusMdH6`,
 `UranusMdBold`, `UranusMdItalic`, `UranusMdCode`, `UranusMdLink`, `UranusMdQuote`,
 `UranusCellBorder`, `UranusCellBorderActive` (box outlines), `UranusStrip`, `UranusStripRun`,
-`UranusStripStop` (the button column), `UranusCell`, `UranusCellActive` (Neovim 0.9 panels), `UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
+`UranusStripStop` (the button column), `UranusCursorLine`, `UranusCellAction`,
+`UranusCellActionDelete`, `UranusMdH1Bg`…`UranusMdH3Bg`, `UranusMdTable`, `UranusCell`, `UranusCellActive` (Neovim 0.9 panels), `UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
 
 Statusline component: `require("uranus").status()`.
 

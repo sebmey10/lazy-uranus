@@ -22,7 +22,8 @@ local function dispatch(line)
     if cb then
       cb(msg.error, msg.result)
     end
-  elseif msg.event then
+  elseif msg.event and not M.stopping then
+    -- (while Neovim quits, the engine reports kernels going away: nothing to show)
     local h = M.handlers[msg.event]
     if h then
       local okh, err = pcall(h, msg.params or {})
@@ -119,6 +120,7 @@ end
 function M.stop(wait)
   local j = job
   if j then
+    M.stopping = wait ~= nil
     pcall(vim.fn.chanclose, j, "stdin")
     if wait then
       vim.fn.jobwait({ j }, wait)

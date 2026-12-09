@@ -17,7 +17,7 @@ M.actions = {
   { id = 3, icon = "■", label = "Stop", hl = "UranusButtonStop", fn = function() require("uranus.notebook").interrupt() end },
   { id = 4, icon = "↻", label = "Restart", hl = "UranusButton", fn = function() require("uranus.notebook").restart(false) end },
   { id = 5, icon = "⟲", label = "Restart & run all", hl = "UranusButton", fn = function() require("uranus.notebook").restart(true) end },
-  { id = 6, icon = "+", label = "Cell", hl = "UranusButton", fn = function() require("uranus.notebook").insert_cell("below") end },
+  { id = 6, icon = "+", label = "Cell", hl = "UranusButton", fn = function() require("uranus.notebook").insert_cell("below") vim.cmd("startinsert!") end },
   { id = 7, icon = "⌫", label = "Clear", hl = "UranusButton", fn = function() require("uranus.notebook").clear(true) end },
   { id = 8, icon = "", label = "kernel", hl = "UranusButtonKernel", fn = function() require("uranus.notebook").select_kernel() end },
 }
@@ -152,6 +152,17 @@ function M.mouse(buf)
         nb.run("cell")
       end
     end
+    -- Run above / Run below / Delete on the selected cell's top edge
+    local acts = st and st.actions
+    if not owner and acts and pos.line - 1 == acts.row then
+      local col = textcol - 1
+      for _, b in ipairs(acts.buttons) do
+        if col >= b.s and col < b.e then
+          api.nvim_set_current_win(pos.winid)
+          return nb.cell_action(acts.row, b.action)
+        end
+      end
+    end
     if owner and outline and textcol >= 1 and textcol <= 5 then
       -- the bottom edge (and the button row of an empty cell) belong to the button column
       for _, c in ipairs(nb.layout(buf)) do
@@ -171,6 +182,19 @@ function M.mouse(buf)
             api.nvim_win_set_cursor(pos.winid, { bar.row + 1, 0 })
             nb.insert_cell("below", b.kind)
             vim.cmd("startinsert!")
+            return
+          end
+        end
+      end
+      -- inside the box of an empty cell with no line of its own (end of the buffer):
+      -- make one and start typing there
+      if outline then
+        for _, c in ipairs(nb.layout(buf)) do
+          if c.kind == "code" and c.row and c.anchor == c.row and c.anchor + 1 == owner and idx < ((st.box_heads or {})[c.id or c.first] or 0) then
+            api.nvim_set_current_win(pos.winid)
+            api.nvim_buf_set_lines(buf, c.row + 1, c.row + 1, false, { "" })
+            api.nvim_win_set_cursor(pos.winid, { c.row + 2, 0 })
+            vim.cmd("startinsert")
             return
           end
         end
