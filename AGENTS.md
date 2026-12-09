@@ -92,6 +92,7 @@ cargo build --release
 nvim --headless -u NONE -c "luafile tests/e2e.lua"
 nvim --headless -u NONE -c "luafile tests/kernel_ops.lua"
 nvim --headless -u NONE -c "luafile tests/features.lua"
+nvim --headless -u NONE -c "luafile tests/auto_env.lua"   # needs uv + network
 ```
 
 The Lua tests need `python3 -m pip install ipykernel matplotlib`. Hand these runs to the

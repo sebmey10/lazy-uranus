@@ -11,6 +11,7 @@ mod notebook;
 mod render;
 
 use anyhow::{Context, Result, anyhow};
+use kernel::env;
 use kernel::spec::{self, KernelSpec};
 use kernel::{Channel, KernelConn, KernelEvent, KernelEventKind};
 use notebook::{Marker, Notebook};
@@ -94,7 +95,10 @@ struct State {
     replies: HashMap<String, oneshot::Sender<Value>>,
     generation: u64,
     render: render::Opts,
-    specs_cache: Option<Vec<KernelSpec>>,
+    /// kernels found per notebook directory (each project has its own envs)
+    specs_cache: HashMap<PathBuf, Vec<KernelSpec>>,
+    /// prepare a Python environment by itself when none is usable (`auto_kernel`)
+    auto_kernel: bool,
     /// cells with new output not yet sent to the editor (flushed every 30 ms)
     dirty: Vec<(String, String)>,
 }
@@ -169,15 +173,57 @@ fn kernel_payload(nb_id: &str, doc: &Doc, state: &str) -> Value {
         "nb": nb_id, "state": state,
         "name": spec.map(|s| s.name.clone()),
         "display_name": spec.map(|s| s.display_name.clone()),
+        "gpu": env::gpu_known(),
     })
 }
 
 impl State {
     fn specs(&mut self, cwd: &Path, refresh: bool) -> Vec<KernelSpec> {
-        if refresh || self.specs_cache.is_none() {
-            self.specs_cache = Some(spec::discover(cwd));
+        if refresh || !self.specs_cache.contains_key(cwd) {
+            self.specs_cache
+                .insert(cwd.to_path_buf(), spec::discover(cwd));
         }
-        self.specs_cache.clone().unwrap_or_default()
+        self.specs_cache.get(cwd).cloned().unwrap_or_default()
+    }
+}
+
+/// Make sure a Python notebook has an environment with ipykernel before its kernel
+/// starts (see `kernel/env.rs`). Progress and failures are reported as events.
+async fn prepare_env(shared: &Shared, out: &Out, nb_id: &str) {
+    // A uv project may need two steps (sync, then ipykernel); never loop forever.
+    for _ in 0..3 {
+        let (plan, cwd) = {
+            let mut st = shared.lock().await;
+            if !st.auto_kernel {
+                return;
+            }
+            let Some(doc) = st.docs.get(nb_id) else {
+                return;
+            };
+            if !doc.nb.language().eq_ignore_ascii_case("python") {
+                return;
+            }
+            let cwd = notebook_dir(&doc.nb);
+            let specs = st.specs(&cwd, false);
+            (env::plan(&cwd, &specs), cwd)
+        };
+        let Some(plan) = plan else {
+            return;
+        };
+        out.event(
+            "kernel",
+            json!({"nb": nb_id, "state": "preparing", "message": plan.describe()}),
+        );
+        let res = env::prepare(&plan).await;
+        let mut st = shared.lock().await;
+        st.specs(&cwd, true);
+        if let Err(e) = res {
+            out.event(
+                "log",
+                json!({"level": "error", "message": format!("lazy-uranus could not prepare a Python environment: {e:#}")}),
+            );
+            return;
+        }
     }
 }
 
@@ -190,6 +236,11 @@ fn start_kernel(
     wanted: Option<String>,
 ) {
     tokio::spawn(async move {
+        env::gpu().await; // detected once, shown with the kernel status
+        if wanted.is_none() {
+            // a kernel the user picked by hand is used as is
+            prepare_env(&shared, &out, &nb_id).await;
+        }
         let (spec, cwd, generation) = {
             let mut st = shared.lock().await;
             st.generation += 1;
@@ -227,7 +278,7 @@ fn start_kernel(
                         "kernel",
                         json!({
                             "nb": nb_id, "state": "missing",
-                            "message": format!("No Jupyter kernel found for '{lang}'. Run :UranusInstall to set one up (installs ipykernel)."),
+                            "message": format!("No Jupyter kernel found for '{lang}'. Install one for it (for Python: :Uranus install-kernel), then run the cell again."),
                         }),
                     );
                     for c in queued {
@@ -529,6 +580,9 @@ async fn handle_request(
                 st.render.blocks = Some((c, r));
             } else if p.get("blocks").is_some() {
                 st.render.blocks = None;
+            }
+            if let Some(b) = p["auto_kernel"].as_bool() {
+                st.auto_kernel = b;
             }
             Ok(json!(true))
         }
@@ -878,6 +932,10 @@ async fn main() -> Result<()> {
         println!("uranus {VERSION}");
         return Ok(());
     }
+    if args.iter().any(|a| a == "--gpu") {
+        println!("{}", env::gpu().await.unwrap_or_else(|| "none".into()));
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--kernels") {
         for s in spec::discover(&std::env::current_dir()?) {
             println!(
@@ -915,7 +973,8 @@ async fn main() -> Result<()> {
             image_dir,
             blocks: None,
         },
-        specs_cache: None,
+        specs_cache: HashMap::new(),
+        auto_kernel: true,
         dirty: Vec::new(),
     }));
 
@@ -1007,6 +1066,7 @@ async fn main() -> Result<()> {
             .filter_map(|d| d.kernel.conn.take())
             .collect()
     };
+    env::stop_preparing();
     for c in &conns {
         c.request_shutdown();
     }

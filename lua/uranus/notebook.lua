@@ -427,7 +427,8 @@ end
 local function text_width(buf)
   local win = vim.fn.win_findbuf(buf)[1]
   if not win then
-    return nil
+    -- hidden notebook (another buffer is in its window): render for a full-width window
+    return vim.o.columns - 8
   end
   local info = vim.fn.getwininfo(win)[1]
   return api.nvim_win_get_width(win) - (info and info.textoff or 0) - 1
@@ -669,7 +670,11 @@ rpc.handlers.kernel = function(p)
     return
   end
   st.kernel = vim.tbl_extend("force", st.kernel or {}, p)
-  if p.state == "starting" then
+  if p.state == "preparing" and p.message and kernel_msgs[p.nb] ~= p.message then
+    -- a one-time environment setup (ipykernel install, uv sync, ...): can take a while
+    kernel_msgs[p.nb] = p.message
+    vim.notify(p.message, vim.log.levels.INFO, { title = "lazy-uranus" })
+  elseif p.state == "starting" then
     vim.notify(("Starting kernel %s …"):format(p.display_name or ""), vim.log.levels.INFO, { title = "lazy-uranus" })
   elseif (p.state == "dead" or p.state == "missing") and p.message and kernel_msgs[p.nb] ~= p.message then
     kernel_msgs[p.nb] = p.message
@@ -1389,6 +1394,7 @@ function M.status(buf)
     idle = "○",
     busy = "●",
     starting = "◌",
+    preparing = "◌",
     dead = "✗",
     missing = "✗",
     off = "◌",
@@ -1398,7 +1404,8 @@ function M.status(buf)
     name = "no kernel"
   end
   local label = (k.state == "off" or not k.state) and "" or (" " .. k.state)
-  return ("󰠮 %s %s%s"):format(name, icon, label)
+  local gpu = (k.gpu and k.gpu ~= vim.NIL) and " · GPU" or ""
+  return ("󰠮 %s %s%s%s"):format(name, icon, label, gpu)
 end
 
 return M

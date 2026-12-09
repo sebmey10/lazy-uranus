@@ -43,7 +43,7 @@ fn exe(name: &str) -> String {
 }
 
 /// The interpreter inside an environment prefix (venv / conda / sys.prefix).
-fn prefix_python(prefix: &Path) -> Option<PathBuf> {
+pub fn prefix_python(prefix: &Path) -> Option<PathBuf> {
     let candidates = if cfg!(windows) {
         vec![
             prefix.join("python.exe"),
@@ -58,15 +58,15 @@ fn prefix_python(prefix: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn which(name: &str) -> Option<PathBuf> {
+pub fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|d| d.join(exe(name)))
         .find(|p| p.is_file())
 }
 
-/// Project-local virtualenvs, searched upward from `cwd`.
-pub fn project_envs(cwd: &Path) -> Vec<PathBuf> {
+/// Project virtualenvs: `$VIRTUAL_ENV`, then `.venv` / `venv` / … searched upward from `cwd`.
+pub fn project_venvs(cwd: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(v) = std::env::var_os("VIRTUAL_ENV") {
         out.push(PathBuf::from(v));
@@ -81,6 +81,13 @@ pub fn project_envs(cwd: &Path) -> Vec<PathBuf> {
         }
         dir = d.parent();
     }
+    out.dedup();
+    out
+}
+
+/// Project virtualenvs plus the active conda environment.
+pub fn project_envs(cwd: &Path) -> Vec<PathBuf> {
+    let mut out = project_venvs(cwd);
     if let Some(c) = std::env::var_os("CONDA_PREFIX") {
         out.push(PathBuf::from(c));
     }
@@ -168,7 +175,7 @@ fn load_spec(dir: &Path, source: &str) -> Option<KernelSpec> {
     })
 }
 
-fn has_ipykernel(python: &Path) -> bool {
+pub fn has_ipykernel(python: &Path) -> bool {
     std::process::Command::new(python)
         .args(["-c", "import ipykernel"])
         .stdin(std::process::Stdio::null())
@@ -261,6 +268,18 @@ pub fn discover(cwd: &Path) -> Vec<KernelSpec> {
                 break;
             }
         }
+    }
+
+    // Last resort: the environment lazy-uranus prepared itself (see env.rs).
+    let managed = super::env::managed_dir();
+    if let Some(py) = prefix_python(&managed)
+        && has_ipykernel(&py)
+    {
+        push(
+            python_spec("lazy-uranus", "Python (lazy-uranus)", &py, "managed"),
+            &mut specs,
+            &mut order,
+        );
     }
 
     order.into_iter().filter_map(|n| specs.remove(&n)).collect()

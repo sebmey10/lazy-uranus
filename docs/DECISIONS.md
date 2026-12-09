@@ -44,3 +44,22 @@ date, decision, why, what it rules out.
     right edge is `virt_text_win_col`, the bottom edge is the first virtual line under
     the cell. Inline virtual text needs Neovim 0.10; 0.9 falls back to shaded panels.
     Clicks in the column (5 cells) on any box row, real or virtual, run the cell.
+14. **Zero-setup Python kernels** (2026-12, asked by the maintainer: "no setup, it should
+    know better than I do"). The engine prepares an environment before the first kernel
+    start: ipykernel into a bare project venv, `uv sync` for a uv project without a venv,
+    else its own env in the data dir (ipykernel, numpy, pandas, matplotlib). ipykernel
+    goes *into* the project venv (not an overlay env) so `import mypkg` and `%pip` behave
+    as in Jupyter; `uv sync` may remove it later, and it is then reinstalled in a second.
+    Only `uv.lock` projects are synced (syncing a pip project would write a new lock
+    file). Conda envs are used but never installed into. A kernel picked by hand is never
+    touched. `auto_kernel = false` turns all of it off.
+15. **GPU awareness is detection plus three env vars**, not a framework wrapper:
+    `nvidia-smi` (5 s timeout) or Apple silicon for the status line;
+    `TF_FORCE_GPU_ALLOW_GROWTH`, `XLA_PYTHON_CLIENT_PREALLOCATE=false` and
+    `UV_TORCH_BACKEND=auto` for kernels unless the user set them. Nothing is injected
+    into the user's namespace.
+16. **A kernel's whole process group is killed on close, restart and death**, not just
+    the kernel process: DataLoader workers or servers started from a cell would
+    otherwise keep RAM and GPU memory after the notebook is gone.
+17. **Kernel discovery is cached per notebook directory**, so two notebooks in two
+    projects get their own environments.

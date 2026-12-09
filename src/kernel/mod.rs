@@ -1,5 +1,6 @@
 //! Launching and talking to a Jupyter kernel over ZeroMQ.
 
+pub mod env;
 pub mod spec;
 pub mod wire;
 
@@ -119,6 +120,20 @@ fn runtime_dir() -> PathBuf {
     d
 }
 
+/// Kill everything left in a kernel's process group (it was started with `process_group(0)`,
+/// so the group id is the kernel's pid). Harmless when the group is already empty.
+fn kill_group(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        // SAFETY: kill(2) on the process group we created for the kernel.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
 fn sender_task<S: SocketSend + Send + 'static>(mut sock: S) -> mpsc::UnboundedSender<ZmqMessage> {
     let (tx, mut rx) = mpsc::unbounded_channel::<ZmqMessage>();
     tokio::spawn(async move {
@@ -204,6 +219,7 @@ impl KernelConn {
         let mut cmd = tokio::process::Command::new(&argv[0]);
         cmd.args(&argv[1..])
             .current_dir(cwd)
+            .envs(env::kernel_env())
             .envs(&spec.env)
             .env("JPY_SESSION_NAME", cwd.to_string_lossy().as_ref())
             .stdin(std::process::Stdio::null())
@@ -376,6 +392,7 @@ impl KernelConn {
             tokio::spawn(async move {
                 tokio::select! {
                     st = child.wait() => {
+                        kill_group(pid);
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         let t = tail.lock().unwrap().lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
                         let why = format!("kernel died ({})\n{}", st.map(|s| s.to_string()).unwrap_or_default(), t);
@@ -386,6 +403,8 @@ impl KernelConn {
                         if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
                             let _ = child.kill().await;
                         }
+                        // whatever the kernel started (DataLoader workers, servers, ...) goes too
+                        kill_group(pid);
                     }
                 }
                 let _ = std::fs::remove_file(cf);

@@ -33,15 +33,28 @@ function M.check()
       return l:match("%S")
     end, kernels)
     if #kernels == 0 then
-      err("no Jupyter kernels found", {
-        "Install ipykernel in your project: `uv add --dev ipykernel` or `pip install ipykernel`",
-        "or run :Uranus install-kernel",
-      })
+      if require("uranus.config").auto_kernel then
+        info("no Jupyter kernel yet: one is set up automatically the first time you run a Python cell")
+      else
+        err("no Jupyter kernels found", {
+          "Install ipykernel in your project: `uv add --dev ipykernel` or `pip install ipykernel`",
+          "or run :Uranus install-kernel (or set auto_kernel = true)",
+        })
+      end
     else
       ok(("%d kernel(s) found"):format(#kernels))
       for _, k in ipairs(kernels) do
         info(k)
       end
+    end
+  end
+
+  if bin then
+    local gpu = vim.trim(vim.fn.system({ bin, "--gpu" }))
+    if gpu ~= "" and gpu ~= "none" then
+      ok("GPU: " .. gpu .. " (kernels grow GPU memory as needed and free it when they stop)")
+    else
+      info("no GPU detected (nvidia-smi or Apple silicon): kernels run on the CPU")
     end
   end
 

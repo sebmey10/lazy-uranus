@@ -32,6 +32,11 @@ M.defaults = {
   conceal_markdown = true,
   -- Offer to download / build the engine automatically when it's missing
   auto_install = true,
+  -- Zero-setup kernels: when a Python notebook has no usable kernel, install
+  -- ipykernel into the project's venv (running `uv sync` first for a uv project with
+  -- no venv yet), or create lazy-uranus' own environment (ipykernel, numpy, pandas,
+  -- matplotlib) when there is no Python kernel at all. false = never install anything.
+  auto_kernel = true,
   -- Shut the kernel down when the notebook buffer is deleted
   shutdown_on_close = true,
   -- Clickable toolbar in the window bar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, kernel

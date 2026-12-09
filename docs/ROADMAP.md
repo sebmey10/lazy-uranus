@@ -6,6 +6,11 @@ an item is done when it is tested.
 ## Core
 - [x] Open / create / save `.ipynb` losslessly (Jupyter-style JSON)
 - [x] Kernel discovery: kernelspecs, project `.venv`/`venv`, `$VIRTUAL_ENV`, conda
+- [x] Zero setup: ipykernel installed into the project venv, `uv sync` for uv projects, own env as last resort
+- [x] GPU detection (NVIDIA, Apple silicon) in the status line; frameworks grow GPU memory as needed
+- [x] Kill the kernel's whole process group on close / restart (no leftover workers)
+- [ ] Poetry / pixi projects (find their env without a `.venv` in the project)
+- [ ] AMD GPUs (rocm-smi) in the GPU label
 - [x] Run cell / run all / above / below / run and advance, queueing
 - [x] Interrupt, restart, restart & run all, change kernel
 - [x] `input()` prompts (stdin channel), password prompts
@@ -47,6 +52,6 @@ an item is done when it is tested.
 - [ ] Verify snacks bigfile behaviour on very large notebooks
 
 ## Release
-- [x] CI: fmt, clippy, unit tests, headless Lua suites on stable + nightly
+- [x] CI: fmt, clippy, unit tests, headless Lua suites on stable + nightly (plus `auto_env` with uv)
 - [x] Release workflow: prebuilt binaries for Linux/macOS/Windows
 - [ ] First tagged release `v0.1.0` (needs the maintainer to push the tag)
