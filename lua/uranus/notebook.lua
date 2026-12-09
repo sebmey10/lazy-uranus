@@ -1,0 +1,1047 @@
+-- A notebook buffer: loading / saving .ipynb through the engine, tracking cells,
+-- drawing Jupyter-style prompts and outputs, and all cell actions.
+local config = require("uranus.config")
+local rpc = require("uranus.rpc")
+local ui = require("uranus.ui")
+
+local M = {}
+
+local api = vim.api
+local ns_cells = api.nvim_create_namespace("uranus.cells") -- one extmark per cell marker → cell id
+local ns_ui = api.nvim_create_namespace("uranus.ui") -- prompts, markdown styling
+local ns_out = api.nvim_create_namespace("uranus.out") -- output virtual lines
+local has_invalidate = vim.fn.has("nvim-0.10") == 1
+local uv = vim.uv or vim.loop
+
+---@class uranus.CellState
+---@field state? string queued|running|done|error|aborted|idle
+---@field count? integer
+---@field rendered? {lines: table, images: table, files: table, truncated: integer}
+---@field started? number
+---@field elapsed? number
+
+---@class uranus.Buf
+---@field nb string
+---@field comment string
+---@field pattern string
+---@field ids table<integer, string> extmark id → cell id
+---@field cells table<string, uranus.CellState>
+---@field out_marks table<string, integer>
+---@field images table<string, any>
+---@field kernel table
+
+---@type table<integer, uranus.Buf>
+M.bufs = {}
+local by_nb = {} ---@type table<string, integer>
+
+-- ───────────────────────────── cells ─────────────────────────────
+
+local function marker_kind(line, st)
+  if not line:match(st.pattern) then
+    return nil
+  end
+  local tag = line:match("%%%%%s*%[(%w+)%]")
+  tag = tag and tag:lower()
+  if tag == "markdown" or tag == "md" then
+    return "markdown"
+  elseif tag == "raw" then
+    return "raw"
+  end
+  return "code"
+end
+
+---@class uranus.Cell
+---@field row? integer 0-based marker row (nil for a preamble without marker)
+---@field first integer first body row
+---@field last integer last row (incl. trailing blanks)
+---@field anchor integer last non-blank row: outputs attach here
+---@field kind string
+---@field id? string
+
+--- Current cell layout of the buffer.
+---@return uranus.Cell[]
+function M.layout(buf)
+  local st = M.bufs[buf]
+  local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  local idrow = {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns_cells, 0, -1, { details = true })) do
+    local id = st.ids[m[1]]
+    if id and not (m[4] and m[4].invalid) then
+      idrow[m[2]] = id -- newest mark wins
+    end
+  end
+  local cells = {}
+  local cur
+  local function close(last)
+    if not cur then
+      return
+    end
+    cur.last = last
+    cur.anchor = cur.row or cur.first
+    for r = last, cur.first, -1 do
+      if lines[r + 1] and lines[r + 1]:match("%S") then
+        cur.anchor = r
+        break
+      end
+    end
+    if cur.row or cur.anchor ~= cur.first or (lines[cur.first + 1] or ""):match("%S") then
+      table.insert(cells, cur)
+    end
+  end
+  for i, l in ipairs(lines) do
+    local row = i - 1
+    local kind = marker_kind(l, st)
+    if kind then
+      close(row - 1)
+      cur = { row = row, first = row + 1, kind = kind, id = idrow[row] }
+    elseif not cur then
+      cur = { first = row, kind = "code" }
+    end
+  end
+  close(#lines - 1)
+  return cells
+end
+
+---@return uranus.Cell?, integer index
+function M.cell_at(buf, row, layout)
+  layout = layout or M.layout(buf)
+  local found, idx = nil, 0
+  for i, c in ipairs(layout) do
+    if (c.row or c.first) <= row then
+      found, idx = c, i
+    end
+  end
+  return found or layout[1], found and idx or 1
+end
+
+local function set_marker(buf, row, id)
+  local st = M.bufs[buf]
+  local opts = { right_gravity = true }
+  if has_invalidate then
+    opts.invalidate = true
+  end
+  local mid = api.nvim_buf_set_extmark(buf, ns_cells, row, 0, opts)
+  st.ids[mid] = id
+end
+
+local function set_markers(buf, markers)
+  local st = M.bufs[buf]
+  api.nvim_buf_clear_namespace(buf, ns_cells, 0, -1)
+  st.ids = {}
+  for _, m in ipairs(markers or {}) do
+    set_marker(buf, m.line, m.id)
+  end
+end
+
+local function current_markers(buf)
+  local out = {}
+  for _, c in ipairs(M.layout(buf)) do
+    if c.row and c.id then
+      table.insert(out, { line = c.row, id = c.id })
+    end
+  end
+  return out
+end
+
+--- Push the buffer text to the engine so it knows every cell (assigns ids to new ones).
+---@return table? result, string? err
+function M.sync(buf, method, path)
+  local st = M.bufs[buf]
+  -- text above the first marker becomes its own cell: give it a marker so it keeps an id
+  local layout = M.layout(buf)
+  if layout[1] and not layout[1].row then
+    api.nvim_buf_set_lines(buf, 0, 0, false, { st.comment .. " %%" })
+  end
+  local res, err = rpc.request_sync(method or "sync", {
+    nb = st.nb,
+    lines = api.nvim_buf_get_lines(buf, 0, -1, false),
+    markers = current_markers(buf),
+    path = path,
+  })
+  if res and res.markers then
+    set_markers(buf, res.markers)
+  end
+  return res, err
+end
+
+-- ─────────────────────────── rendering ───────────────────────────
+
+local rule = string.rep("─", 400)
+
+local function fmt_time(s)
+  if not s then
+    return nil
+  end
+  if s < 1 then
+    return ("%dms"):format(math.floor(s * 1000 + 0.5))
+  elseif s < 60 then
+    return ("%.1fs"):format(s)
+  end
+  return ("%dm%02ds"):format(math.floor(s / 60), math.floor(s % 60))
+end
+
+local function header(c, cs)
+  if c.kind == "markdown" then
+    return { { " Markdown ", "UranusMarkdownLabel" }, { rule, "UranusRule" } }
+  elseif c.kind == "raw" then
+    return { { " Raw ", "UranusMarkdownLabel" }, { rule, "UranusRule" } }
+  end
+  cs = cs or {}
+  local state = cs.state
+  local count = (state == "queued" or state == "running") and "*" or (cs.count and tostring(cs.count) or " ")
+  local hl = ({
+    queued = "UranusPromptQueued",
+    running = "UranusPromptRunning",
+    error = "UranusPromptError",
+    aborted = "UranusPromptError",
+  })[state] or "UranusPromptIn"
+  local chunks = { { (" In [%s]: "):format(count), hl } }
+  local status
+  if state == "running" then
+    status = { "● running ", "UranusPromptRunning" }
+  elseif state == "queued" then
+    status = { "◌ queued ", "UranusPromptQueued" }
+  elseif state == "error" then
+    status = { "✗ " .. (fmt_time(cs.elapsed) or "") .. " ", "UranusPromptError" }
+  elseif state == "aborted" then
+    status = { "⊘ skipped ", "UranusPromptError" }
+  elseif state == "done" and cs.elapsed then
+    status = { "✓ " .. fmt_time(cs.elapsed) .. " ", "UranusPromptDone" }
+  end
+  if status then
+    table.insert(chunks, status)
+  end
+  table.insert(chunks, { rule, "UranusRule" })
+  return chunks
+end
+
+local function images_supported()
+  if not config.images then
+    return false
+  end
+  local ok, snacks = pcall(require, "snacks")
+  if not ok or not snacks.image then
+    return false
+  end
+  local ok2, sup = pcall(snacks.image.supports_terminal)
+  return ok2 and sup
+end
+
+local function clear_images(st, cell_id, keep)
+  for key, pl in pairs(st.images) do
+    if key:sub(1, #cell_id + 1) == cell_id .. ":" and not (keep and keep[key]) then
+      pcall(function()
+        pl:close()
+      end)
+      st.images[key] = nil
+    end
+  end
+end
+
+local function draw_images(buf, st, c, cs)
+  if not images_supported() then
+    return
+  end
+  local keep = {}
+  for _, img in ipairs((cs.rendered or {}).images or {}) do
+    local key = c.id .. ":" .. img.path
+    keep[key] = true
+    if not st.images[key] then
+      local ok, pl = pcall(Snacks.image.placement.new, buf, img.path, {
+        pos = { c.anchor + 1, 0 },
+        inline = true,
+        max_height = config.image_max_height,
+        max_width = config.image_max_width,
+      })
+      if ok then
+        st.images[key] = pl
+      end
+    end
+  end
+  clear_images(st, c.id, keep)
+end
+
+local function output_lines(cs)
+  local r = cs.rendered
+  if not r or not r.lines or #r.lines == 0 then
+    return nil
+  end
+  local border = config.output_border or ""
+  local out = {}
+  for _, line in ipairs(r.lines) do
+    local vl = { { border, "UranusBorder" } }
+    for _, chunk in ipairs(line) do
+      local hl = chunk[2]
+      if hl and hl:sub(1, 11) == "UranusAnsi_" then
+        ui.ensure_hl(hl)
+      end
+      table.insert(vl, { chunk[1], hl })
+    end
+    table.insert(out, vl)
+  end
+  return out
+end
+
+function M.render(buf)
+  local st = M.bufs[buf]
+  if not st or not api.nvim_buf_is_valid(buf) then
+    return
+  end
+  local layout = M.layout(buf)
+  api.nvim_buf_clear_namespace(buf, ns_ui, 0, -1)
+  local seen = {}
+  local clen = #st.comment
+  local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  for _, c in ipairs(layout) do
+    local cs = c.id and st.cells[c.id] or nil
+    if c.row then
+      api.nvim_buf_set_extmark(buf, ns_ui, c.row, 0, {
+        virt_text = header(c, cs),
+        virt_text_pos = "overlay",
+        hl_mode = "combine",
+        priority = 200,
+      })
+    end
+    if c.kind ~= "code" then
+      for r = c.first, c.last do
+        local l = lines[r + 1] or ""
+        if l:sub(1, clen) == st.comment then
+          local body_start = clen + (l:sub(clen + 1, clen + 1) == " " and 1 or 0)
+          if config.conceal_markdown and body_start > 0 then
+            api.nvim_buf_set_extmark(buf, ns_ui, r, 0, { end_col = body_start, conceal = "", priority = 200 })
+          end
+          local heading = l:sub(body_start + 1):match("^#+%s") ~= nil
+          api.nvim_buf_set_extmark(buf, ns_ui, r, body_start, {
+            end_col = #l,
+            hl_group = heading and "UranusMdHeading" or "UranusMarkdown",
+            priority = 200,
+          })
+        end
+      end
+    end
+    -- outputs
+    if c.id and cs then
+      local vl = c.kind == "code" and output_lines(cs) or nil
+      if vl then
+        seen[c.id] = true
+        st.out_marks[c.id] = api.nvim_buf_set_extmark(buf, ns_out, c.anchor, 0, {
+          id = st.out_marks[c.id],
+          virt_lines = vl,
+          priority = 100,
+        })
+        draw_images(buf, st, c, cs)
+      end
+    end
+  end
+  for id, mark in pairs(st.out_marks) do
+    if not seen[id] then
+      pcall(api.nvim_buf_del_extmark, buf, ns_out, mark)
+      st.out_marks[id] = nil
+      clear_images(st, id)
+    end
+  end
+end
+
+local pending = {}
+--- Coalesce redraws (streaming output can produce many events per frame).
+function M.schedule_render(buf, delay)
+  if pending[buf] then
+    return
+  end
+  pending[buf] = true
+  vim.defer_fn(function()
+    pending[buf] = nil
+    if M.bufs[buf] then
+      M.render(buf)
+    end
+  end, delay or 16)
+end
+
+-- ─────────────────────────── engine events ───────────────────────────
+
+local function now()
+  return uv.hrtime() / 1e9
+end
+
+rpc.handlers.cell = function(p)
+  local buf = by_nb[p.nb]
+  local st = buf and M.bufs[buf]
+  if not st then
+    return
+  end
+  local cs = st.cells[p.cell] or {}
+  st.cells[p.cell] = cs
+  if p.state == "queued" then
+    cs.started, cs.elapsed = nil, nil
+  elseif p.state == "running" and not cs.started then
+    cs.started = now()
+  elseif (p.state == "done" or p.state == "error") and cs.started then
+    cs.elapsed = now() - cs.started
+    cs.started = nil
+  end
+  if p.state == "idle" and (cs.state == "queued" or cs.state == "running") then
+    p.state = cs.count and "done" or nil -- interrupted before it ran / kernel died
+    cs.started = nil
+  end
+  cs.state = p.state
+  if p.count ~= nil then
+    cs.count = p.count
+  end
+  if p.rendered then
+    cs.rendered = p.rendered
+  end
+  M.schedule_render(buf)
+end
+
+local kernel_msgs = {}
+rpc.handlers.kernel = function(p)
+  local buf = by_nb[p.nb]
+  local st = buf and M.bufs[buf]
+  if not st then
+    return
+  end
+  st.kernel = vim.tbl_extend("force", st.kernel or {}, p)
+  if p.state == "starting" then
+    vim.notify(("Starting kernel %s …"):format(p.display_name or ""), vim.log.levels.INFO, { title = "lazy-uranus" })
+  elseif (p.state == "dead" or p.state == "missing") and p.message and kernel_msgs[p.nb] ~= p.message then
+    kernel_msgs[p.nb] = p.message
+    vim.notify(p.message, vim.log.levels.ERROR, { title = "lazy-uranus" })
+  elseif p.state == "idle" then
+    kernel_msgs[p.nb] = nil
+  end
+  vim.cmd("redrawstatus")
+end
+
+rpc.handlers.input_request = function(p)
+  local buf = by_nb[p.nb]
+  local st = buf and M.bufs[buf]
+  if not st then
+    return
+  end
+  vim.schedule(function()
+    local function reply(v)
+      rpc.request("input_reply", { nb = p.nb, value = v or "" })
+    end
+    if p.password then
+      local ok, v = pcall(vim.fn.inputsecret, p.prompt ~= "" and p.prompt or "Password: ")
+      reply(ok and v or "")
+    else
+      vim.ui.input({ prompt = p.prompt ~= "" and p.prompt or "input: " }, reply)
+    end
+  end)
+end
+
+rpc.handlers.log = function(p)
+  vim.notify(p.message or "", p.level == "error" and vim.log.levels.ERROR or vim.log.levels.INFO, { title = "lazy-uranus" })
+end
+
+rpc.handlers._exit = function()
+  for _, st in pairs(M.bufs) do
+    st.kernel = { state = "off" }
+    for _, cs in pairs(st.cells) do
+      if cs.state == "queued" or cs.state == "running" then
+        cs.state = nil
+      end
+    end
+  end
+end
+
+-- ─────────────────────────── open / save ───────────────────────────
+
+local function apply_open(buf, res)
+  local st = M.bufs[buf]
+  st.nb = res.nb
+  st.comment = res.comment or "#"
+  st.pattern = "^%s*" .. vim.pesc(st.comment) .. "%s*%%%%"
+  by_nb[res.nb] = buf
+  local ul = vim.bo[buf].undolevels
+  vim.bo[buf].undolevels = -1
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, res.lines)
+  vim.bo[buf].undolevels = ul
+  vim.bo[buf].modified = false
+  set_markers(buf, res.markers)
+  for _, c in ipairs(res.cells or {}) do
+    if c ~= vim.NIL and c.cell then
+      st.cells[c.cell] = { count = c.count, rendered = c.rendered, state = c.count and "done" or nil }
+    end
+  end
+  st.kernel = { state = res.kernel_state or "off", display_name = res.kernel }
+end
+
+function M.read(buf, path)
+  path = vim.fn.fnamemodify(path, ":p")
+  if not rpc.start() then
+    M.engine_missing(buf, path)
+    return
+  end
+  local res, err = rpc.request_sync("open", { path = path, reload = true }, 30000)
+  if not res then
+    vim.notify("lazy-uranus: cannot open notebook: " .. tostring(err), vim.log.levels.ERROR)
+    -- fall back to showing the raw JSON so nothing is lost
+    local ok, raw = pcall(vim.fn.readfile, path)
+    if ok then
+      api.nvim_buf_set_lines(buf, 0, -1, false, raw)
+      vim.bo[buf].filetype = "json"
+    end
+    return
+  end
+  local old = M.bufs[buf]
+  M.bufs[buf] = {
+    nb = res.nb,
+    comment = "#",
+    pattern = "",
+    ids = {},
+    cells = {},
+    out_marks = old and old.out_marks or {},
+    images = old and old.images or {},
+    kernel = {},
+  }
+  apply_open(buf, res)
+  vim.bo[buf].buftype = "acwrite"
+  vim.bo[buf].swapfile = false
+  if vim.bo[buf].filetype ~= res.filetype then
+    vim.bo[buf].filetype = res.filetype
+  end
+  if not config.format_on_save then
+    vim.b[buf].autoformat = false
+  end
+  vim.b[buf].uranus = true
+  if not old then
+    M.attach(buf)
+  end
+  M.render(buf)
+end
+
+function M.engine_missing(buf, path)
+  local msg = "lazy-uranus: the notebook engine is not installed."
+  if not config.auto_install then
+    vim.notify(msg .. " Run :Lazy build lazy-uranus", vim.log.levels.ERROR)
+    return
+  end
+  vim.notify(msg .. " Installing it now…", vim.log.levels.WARN)
+  require("uranus.install").build(function(ok)
+    if ok and api.nvim_buf_is_valid(buf) then
+      M.read(buf, path)
+    end
+  end)
+end
+
+function M.write(buf, path)
+  local st = M.bufs[buf]
+  if not st then
+    return
+  end
+  path = vim.fn.fnamemodify(path, ":p")
+  local res, err = M.sync(buf, "save", path)
+  if not res then
+    vim.notify("lazy-uranus: save failed: " .. tostring(err), vim.log.levels.ERROR)
+    return
+  end
+  if path == vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p") then
+    vim.bo[buf].modified = false
+  end
+  api.nvim_echo({ { ('"%s" written'):format(vim.fn.fnamemodify(path, ":~:.")) } }, false, {})
+end
+
+function M.detach(buf)
+  local st = M.bufs[buf]
+  if not st then
+    return
+  end
+  for _, pl in pairs(st.images) do
+    pcall(function()
+      pl:close()
+    end)
+  end
+  M.bufs[buf] = nil
+  if by_nb[st.nb] == buf then
+    by_nb[st.nb] = nil
+    if config.shutdown_on_close and rpc.running() then
+      rpc.request("close", { nb = st.nb })
+    end
+  end
+end
+
+-- ─────────────────────────── actions ───────────────────────────
+
+local function cursor_row()
+  return api.nvim_win_get_cursor(0)[1] - 1
+end
+
+local function buf_state(buf)
+  buf = buf or api.nvim_get_current_buf()
+  local st = M.bufs[buf]
+  if not st then
+    vim.notify("lazy-uranus: not a notebook buffer", vim.log.levels.WARN)
+  end
+  return buf, st
+end
+
+--- Run cells. which = "cell" | "all" | "above" | "below"
+function M.run(which, opts)
+  opts = opts or {}
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local row = cursor_row()
+  local res = M.sync(buf)
+  if not res then
+    return
+  end
+  local layout = M.layout(buf)
+  local _, idx = M.cell_at(buf, row, layout)
+  local ids = {}
+  for i, c in ipairs(layout) do
+    local take = which == "all"
+      or (which == "cell" and i == idx)
+      or (which == "above" and i < idx)
+      or (which == "below" and i >= idx)
+    if take and c.id and c.kind == "code" then
+      table.insert(ids, c.id)
+    end
+  end
+  if #ids > 0 then
+    rpc.request("execute", { nb = st.nb, cells = ids }, function(err)
+      if err then
+        vim.notify("lazy-uranus: " .. err, vim.log.levels.ERROR)
+      end
+    end)
+  end
+  if opts.advance then
+    local nextc = layout[idx + 1]
+    if nextc then
+      api.nvim_win_set_cursor(0, { math.min(nextc.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })
+    else
+      M.insert_cell("below")
+    end
+  end
+end
+
+function M.run_and_advance()
+  M.run("cell", { advance = true })
+end
+
+function M.insert_cell(where, kind)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local c = M.cell_at(buf, cursor_row())
+  local marker = st.comment .. (kind == "markdown" and " %% [markdown]" or " %%")
+  local row
+  if where == "above" then
+    row = c and (c.row or c.first) or 0
+    api.nvim_buf_set_lines(buf, row, row, false, { marker, "", "" })
+    api.nvim_win_set_cursor(0, { row + 2, 0 })
+  else
+    row = c and c.last + 1 or api.nvim_buf_line_count(buf)
+    local last = api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
+    local new = last:match("%S") and { "", marker, "" } or { marker, "" }
+    api.nvim_buf_set_lines(buf, row, row, false, new)
+    api.nvim_win_set_cursor(0, { row + #new, 0 })
+  end
+  if api.nvim_get_mode().mode:sub(1, 1) == "i" then
+    return
+  end
+  M.schedule_render(buf, 0)
+end
+
+function M.delete_cell()
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local c = M.cell_at(buf, cursor_row())
+  if not c then
+    return
+  end
+  local from = c.row or c.first
+  local text = api.nvim_buf_get_lines(buf, from, c.last + 1, false)
+  vim.fn.setreg('"', text, "l")
+  api.nvim_buf_set_lines(buf, from, c.last + 1, false, {})
+  if api.nvim_buf_line_count(buf) == 1 and api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "" then
+    api.nvim_buf_set_lines(buf, 0, -1, false, { st.comment .. " %%", "" })
+  end
+end
+
+--- Change the cell type (Jupyter's `y` / `m` / `r`).
+function M.set_kind(kind)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local c = M.cell_at(buf, cursor_row())
+  if not c or c.kind == kind then
+    return
+  end
+  local lines = api.nvim_buf_get_lines(buf, c.first, c.last + 1, false)
+  -- keep trailing blank separator lines as they are
+  local n = #lines
+  while n > 0 and not lines[n]:match("%S") do
+    n = n - 1
+  end
+  local com = st.comment
+  for i = 1, n do
+    local l = lines[i]
+    if kind == "code" then
+      if l:sub(1, #com + 1) == com .. " " then
+        l = l:sub(#com + 2)
+      elseif l:sub(1, #com) == com then
+        l = l:sub(#com + 1)
+      end
+    elseif c.kind == "code" then
+      l = l == "" and com or (com .. " " .. l)
+    end
+    lines[i] = l
+  end
+  local marker = com .. (kind == "code" and " %%" or (" %% [" .. kind .. "]"))
+  local id = c.id
+  if c.row then
+    api.nvim_buf_set_lines(buf, c.row, c.last + 1, false, vim.list_extend({ marker }, lines))
+    if id then
+      set_marker(buf, c.row, id)
+    end
+  else
+    api.nvim_buf_set_lines(buf, c.first, c.last + 1, false, vim.list_extend({ marker }, lines))
+  end
+  M.schedule_render(buf, 0)
+end
+
+function M.toggle_markdown()
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local c = M.cell_at(buf, cursor_row())
+  M.set_kind(c and c.kind == "code" and "markdown" or "code")
+end
+
+function M.split_cell()
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local row = cursor_row()
+  local c = M.cell_at(buf, row)
+  local marker = st.comment .. (c and c.kind ~= "code" and (" %% [" .. c.kind .. "]") or " %%")
+  api.nvim_buf_set_lines(buf, row, row, false, { "", marker })
+  api.nvim_win_set_cursor(0, { row + 3, 0 })
+end
+
+function M.merge_below()
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local layout = M.layout(buf)
+  local c, idx = M.cell_at(buf, cursor_row(), layout)
+  local nextc = layout[idx + 1]
+  if not c or not nextc or not nextc.row then
+    return
+  end
+  -- drop blank separator lines + the next marker
+  api.nvim_buf_set_lines(buf, c.anchor + 1, nextc.row + 1, false, {})
+end
+
+function M.move_cell(dir)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local layout = M.layout(buf)
+  local c, idx = M.cell_at(buf, cursor_row(), layout)
+  local other = layout[idx + dir]
+  if not c or not other or not c.row or not other.row then
+    return
+  end
+  local a, b = dir < 0 and other or c, dir < 0 and c or other
+  local function block(x)
+    local ls = api.nvim_buf_get_lines(buf, x.row, x.anchor + 1, false)
+    return ls
+  end
+  local la, lb = block(a), block(b)
+  local new = vim.list_extend(vim.list_extend(vim.list_extend({}, lb), { "" }), la)
+  local offset_in_c = cursor_row() - c.row
+  api.nvim_buf_set_lines(buf, a.row, b.anchor + 1, false, new)
+  if b.id then
+    set_marker(buf, a.row, b.id)
+  end
+  if a.id then
+    set_marker(buf, a.row + #lb + 1, a.id)
+  end
+  local new_c_row = (c == b) and a.row or (a.row + #lb + 1)
+  api.nvim_win_set_cursor(0, { new_c_row + offset_in_c + 1, 0 })
+  M.schedule_render(buf, 0)
+end
+
+function M.goto_cell(dir)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local layout = M.layout(buf)
+  local _, idx = M.cell_at(buf, cursor_row(), layout)
+  local target = layout[idx + dir * vim.v.count1]
+  if target then
+    api.nvim_win_set_cursor(0, { math.min(target.first, api.nvim_buf_line_count(buf) - 1) + 1, 0 })
+  end
+end
+
+--- Text object: inner = cell body, around = marker + body.
+function M.select_cell(around)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local c = M.cell_at(buf, cursor_row())
+  if not c then
+    return
+  end
+  local from = around and (c.row or c.first) or c.first
+  local to = around and c.last or c.anchor
+  if to < from then
+    return
+  end
+  local mode = api.nvim_get_mode().mode
+  if mode:find("[vV\22]") then
+    vim.cmd("normal! \27")
+  end
+  api.nvim_win_set_cursor(0, { from + 1, 0 })
+  vim.cmd("normal! V")
+  api.nvim_win_set_cursor(0, { to + 1, 0 })
+end
+
+function M.clear(all)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  M.sync(buf)
+  local cells
+  if not all then
+    local c = M.cell_at(buf, cursor_row())
+    if not c or not c.id then
+      return
+    end
+    cells = { c.id }
+  end
+  local res = rpc.request_sync("clear", { nb = st.nb, cells = cells })
+  for _, id in ipairs(res and res.cells or {}) do
+    st.cells[id] = nil
+  end
+  vim.bo[buf].modified = true
+  M.render(buf)
+end
+
+function M.interrupt()
+  local _, st = buf_state()
+  if st then
+    rpc.request("interrupt", { nb = st.nb })
+  end
+end
+
+function M.restart(run_all)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local function go()
+    for _, cs in pairs(st.cells) do
+      if cs.state == "queued" or cs.state == "running" then
+        cs.state = nil
+      end
+    end
+    rpc.request("restart", { nb = st.nb }, function()
+      if run_all then
+        vim.schedule(function()
+          if api.nvim_get_current_buf() == buf then
+            M.run("all")
+          end
+        end)
+      end
+    end)
+  end
+  go()
+end
+
+function M.select_kernel()
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local dir = vim.fn.fnamemodify(st.nb, ":h")
+  rpc.request("kernels", { cwd = dir }, function(err, specs)
+    vim.schedule(function()
+      if err or not specs or #specs == 0 then
+        vim.notify("lazy-uranus: no Jupyter kernels found. Run :Uranus install-kernel", vim.log.levels.WARN)
+        return
+      end
+      vim.ui.select(specs, {
+        prompt = "Select kernel",
+        format_item = function(s)
+          return ("%s  [%s · %s]"):format(s.display_name, s.language, s.source)
+        end,
+      }, function(choice)
+        if choice then
+          rpc.request("set_kernel", { nb = st.nb, name = choice.name })
+          vim.bo[buf].modified = true
+        end
+      end)
+    end)
+  end)
+end
+
+function M.inspect()
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local c = M.cell_at(buf, cursor_row())
+  if not c then
+    return
+  end
+  local lines = api.nvim_buf_get_lines(buf, c.first, c.anchor + 1, false)
+  local cur = api.nvim_win_get_cursor(0)
+  local pos = 0
+  for i = 1, (cur[1] - 1) - c.first do
+    pos = pos + vim.fn.strchars(lines[i] or "") + 1
+  end
+  pos = pos + vim.fn.strchars((lines[(cur[1] - 1) - c.first + 1] or ""):sub(1, cur[2] + 1))
+  rpc.request("inspect", { nb = st.nb, code = table.concat(lines, "\n"), cursor_pos = pos }, function(err, res)
+    vim.schedule(function()
+      if err then
+        vim.notify("lazy-uranus: " .. err, vim.log.levels.WARN)
+      elseif not res.found or res.text == "" then
+        vim.notify("lazy-uranus: nothing found", vim.log.levels.INFO)
+      else
+        ui.show_text("Inspect", res.text, "markdown")
+      end
+    end)
+  end)
+end
+
+--- Full output of the cell: text in a float, images / HTML in your viewer.
+function M.open_output()
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  local c = M.cell_at(buf, cursor_row())
+  if not c or not c.id then
+    return
+  end
+  local res, err = rpc.request_sync("output_text", { nb = st.nb, cell = c.id })
+  if not res then
+    vim.notify("lazy-uranus: " .. tostring(err), vim.log.levels.WARN)
+    return
+  end
+  local items = {}
+  if res.text and res.text:match("%S") then
+    table.insert(items, { label = "Show text output", run = function() ui.show_text("Output", res.text) end })
+  end
+  for _, img in ipairs(res.images or {}) do
+    table.insert(items, { label = "Open " .. img.mime .. " in viewer", run = function() ui.open(img.path) end })
+  end
+  for _, f in ipairs(res.files or {}) do
+    table.insert(items, { label = "Open HTML output in browser", run = function() ui.open(f) end })
+  end
+  if #items == 0 then
+    vim.notify("lazy-uranus: this cell has no output", vim.log.levels.INFO)
+  elseif #items == 1 then
+    items[1].run()
+  else
+    vim.ui.select(items, {
+      prompt = "Cell output",
+      format_item = function(i)
+        return i.label
+      end,
+    }, function(i)
+      if i then
+        i.run()
+      end
+    end)
+  end
+end
+
+function M.export(path)
+  local buf, st = buf_state()
+  if not st then
+    return
+  end
+  M.sync(buf)
+  local ext = ({ python = "py", julia = "jl", r = "R" })[vim.bo[buf].filetype] or vim.bo[buf].filetype
+  path = path or vim.fn.fnamemodify(st.nb, ":r") .. "." .. ext
+  local _, err = rpc.request_sync("export", { nb = st.nb, path = path })
+  if err then
+    vim.notify("lazy-uranus: " .. err, vim.log.levels.ERROR)
+  else
+    vim.notify("Exported to " .. vim.fn.fnamemodify(path, ":~:."), vim.log.levels.INFO)
+  end
+end
+
+-- ─────────────────────────── buffer setup ───────────────────────────
+
+function M.attach(buf)
+  local group = api.nvim_create_augroup("uranus.buf." .. buf, { clear = true })
+  api.nvim_buf_attach(buf, false, {
+    on_lines = function()
+      if not M.bufs[buf] then
+        return true
+      end
+      M.schedule_render(buf, 30)
+    end,
+    on_reload = function()
+      M.schedule_render(buf, 0)
+    end,
+  })
+  api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      if config.conceal_markdown and vim.wo.conceallevel == 0 then
+        vim.wo.conceallevel = 2
+      end
+      M.schedule_render(buf, 0)
+    end,
+  })
+  api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
+    group = group,
+    buffer = buf,
+    callback = function()
+      M.detach(buf)
+      pcall(api.nvim_del_augroup_by_id, group)
+    end,
+  })
+  if config.conceal_markdown and api.nvim_get_current_buf() == buf and vim.wo.conceallevel == 0 then
+    vim.wo.conceallevel = 2
+  end
+  require("uranus.keys").setup(buf)
+end
+
+-- ─────────────────────────── statusline ───────────────────────────
+
+function M.status(buf)
+  local st = M.bufs[buf or api.nvim_get_current_buf()]
+  if not st then
+    return ""
+  end
+  local k = st.kernel or {}
+  local icon = ({
+    idle = "○",
+    busy = "●",
+    starting = "◌",
+    dead = "✗",
+    missing = "✗",
+    off = "◌",
+  })[k.state or "off"] or "○"
+  local name = k.display_name
+  if name == vim.NIL or not name then
+    name = "no kernel"
+  end
+  local label = (k.state == "off" or not k.state) and "" or (" " .. k.state)
+  return ("󰠮 %s %s%s"):format(name, icon, label)
+end
+
+return M

@@ -1,0 +1,75 @@
+# Working on lazy-uranus with AI agents
+
+This file is the contract for any AI coding agent (Claude Code, Codex, …) working in
+this repository. Its purpose is to keep the **expensive, large model's context window
+small** by pushing reading-heavy work onto **small, cheap agents**.
+
+## The rule
+
+| Role | Model size | Does | Never does |
+|------|-----------|------|------------|
+| **Orchestrator** | large (e.g. Opus) | plans, decides architecture, writes and edits code, reviews diffs, integrates results | reads long docs, crawls the codebase, scrolls through logs or test output |
+| **Workers** | small (e.g. Haiku) | research, reading, searching, summarising, running tests and reporting | make design decisions, edit code |
+
+The orchestrator **delegates any task whose main cost is reading** and only reads the
+worker's short report. A good delegation returns *the answer*, not the material:
+`src/main.rs:412 handles execute_reply; aborted cells get state "aborted"` — not the file.
+
+### Delegate to a small agent when…
+
+- researching an external spec or API (Jupyter messaging protocol, nbformat, Neovim
+  extmark API, a crate's docs, snacks.nvim internals);
+- finding where something lives in the code, or how something is used across files;
+- reading logs, kernel stderr, CI output, or long test results;
+- comparing behaviour with Jupyter / JupyterLab;
+- any "go look and tell me" question.
+
+### Keep it in the large model when…
+
+- deciding *what* to build and *how* (plans, trade-offs, protocol changes);
+- writing or changing code, tests and docs;
+- reviewing a worker's findings before acting on them (workers can be wrong);
+- the answer is already in context — don't re-delegate what you already know.
+
+### How to delegate well
+
+1. Ask a **specific question** with the expected **output format and length**
+   ("≤ 15 lines, file:line references, no code dumps").
+2. Give the worker the **paths or URLs** it needs; say what to ignore.
+3. Run independent workers **in parallel**.
+4. Treat reports as leads: verify the one or two facts you act on.
+
+## Agents in this repo (Claude Code)
+
+Defined in `.claude/agents/`, all on a small model:
+
+- **`researcher`** — external docs/specs/web research → concise, cited findings.
+- **`code-scout`** — searches and reads this codebase → file:line map and summary.
+- **`test-runner`** — builds and runs the test suites → pass/fail summary with only the
+  relevant failure excerpts.
+
+Other agent tools: mirror the same split (small model for the three roles above, large
+model for planning and implementation).
+
+## Project map (so nobody has to crawl it)
+
+- `src/main.rs` — engine entry: JSON-lines RPC with Neovim, notebook/kernel state, iopub handling.
+- `src/kernel/` — `wire.rs` (Jupyter wire protocol + HMAC), `spec.rs` (kernelspec / venv discovery), `mod.rs` (launch, ZeroMQ channels, interrupt, shutdown).
+- `src/notebook.rs` — lossless `.ipynb` load/save and the percent-format buffer conversion.
+- `src/render.rs` — outputs → styled virtual lines (ANSI, `\r`, images, HTML).
+- `lua/uranus/` — Neovim side: `notebook.lua` (buffer, cells, rendering, actions), `rpc.lua`, `install.lua`, `keys.lua`, `ui.lua`, `health.lua`, `config.lua`.
+- `plugin/uranus.lua` — autocmds (`BufReadCmd`/`BufWriteCmd *.ipynb`) and `:Uranus`.
+- `lazy.lua`, `build.lua` — lazy.nvim spec and install hook.
+- `tests/*.lua` — headless Neovim end-to-end tests against a real ipykernel.
+
+## Checks before you push
+
+```sh
+cargo fmt --check && cargo clippy --release -- -D warnings && cargo test --release
+cargo build --release
+nvim --headless -u NONE -c "luafile tests/e2e.lua"
+nvim --headless -u NONE -c "luafile tests/kernel_ops.lua"
+```
+
+The Lua tests need `python3 -m pip install ipykernel matplotlib`. Hand these runs to the
+`test-runner` agent and read only its summary.

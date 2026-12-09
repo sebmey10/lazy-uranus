@@ -1,0 +1,92 @@
+*uranus.txt*  Jupyter notebooks in Neovim / LazyVim
+
+==============================================================================
+CONTENTS                                                     *uranus-contents*
+
+  1. Usage ............................................. |uranus-usage|
+  2. Keymaps ........................................... |uranus-keymaps|
+  3. Commands .......................................... |:Uranus|
+  4. Configuration ..................................... |uranus-config|
+  5. Kernels ........................................... |uranus-kernels|
+
+==============================================================================
+1. USAGE                                                        *uranus-usage*
+
+Open any `.ipynb` file. Cells appear in the "percent" format: >
+
+    # %% [markdown]
+    # # Title
+
+    # %%
+    print("hello")
+<
+Press <S-CR> to run a cell and move to the next one. Outputs appear under the
+cell, prompts show `In [n]:`. `:w` writes a regular .ipynb with outputs.
+
+Type a line `# %%` to start a new code cell, `# %% [markdown]` for markdown.
+
+==============================================================================
+2. KEYMAPS                                                    *uranus-keymaps*
+
+Buffer-local in notebooks (prefix configurable, default <leader>j):
+
+  <S-CR>        run cell and advance          <C-CR>      run cell
+  <leader>jr    run cell                      <leader>jn  run and advance
+  <leader>jR    run all                       <leader>ju  run all above
+  <leader>je    run cell and below            <leader>ji  interrupt
+  <leader>j0    restart kernel                <leader>jX  restart and run all
+  <leader>jk    select kernel                 <leader>jh  inspect (docs)
+  <leader>ja    insert cell above             <leader>jb  insert cell below
+  <leader>jB    insert markdown below         <leader>jd  delete cell
+  <leader>jy    to code                       <leader>jm  to markdown
+  <leader>jt    toggle code/markdown          <leader>js  split cell
+  <leader>jM    merge with next               <leader>jK  move cell up
+  <leader>jJ    move cell down                <leader>jo  open full output
+  <leader>jc    clear output                  <leader>jC  clear all outputs
+  <leader>jE    export as script              <leader>jN  new notebook
+  ]j  [j        next / previous cell          ij  aj      cell text objects
+
+==============================================================================
+3. COMMANDS                                                          *:Uranus*
+
+:Uranus new [path]        create and open a notebook
+:Uranus run | run-all | run-above | run-below
+:Uranus interrupt | restart | restart-run-all
+:Uranus kernel            pick a kernel
+:Uranus clear             clear all outputs
+:Uranus output            full output of the current cell
+:Uranus inspect           kernel docs for the object under the cursor
+:Uranus export [path]     write the notebook as a script
+:Uranus install-kernel    pip/uv install ipykernel into the project venv
+:Uranus build             (re)install the engine
+:Uranus health            :checkhealth uranus
+
+==============================================================================
+4. CONFIGURATION                                               *uranus-config*
+
+>lua
+    require("uranus").setup({
+      keys = true,
+      prefix = "<leader>j",
+      max_output_lines = 40,
+      images = true,
+      image_max_height = 20,
+      image_max_width = 80,
+      output_border = "│ ",
+      format_on_save = false,
+      conceal_markdown = true,
+      auto_install = true,
+      shutdown_on_close = true,
+      binary = nil,
+    })
+<
+Statusline: `require("uranus").status()`
+
+==============================================================================
+5. KERNELS                                                    *uranus-kernels*
+
+Kernels are discovered like `jupyter kernelspec list`, and project virtualenvs
+(.venv, venv, $VIRTUAL_ENV, $CONDA_PREFIX) with ipykernel are preferred for
+Python notebooks. List them from a shell with `uranus --kernels`.
+
+ vim:tw=78:ts=8:ft=help:norl:

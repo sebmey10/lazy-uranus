@@ -1,0 +1,117 @@
+-- Headless end-to-end test: nvim --headless -u NONE -l tests/e2e.lua  (or -S)
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+vim.opt.rtp:prepend(root)
+vim.cmd("runtime plugin/uranus.lua")
+require("uranus").setup({})
+
+local dir = vim.fn.tempname()
+vim.fn.mkdir(dir, "p")
+local path = dir .. "/test.ipynb"
+local failures = 0
+local function check(cond, msg)
+  if cond then
+    print("ok   " .. msg)
+  else
+    failures = failures + 1
+    print("FAIL " .. msg)
+  end
+end
+
+vim.cmd.edit(path)
+local buf = vim.api.nvim_get_current_buf()
+local nb = require("uranus.notebook")
+check(nb.bufs[buf] ~= nil, "new notebook buffer attached")
+check(vim.bo[buf].filetype == "python", "filetype is python")
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+  "# %% [markdown]",
+  "# # Title",
+  "",
+  "# %%",
+  "import sys",
+  "print('hello from', sys.version_info.major)",
+  "",
+  "# %%",
+  "21 * 2",
+  "",
+  "# %%",
+  "raise ValueError('boom')",
+})
+vim.api.nvim_win_set_cursor(0, { 5, 0 })
+nb.run("all")
+
+local function cell_states()
+  local st = nb.bufs[buf]
+  local n, done = 0, 0
+  for _, cs in pairs(st.cells) do
+    n = n + 1
+    if cs.state == "done" or cs.state == "error" or cs.state == "aborted" then
+      done = done + 1
+    end
+  end
+  return n, done
+end
+local finished = vim.wait(60000, function()
+  local n, done = cell_states()
+  return n == 3 and done == 3
+end, 50)
+check(finished, "all cells executed")
+vim.wait(100)
+nb.render(buf)
+
+local marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("uranus.out"), 0, -1, { details = true })
+local texts = {}
+for _, m in ipairs(marks) do
+  for _, vl in ipairs(m[4].virt_lines or {}) do
+    local s = ""
+    for _, ch in ipairs(vl) do
+      s = s .. ch[1]
+    end
+    table.insert(texts, s)
+  end
+end
+local all = table.concat(texts, "\n")
+check(all:find("hello from 3", 1, true) ~= nil, "stdout rendered")
+check(all:find("Out[2]: 42", 1, true) ~= nil, "execute_result rendered")
+check(all:find("ValueError: boom", 1, true) ~= nil, "traceback rendered")
+
+local ui_marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("uranus.ui"), 0, -1, { details = true })
+local header
+for _, m in ipairs(ui_marks) do
+  if m[2] == 3 and m[4].virt_text then
+    header = m[4].virt_text[1][1]
+  end
+end
+check(header == " In [1]: ", "prompt shows execution count (" .. tostring(header) .. ")")
+
+vim.cmd.write()
+local json = vim.fn.json_decode(table.concat(vim.fn.readfile(path), "\n"))
+check(#json.cells == 4, "saved 4 cells")
+check(json.cells[1].cell_type == "markdown" and json.cells[1].source[1] == "# Title", "markdown cell saved")
+check(json.cells[3].outputs[1].data["text/plain"][1] == "42", "outputs saved")
+check(json.metadata.kernelspec.name == "python3", "kernelspec recorded")
+check(not vim.bo[buf].modified, "buffer not modified after write")
+
+-- cell operations keep outputs attached to their cells
+vim.api.nvim_win_set_cursor(0, { 9, 0 })
+nb.move_cell(-1)
+nb.render(buf)
+local layout = nb.layout(buf)
+check(layout[2].id == json.cells[3].id, "moved cell keeps its id")
+check(nb.bufs[buf].cells[layout[2].id].count == 2, "moved cell keeps its output")
+nb.set_kind("markdown")
+check(nb.layout(buf)[2].kind == "markdown", "convert cell to markdown")
+vim.cmd("silent! undo")
+
+-- reopen from disk
+vim.cmd("bwipeout!")
+vim.cmd.edit(path)
+buf = vim.api.nvim_get_current_buf()
+nb.render(buf)
+local n = 0
+for _ in pairs(nb.bufs[buf].cells) do
+  n = n + 1
+end
+check(n == 3, "outputs restored when reopening (" .. n .. ")")
+
+print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))
+vim.cmd("qa!")

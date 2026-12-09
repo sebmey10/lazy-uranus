@@ -1,0 +1,38 @@
+name: Release
+
+# Push a tag matching the version in Cargo.toml (e.g. v0.1.0) to publish prebuilt
+# engines. The plugin downloads `uranus-<os>-<arch>` from the release on install.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: uranus-linux-x86_64, musl: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: uranus-linux-aarch64, musl: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: uranus-macos-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: uranus-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: uranus-windows-x86_64.exe, exe: true }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --target ${{ matrix.target }}
+      - shell: bash
+        run: |
+          src=target/${{ matrix.target }}/release/uranus${{ matrix.exe && '.exe' || '' }}
+          cp "$src" "${{ matrix.asset }}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset }}
