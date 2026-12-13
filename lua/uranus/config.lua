@@ -25,8 +25,9 @@ M.defaults = {
   insert_buttons = true,
   -- "Run above / Run below / Delete" buttons on the selected cell's top edge
   cell_actions = true,
-  -- Box outline: "heavy" (thick lines) or "rounded" (thin, rounded corners)
-  border = "heavy",
+  -- Box outline: "auto" (thick lines on the selected cell, thin on the others),
+  -- "heavy" (thick everywhere) or "rounded" (thin everywhere)
+  border = "auto",
   -- Gutter drawn in front of output lines ("│ " suits boxed_cells = false)
   output_border = " ",
   -- Format on save. nil = follow LazyVim's autoformat setting (<leader>uf),
@@ -43,11 +44,12 @@ M.defaults = {
   auto_kernel = true,
   -- Shut the kernel down when the notebook buffer is deleted
   shutdown_on_close = true,
-  -- Clickable toolbar in the window bar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, kernel
+  -- Clickable toolbar in the window bar: Run all, + Code, + Text, Outline, kernel menu
   toolbar = true,
   -- Click the ▶ / ■ on a cell's prompt to run / stop it (needs 'mouse', on in LazyVim)
   mouse = true,
-  -- Add the kernel status to lualine (LazyVim's statusline)
+  -- Kernel status in lualine (LazyVim's statusline). Only shown when the toolbar is off:
+  -- the toolbar already has it
   statusline = true,
   -- Wrap long output lines to the window width (false = clip like a terminal)
   wrap_output = true,

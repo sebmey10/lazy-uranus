@@ -174,7 +174,20 @@ fn kernel_payload(nb_id: &str, doc: &Doc, state: &str) -> Value {
         "name": spec.map(|s| s.name.clone()),
         "display_name": spec.map(|s| s.display_name.clone()),
         "gpu": env::gpu_known(),
+        "python": spec.and_then(spec_python),
     })
+}
+
+/// The interpreter a Python kernel runs on, so language servers resolve the same imports.
+fn spec_python(spec: &KernelSpec) -> Option<String> {
+    let exe = spec.argv.first()?;
+    if !spec.language.eq_ignore_ascii_case("python") {
+        return None;
+    }
+    if Path::new(exe).is_absolute() {
+        return Some(exe.clone());
+    }
+    spec::which(exe).map(|p| p.to_string_lossy().into_owned())
 }
 
 impl State {
@@ -581,7 +594,12 @@ async fn handle_request(
             if p["blocks"].is_object() {
                 let c = p["blocks"]["cols"].as_u64().unwrap_or(80) as u32;
                 let r = p["blocks"]["rows"].as_u64().unwrap_or(20) as u32;
-                st.render.blocks = Some((c, r));
+                let color = |k: &str| p["blocks"][k].as_str().and_then(render::parse_rgb);
+                st.render.blocks = Some(render::Blocks {
+                    cols: c,
+                    rows: r,
+                    page: color("bg").zip(color("fg")),
+                });
             } else if p.get("blocks").is_some() {
                 st.render.blocks = None;
             }
@@ -647,8 +665,18 @@ async fn handle_request(
                 );
             }
             let doc = st.docs.get(&nb_id).unwrap();
+            let (cwd, lang, wanted) = (
+                notebook_dir(&doc.nb),
+                doc.nb.language(),
+                doc.nb.kernel_name(),
+            );
+            // the kernel that running a cell would start
+            let specs = st.specs(&cwd, false);
+            let python = spec::choose(&specs, wanted.as_deref(), Some(&lang))
+                .as_ref()
+                .and_then(spec_python);
+            let doc = st.docs.get(&nb_id).unwrap();
             let (lines, markers) = doc.nb.to_buffer(&doc.comment);
-            let lang = doc.nb.language();
             let ids: Vec<String> = doc
                 .nb
                 .cells
@@ -663,7 +691,7 @@ async fn handle_request(
             Ok(json!({
                 "nb": nb_id, "lines": lines, "markers": markers,
                 "language": lang, "filetype": notebook::filetype_for(&lang), "comment": doc.comment,
-                "cells": cells,
+                "cells": cells, "python": python,
                 "kernel": doc.nb.metadata["kernelspec"]["display_name"],
                 "kernel_state": match doc.kernel.state { KState::Ready => "idle", KState::Starting => "starting", KState::Dead => "off" },
             }))

@@ -397,16 +397,17 @@ local function table_block(buf, ns, rows, cursor_row)
   mark(buf, ns, rows[#rows].row, 0, 0, { virt_lines = { rule("└", "┴", "┘") } })
 end
 
---- Headings: a terminal can't use a bigger font, so they get a tinted band and a rule.
-local function heading_style(buf, ns, row, level, width)
-  if level <= 3 then
-    mark(buf, ns, row, 0, 0, { line_hl_group = "UranusMdH" .. level .. "Bg", priority = 190 })
+--- Headings: a terminal can't use a bigger font. H1 gets a rule as long as its text.
+---@param chunks table the rendered heading, to measure it
+local function heading_rule(buf, ns, row, level, chunks)
+  if level ~= 1 then
+    return
   end
-  if level <= 2 and width then
-    mark(buf, ns, row, 0, 0, {
-      virt_lines = { { { string.rep(level == 1 and "━" or "─", width), "UranusMdH" .. level .. "Rule" } } },
-    })
+  local w = 0
+  for _, c in ipairs(chunks) do
+    w = w + vim.fn.strdisplaywidth(c[1])
   end
+  mark(buf, ns, row, 0, 0, { virt_lines = { { { string.rep("━", math.max(1, w)), "UranusMdH1Rule" } } } })
 end
 
 --- Decorate the markdown lines of one cell.
@@ -414,10 +415,9 @@ end
 ---@param ns integer
 ---@param rows {row: integer, s: integer, text: string}[] lines of the cell: buffer row, byte col where the markdown starts, the markdown text
 ---@param conceal_on boolean
----@param opts? {cursor_row?: integer, width?: integer} the cursor's line shows its raw text
+---@param opts? {cursor_row?: integer} the cursor's line shows its raw text
 function M.decorate(buf, ns, rows, conceal_on, opts)
   opts = opts or {}
-  local width = opts.width
   local fence = nil
   local k = 1
   while k <= #rows do
@@ -468,7 +468,7 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
             c[2] = vim.list_extend({ "UranusMdH" .. level }, type(hl) == "table" and hl or { hl })
           end
         end
-        heading_style(buf, ns, row, level, width)
+        heading_rule(buf, ns, row, level, chunks)
         mark(buf, ns, row, s, e, { hl_group = "UranusMdH" .. level, priority = 205 })
       end
       if not raw then
@@ -479,13 +479,9 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
       if hashes and #hashes <= 6 then
         local hl = "UranusMdH" .. #hashes
         mark(buf, ns, row, s, e, { hl_group = hl, priority = 205 })
-        heading_style(buf, ns, row, #hashes, width)
+        heading_rule(buf, ns, row, #hashes, (M.render_line(text:sub(#hashes + 2))))
         if conceal_on and not raw then
           conceal(buf, ns, row, s, s + #hashes + 1)
-          mark(buf, ns, row, s, s, {
-            virt_text = { { ({ "󰉫 ", "󰉬 ", "󰉭 ", "󰉮 ", "󰉯 ", "󰉰 " })[#hashes], hl } },
-            virt_text_pos = "inline",
-          })
           inline(buf, ns, row, text:sub(#hashes + 2), s + #hashes + 1)
         end
       elseif text:match("^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then

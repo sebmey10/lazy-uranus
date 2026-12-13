@@ -36,7 +36,16 @@ an item is done when it is tested.
 - [x] Run above / Run below / Delete buttons on the selected cell
 - [x] Inline HTML, entities and pipe tables in markdown cells; stronger headings
 - [ ] Diagnostics virtual text can run past a box's right edge (eol text wins over the edge)
-- [ ] Colab-style collapsible outputs / per-cell "hide code" (form view)
+- [x] Foldable outputs (▾, `<leader>jz`)
+- [x] Quieter look: thick border and ▶ on the selected cell only, short toolbar, kernel menu
+- [x] "edited since run" on cells whose outputs are out of date
+- [x] Short errors: message and own lines first, failing line marked in the cell
+- [x] Block plots in quadrants, charts recoloured for dark themes
+- [x] Outline of the markdown headings (`<leader>jO`)
+- [ ] Sixel images for foot (prototype first: Neovim doesn't track them when scrolling)
+- [ ] Collapsible sections (fold everything under a heading)
+- [ ] Variables panel
+- [ ] Table viewer for DataFrames (sort, filter, all rows)
 
 ## Controls
 - [x] Winbar toolbar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear, kernel picker
@@ -48,6 +57,7 @@ an item is done when it is tested.
 
 ## LazyVim
 - [x] LSP (basedpyright/pyright, ruff) attaches; IPython-syntax false positives filtered
+- [x] Pyright / basedpyright use the kernel's Python, so its packages resolve
 - [x] Autoformat on save follows LazyVim (`vim.g.autoformat`, `<leader>uf`)
 - [x] Errors from other plugins' autocmds don't break opening a notebook
 - [x] persistence.nvim / `:mksession` restore reopens notebooks attached

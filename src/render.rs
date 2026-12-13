@@ -16,6 +16,17 @@ pub struct Rendered {
     pub images: Vec<Image>,
     pub files: Vec<String>,
     pub truncated: usize,
+    /// where in the notebook the cell failed, when the traceback says so
+    pub error: Option<ErrorAt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ErrorAt {
+    /// execution count of the cell holding the line
+    pub count: i64,
+    /// 1-based line in that cell
+    pub line: usize,
+    pub message: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -335,9 +346,27 @@ fn data_text(v: &Value) -> String {
 pub struct Opts {
     pub max_lines: usize,
     pub image_dir: std::path::PathBuf,
-    /// Draw images as coloured half-block characters, at most (cols, rows) cells.
+    /// Draw images as coloured block characters.
     /// None = the editor shows images itself (kitty graphics via snacks.nvim).
-    pub blocks: Option<(u32, u32)>,
+    pub blocks: Option<Blocks>,
+}
+
+/// Size limit of block images, in terminal cells.
+#[derive(Debug, Clone, Copy)]
+pub struct Blocks {
+    pub cols: u32,
+    pub rows: u32,
+    /// (background, text) of a dark colorscheme: charts on white paper are recoloured to
+    /// match. Display only, the notebook keeps the original image.
+    pub page: Option<(Rgb, Rgb)>,
+}
+
+pub type Rgb = [u8; 3];
+
+/// "#rrggbb"
+pub fn parse_rgb(s: &str) -> Option<Rgb> {
+    let n = u32::from_str_radix(s.strip_prefix('#').filter(|h| h.len() == 6)?, 16).ok()?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
 impl Opts {
@@ -378,37 +407,175 @@ pub fn render(outputs: &[Value], o: &Opts) -> Rendered {
                             .collect()
                     })
                     .unwrap_or_default();
+                let ename = out["ename"].as_str().unwrap_or("Error");
+                let evalue = out["evalue"].as_str().unwrap_or("");
+                if let Some((lines, at)) = short_traceback(ename, evalue, &tb) {
+                    push_text(&mut r, lines, o.max_lines);
+                    r.error = at;
+                    continue;
+                }
                 let text = if tb.is_empty() {
-                    format!(
-                        "{}: {}",
-                        out["ename"].as_str().unwrap_or("Error"),
-                        out["evalue"].as_str().unwrap_or("")
-                    )
+                    format!("{ename}: {evalue}")
                 } else {
                     tb.join("\n")
                 };
                 push_text(&mut r, ansi_lines(&text, "UranusError"), o.max_lines);
             }
             "execute_result" | "display_data" => {
-                let prompt = if ty == "execute_result" {
-                    out["execution_count"]
-                        .as_i64()
-                        .map(|n| format!("Out[{n}]: "))
-                } else {
-                    None
-                };
-                let start = r.lines.len();
+                // no "Out[n]:" label: the box above shows the count, and a label in front
+                // of the first line pushes table headers off their columns
                 render_bundle(&out["data"], o, &mut r);
-                if let Some(p) = prompt
-                    && let Some(first) = r.lines.get_mut(start)
-                {
-                    first.insert(0, (p, "UranusOutPrompt".into()));
-                }
             }
             _ => {}
         }
     }
     r
+}
+
+/// One frame of an IPython traceback.
+enum Frame {
+    /// A line of the notebook: execution count, line number, code.
+    Cell(i64, usize, String),
+    /// A line of one of the user's own files: "helpers.py:12", code.
+    File(String, String),
+    Library,
+}
+
+fn plain(s: &str) -> String {
+    ansi_lines(s, "")
+        .iter()
+        .map(|l| l.iter().map(|c| c.0.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// "----> 5 mean_of('west')" → (5, "mean_of('west')")
+fn arrow_line(frame: &str) -> Option<(usize, String)> {
+    frame.lines().find_map(|l| {
+        let rest = l.trim_start().strip_prefix('-')?;
+        let rest = rest.trim_start_matches('-').strip_prefix('>')?.trim_start();
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let n = rest[..digits].parse().ok()?;
+        Some((n, rest[digits..].trim().to_string()))
+    })
+}
+
+fn parse_frame(text: &str) -> Option<Frame> {
+    let head = text.trim_start().lines().next()?;
+    if let Some(rest) = head.strip_prefix("Cell In[") {
+        let count = rest.split(']').next()?.parse().ok()?;
+        let (line, code) = arrow_line(text)?;
+        return Some(Frame::Cell(count, line, code));
+    }
+    if head.starts_with("[... skipping") {
+        return Some(Frame::Library);
+    }
+    let path = head.strip_prefix("File ")?;
+    let path = path.split(", in ").next()?;
+    let file = path.rsplit_once(':').map_or(path, |(f, _)| f);
+    let unix = file.replace('\\', "/");
+    let library = [
+        "site-packages/",
+        "dist-packages/",
+        "/lib/python",
+        "/Lib/",
+        "<",
+    ]
+    .iter()
+    .any(|m| unix.contains(m))
+        || unix.ends_with(".pyx")
+        || unix.ends_with(".pxi");
+    match arrow_line(text) {
+        Some((line, code)) if !library => {
+            let name = unix.rsplit('/').next().unwrap_or(&unix);
+            Some(Frame::File(format!("{name}:{line}"), code))
+        }
+        _ => Some(Frame::Library),
+    }
+}
+
+/// The message first, then the lines the user wrote; runs of library frames become one
+/// dim line. None when the traceback isn't one we understand (syntax errors, other
+/// kernels): the caller shows it as it came.
+fn short_traceback(
+    ename: &str,
+    evalue: &str,
+    tb: &[String],
+) -> Option<(Vec<Vec<Chunk>>, Option<ErrorAt>)> {
+    let items: Vec<String> = tb.iter().map(|t| plain(t)).collect();
+    // chained exceptions: the last section is the one that stopped the cell
+    let start = items
+        .iter()
+        .rposition(|t| t.contains("Traceback (most recent call last)"))?;
+    let frames: Vec<Frame> = items[start + 1..]
+        .iter()
+        .filter_map(|t| parse_frame(t))
+        .collect();
+    let own = frames.iter().find_map(|f| match f {
+        Frame::Cell(n, line, _) => Some((*n, *line)),
+        _ => None,
+    })?;
+
+    let message = if evalue.is_empty() {
+        ename.to_string()
+    } else {
+        format!("{ename}: {}", plain(evalue))
+    };
+    let mut lines: Vec<Vec<Chunk>> = message
+        .lines()
+        .map(|l| vec![(l.to_string(), "UranusErrorTitle".into())])
+        .collect();
+    let label = |f: &Frame| match f {
+        Frame::Cell(n, line, _) if *n == own.0 => format!("line {line}"),
+        Frame::Cell(n, line, _) => format!("cell [{n}] line {line}"),
+        Frame::File(at, _) => at.clone(),
+        Frame::Library => String::new(),
+    };
+    let pad = frames.iter().map(|f| label(f).chars().count()).max()?;
+    let mut hidden = 0;
+    let flush = |hidden: &mut usize, lines: &mut Vec<Vec<Chunk>>| {
+        if *hidden > 0 {
+            let s = if *hidden == 1 { "" } else { "s" };
+            lines.push(vec![(
+                format!("… {hidden} library frame{s}"),
+                "UranusDim".into(),
+            )]);
+            *hidden = 0;
+        }
+    };
+    for f in &frames {
+        match f {
+            Frame::Library => hidden += 1,
+            Frame::Cell(_, _, code) | Frame::File(_, code) => {
+                flush(&mut hidden, &mut lines);
+                lines.push(vec![
+                    (format!("{:<pad$}  ", label(f)), "UranusDim".into()),
+                    (code.clone(), "UranusOutput".into()),
+                ]);
+            }
+        }
+    }
+    flush(&mut hidden, &mut lines);
+    // what the last exception was raised from / during
+    if let Some(i) = items[..start]
+        .iter()
+        .rposition(|t| t.contains("The above exception was") || t.contains("During handling of"))
+        && let Some(cause) = items[..i].iter().rev().find(|t| !t.trim().is_empty())
+        && let Some(first) = cause.trim().lines().next()
+        && Some(first) != message.lines().next()
+    {
+        lines.push(vec![(format!("caused by {first}"), "UranusDim".into())]);
+    }
+    lines.push(vec![(
+        "<leader>jo shows the full traceback".into(),
+        "UranusDim".into(),
+    )]);
+    let at = ErrorAt {
+        count: own.0,
+        line: own.1,
+        message: message.lines().next().unwrap_or(ename).to_string(),
+    };
+    Some((lines, Some(at)))
 }
 
 /// Append text lines, folding the middle of very long outputs.
@@ -429,45 +596,156 @@ fn push_text(r: &mut Rendered, mut lines: Vec<Vec<Chunk>>, max: usize) {
     r.lines.extend(lines);
 }
 
-/// Pixel art: each cell is "▀" with fg = upper pixel and bg = lower pixel.
+/// Largest per-channel difference.
+fn distance(a: Rgb, b: Rgb) -> i32 {
+    (0..3)
+        .map(|i| (a[i] as i32 - b[i] as i32).abs())
+        .max()
+        .unwrap_or(0)
+}
+
+fn average(px: &[Rgb]) -> Rgb {
+    let n = px.len().max(1) as u32;
+    [0, 1, 2].map(|i| (px.iter().map(|p| p[i] as u32).sum::<u32>() / n) as u8)
+}
+
+/// A chart pixel drawn for white paper, redrawn for a dark page: white becomes the page,
+/// black becomes the text colour, the hue stays.
+fn repaint(p: Rgb, (bg, fg): (Rgb, Rgb)) -> Rgb {
+    let white = p.iter().copied().min().unwrap_or(0) as f32 / 255.0;
+    let black = 1.0 - p.iter().copied().max().unwrap_or(0) as f32 / 255.0;
+    [0, 1, 2].map(|i| {
+        let hue = p[i] as f32 - white * 255.0;
+        (hue + white * bg[i] as f32 + black * fg[i] as f32).min(255.0) as u8
+    })
+}
+
+/// Pixel art from quadrant characters: each cell shows 2×2 pixels in two colours.
 /// Highlight groups are named UranusPx_<fg>_<bg>; the editor defines them on demand.
-pub fn image_blocks(bytes: &[u8], max_cols: u32, max_rows: u32) -> Option<Vec<Vec<Chunk>>> {
+/// A colour called "none" is the page itself, so charts sit on the editor's background.
+pub fn image_blocks(bytes: &[u8], opts: Blocks) -> Option<Vec<Vec<Chunk>>> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
-    if w == 0 || h == 0 || max_cols == 0 || max_rows == 0 {
+    if w == 0 || h == 0 || opts.cols == 0 || opts.rows == 0 {
         return None;
     }
-    // one cell = 1 px wide, 2 px tall → square pixels in a typical terminal font
-    let mut cols = max_cols.min(w);
-    let mut px_rows = ((h as f64) * (cols as f64) / (w as f64)).round().max(2.0) as u32;
-    if px_rows > max_rows * 2 {
-        px_rows = max_rows * 2;
-        cols = (((w as f64) * (px_rows as f64) / (h as f64)).round() as u32).clamp(1, max_cols);
+    // a cell is twice as tall as wide
+    let mut cols = opts.cols.min(w);
+    let mut rows = ((h as f64) * (cols as f64) / (w as f64) / 2.0)
+        .ceil()
+        .max(1.0) as u32;
+    if rows > opts.rows {
+        rows = opts.rows;
+        cols = ((w as f64 * rows as f64 * 2.0 / h as f64).round() as u32).clamp(1, opts.cols);
     }
-    if px_rows % 2 == 1 {
-        px_rows += 1;
+    let (pw, ph) = (cols * 2, rows * 2);
+
+    const PAPER: Rgb = [255, 255, 255];
+    let mut px: Vec<Rgb> = img
+        .pixels()
+        .map(|p| {
+            // composite over white, like a notebook page
+            let a = p.0[3] as u16;
+            [0, 1, 2].map(|i| ((p.0[i] as u16 * a + 255 * (255 - a)) / 255) as u8)
+        })
+        .collect();
+    // mostly white = a chart. Photos and heat maps must keep their colours.
+    let chart = px.iter().filter(|p| distance(**p, PAPER) < 16).count() * 2 > px.len();
+    let page = opts.page.filter(|_| chart);
+    if let Some(colors) = page {
+        for p in &mut px {
+            *p = repaint(*p, colors);
+        }
     }
-    let small = image::imageops::resize(&img, cols, px_rows, image::imageops::FilterType::Triangle);
-    let q = |c: u8| -> u8 { ((c as u16 + 4) / 8 * 8).min(255) as u8 };
-    let px = |x: u32, y: u32| -> (u8, u8, u8) {
-        let p = small.get_pixel(x, y).0;
-        // composite over white, like a notebook page
-        let a = p[3] as u16;
-        let mix = |c: u8| -> u8 { ((c as u16 * a + 255 * (255 - a)) / 255) as u8 };
-        (q(mix(p[0])), q(mix(p[1])), q(mix(p[2])))
+    let paper = page.map_or(PAPER, |(bg, _)| bg);
+
+    // Box filter. In a chart, ink outweighs paper or thin lines would fade away, and
+    // coloured ink (the data) outweighs grey ink (the frame and labels).
+    let ink = |p: Rgb| -> f32 {
+        let (min, max) = (p.iter().min().unwrap_or(&0), p.iter().max().unwrap_or(&0));
+        let strength = (max - min) as f32 + distance(p, paper) as f32 / 4.0;
+        1.0 + (strength / 32.0).powi(2)
     };
-    let mut lines = Vec::with_capacity((px_rows / 2) as usize);
-    for row in 0..px_rows / 2 {
+    let sample = |x: u32, y: u32| -> Rgb {
+        let range = |i: u32, n: u32, size: u32| {
+            let from = (i as u64 * size as u64 / n as u64) as u32;
+            let to = ((i as u64 + 1) * size as u64 / n as u64) as u32;
+            from..to.clamp(from + 1, size.max(from + 1))
+        };
+        let (mut sum, mut total) = ([0f32; 3], 0f32);
+        for sy in range(y, ph, h) {
+            for sx in range(x, pw, w) {
+                let p = px[(sy * w + sx) as usize];
+                let weight = if chart { ink(p) } else { 1.0 };
+                for i in 0..3 {
+                    sum[i] += p[i] as f32 * weight;
+                }
+                total += weight;
+            }
+        }
+        sum.map(|c| (c / total) as u8)
+    };
+    // few distinct colours = few highlight groups
+    let name = |c: Rgb| -> String {
+        if page.is_some() && distance(c, paper) < 10 {
+            return "none".into();
+        }
+        let q = c.map(|v| ((v as u16 + 4) / 8 * 8).min(255) as u8);
+        format!("{:02x}{:02x}{:02x}", q[0], q[1], q[2])
+    };
+    // indexed by which pixels are foreground: 1 = top left, 2 = top right,
+    // 4 = bottom left, 8 = bottom right
+    const QUADRANTS: [char; 16] = [
+        ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
+    ];
+    let mut lines = Vec::with_capacity(rows as usize);
+    for row in 0..rows {
         let mut chunks: Vec<Chunk> = Vec::new();
-        for x in 0..cols {
-            let (t, b) = (px(x, row * 2), px(x, row * 2 + 1));
-            let hl = format!(
-                "UranusPx_{:02x}{:02x}{:02x}_{:02x}{:02x}{:02x}",
-                t.0, t.1, t.2, b.0, b.1, b.2
-            );
+        for col in 0..cols {
+            let (x, y) = (col * 2, row * 2);
+            let cell = [
+                sample(x, y),
+                sample(x + 1, y),
+                sample(x, y + 1),
+                sample(x + 1, y + 1),
+            ];
+            // the two most different pixels seed the two colours
+            let (mut a, mut b) = (0, 0);
+            for i in 0..4 {
+                for j in i + 1..4 {
+                    if distance(cell[i], cell[j]) > distance(cell[a], cell[b]) {
+                        (a, b) = (i, j);
+                    }
+                }
+            }
+            let (mut mask, mut ch);
+            let (mut fg, mut bg);
+            if distance(cell[a], cell[b]) < 12 {
+                (mask, ch) = (0, '▀');
+                fg = name(average(&cell));
+                bg = fg.clone();
+            } else {
+                let is_fg = |p: Rgb| distance(p, cell[a]) <= distance(p, cell[b]);
+                mask = (0..4)
+                    .filter(|&i| is_fg(cell[i]))
+                    .fold(0, |m, i| m | 1 << i);
+                let (f, g): (Vec<Rgb>, Vec<Rgb>) = cell.iter().partition(|p| is_fg(**p));
+                (fg, bg) = (name(average(&f)), name(average(&g)));
+                ch = QUADRANTS[mask];
+            }
+            // text can't be drawn in "no colour": swap the two
+            if fg == "none" && bg != "none" {
+                std::mem::swap(&mut fg, &mut bg);
+                mask = 15 - mask;
+                ch = QUADRANTS[mask];
+            }
+            if fg == "none" {
+                ch = ' ';
+            }
+            let hl = format!("UranusPx_{fg}_{bg}");
             match chunks.last_mut() {
-                Some(last) if last.1 == hl => last.0.push('▀'),
-                _ => chunks.push(("▀".into(), hl)),
+                Some(last) if last.1 == hl => last.0.push(ch),
+                _ => chunks.push((ch.into(), hl)),
             }
         }
         lines.push(chunks);
@@ -549,7 +827,7 @@ fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
                         width: size.map(|s| s.0),
                         height: size.map(|s| s.1),
                     });
-                    let blocks = o.blocks.and_then(|(c, rows)| image_blocks(&bytes, c, rows));
+                    let blocks = o.blocks.and_then(|b| image_blocks(&bytes, b));
                     match blocks {
                         Some(px) => r.lines.extend(px),
                         None => r
@@ -816,7 +1094,7 @@ mod tests {
         ];
         let r = render(&outs, &Opts::test(0));
         assert_eq!(r.lines.len(), 3);
-        assert_eq!(r.lines[2][0].0, "Out[4]: ");
+        assert_eq!(r.lines[2][0].0, "42");
         let many: String = (0..100).map(|i| format!("{i}\n")).collect();
         let r = render(
             &[json!({"output_type": "stream", "name": "stdout", "text": many})],
@@ -838,7 +1116,7 @@ mod tests {
         assert!(std::path::Path::new(&r.images[0].path).exists());
         // block fallback draws pixels instead of the placeholder
         let mut o = Opts::test(0);
-        o.blocks = Some((80, 20));
+        o.blocks = Some(blocks(80, 20));
         let r = render(&[out], &o);
         assert_eq!(r.lines.len(), 1);
         assert!(r.lines[0][0].1.starts_with("UranusPx_"));
@@ -850,16 +1128,120 @@ mod tests {
         let img = image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 0, 0, 255]));
         let mut png = std::io::Cursor::new(Vec::new());
         img.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        let lines = image_blocks(png.get_ref(), 80, 30).unwrap();
+        let lines = image_blocks(png.get_ref(), blocks(80, 30)).unwrap();
         // 200x100 at 80 cols -> 40 px tall -> 20 rows
         assert_eq!(lines.len(), 20);
         assert_eq!(lines[0].len(), 1, "same colour merges into one chunk");
         assert_eq!(lines[0][0].0.chars().count(), 80);
         assert_eq!(lines[0][0].1, "UranusPx_ff0000_ff0000");
         // height limit wins
-        let lines = image_blocks(png.get_ref(), 200, 10).unwrap();
+        let lines = image_blocks(png.get_ref(), blocks(200, 10)).unwrap();
         assert_eq!(lines.len(), 10);
         assert_eq!(lines[0][0].0.chars().count(), 40);
+    }
+
+    fn blocks(cols: u32, rows: u32) -> Blocks {
+        Blocks {
+            cols,
+            rows,
+            page: None,
+        }
+    }
+
+    fn png(img: image::RgbaImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn charts_follow_a_dark_page_photos_do_not() {
+        let page = Some(([16, 16, 16], [240, 230, 200]));
+        let opts = Blocks {
+            cols: 40,
+            rows: 20,
+            page,
+        };
+        // white paper with a thin red line
+        let mut img = image::RgbaImage::from_pixel(400, 200, image::Rgba([255, 255, 255, 255]));
+        for x in 0..400 {
+            img.put_pixel(x, 102, image::Rgba([220, 20, 20, 255]));
+        }
+        let lines = image_blocks(&png(img), opts).unwrap();
+        assert_eq!(lines[0][0].1, "UranusPx_none_none");
+        let line = lines
+            .iter()
+            .flatten()
+            .find(|c| c.1 != "UranusPx_none_none")
+            .expect("the thin line survives");
+        let red = u8::from_str_radix(&line.1[9..11], 16).unwrap();
+        assert!(red > 100, "and stays strong: {}", line.1);
+        // a black photo keeps its black
+        let img = image::RgbaImage::from_pixel(40, 40, image::Rgba([0, 0, 0, 255]));
+        let lines = image_blocks(&png(img), opts).unwrap();
+        assert_eq!(lines[0][0].1, "UranusPx_000000_000000");
+    }
+
+    fn error(ename: &str, evalue: &str, tb: &[&str]) -> Rendered {
+        let out =
+            json!({"output_type": "error", "ename": ename, "evalue": evalue, "traceback": tb});
+        render(&[out], &Opts::test(0))
+    }
+
+    fn text(r: &Rendered) -> Vec<String> {
+        r.lines
+            .iter()
+            .map(|l| l.iter().map(|c| c.0.as_str()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn errors_lead_with_the_message_and_your_lines() {
+        let r = error(
+            "KeyError",
+            "'west'",
+            &[
+                "\x1b[31m-------\x1b[39m",
+                "\x1b[31mKeyError\x1b[39m      Traceback (most recent call last)",
+                "File \x1b[32m~/.venv/lib/python3.13/site-packages/pandas/base.py:38\x1b[39m, in get_loc(self)\n     37 try:\n\x1b[32m---> 38\x1b[39m     return x",
+                "\x1b[31mKeyError\x1b[39m: 'inner'",
+                "\nThe above exception was the direct cause of the following exception:\n",
+                "\x1b[31mKeyError\x1b[39m      Traceback (most recent call last)",
+                "\x1b[36mCell\x1b[39m\x1b[36m \x1b[39m\x1b[32mIn[4]\x1b[39m\x1b[32m, line 5\x1b[39m\n      2     return 1\n\x1b[32m----> 5\x1b[39m mean_of('west')",
+                "\x1b[36mCell\x1b[39m\x1b[36m \x1b[39m\x1b[32mIn[3]\x1b[39m\x1b[32m, line 2\x1b[39m, in mean_of(col)\n      1 def mean_of(col):\n\x1b[32m----> 2\x1b[39m     return df[col].mean()",
+                "File ~/work/helpers.py:12, in f()\n---> 12 g()",
+                "File ~/.venv/lib/python3.13/site-packages/pandas/frame.py:43, in g()\n---> 43 x",
+                "File pandas/_libs/index.pyx:172, in h()",
+                "\x1b[31mKeyError\x1b[39m: 'west'",
+            ],
+        );
+        assert_eq!(
+            text(&r),
+            [
+                "KeyError: 'west'",
+                "line 5           mean_of('west')",
+                "cell [3] line 2  return df[col].mean()",
+                "helpers.py:12    g()",
+                "… 2 library frames",
+                "caused by KeyError: 'inner'",
+                "<leader>jo shows the full traceback",
+            ]
+        );
+        let at = r.error.unwrap();
+        assert_eq!((at.count, at.line), (4, 5));
+        assert_eq!(at.message, "KeyError: 'west'");
+    }
+
+    #[test]
+    fn unknown_tracebacks_are_shown_as_they_come() {
+        let r = error(
+            "SyntaxError",
+            "invalid syntax",
+            &["  Cell In[5], line 1\n    x =\n       ^\nSyntaxError: invalid syntax\n"],
+        );
+        assert!(text(&r)[0].contains("Cell In[5], line 1"));
+        assert!(r.error.is_none());
+        assert_eq!(text(&error("Error", "boom", &[])), ["Error: boom"]);
     }
 
     #[test]

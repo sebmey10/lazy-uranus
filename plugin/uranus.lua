@@ -70,6 +70,9 @@ vim.api.nvim_create_autocmd("ColorScheme", {
   group = group,
   callback = function()
     require("uranus.ui").setup_highlights()
+    if package.loaded["uranus.rpc"] then
+      require("uranus.rpc").configure() -- plots are recoloured to match the theme
+    end
     if package.loaded["uranus.notebook"] then
       for buf in pairs(require("uranus.notebook").bufs) do
         require("uranus.notebook").schedule_render(buf)

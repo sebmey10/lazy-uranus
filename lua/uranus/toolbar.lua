@@ -1,4 +1,4 @@
--- Clickable controls: a winbar toolbar (▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, kernel)
+-- Clickable controls: a winbar toolbar (Run all, + Code, + Text, Outline, kernel menu)
 -- and ▶ / ■ buttons on every cell's prompt line. Also wires the statusline component.
 local M = {}
 
@@ -11,15 +11,29 @@ function! UranusClick(minwid, clicks, button, mods) abort
 endfunction
 ]])
 
+local function notebook(fn, ...)
+  local args = { ... }
+  return function()
+    require("uranus.notebook")[fn](unpack(args))
+  end
+end
+
+local function add_cell(kind)
+  return function()
+    require("uranus.notebook").insert_cell("below", kind)
+    vim.cmd("startinsert!")
+  end
+end
+
+-- Only what a reader reaches for all the time. Running one cell is the ▶ on the cell;
+-- restarting, clearing and changing the kernel are in the kernel menu on the right.
 M.actions = {
-  { id = 1, icon = "▶", label = "Run", hl = "UranusButtonRun", fn = function() require("uranus.notebook").run("cell") end },
-  { id = 2, icon = "⏭", label = "Run all", hl = "UranusButton", fn = function() require("uranus.notebook").run("all") end },
-  { id = 3, icon = "■", label = "Stop", hl = "UranusButtonStop", fn = function() require("uranus.notebook").interrupt() end },
-  { id = 4, icon = "↻", label = "Restart", hl = "UranusButton", fn = function() require("uranus.notebook").restart(false) end },
-  { id = 5, icon = "⟲", label = "Restart & run all", hl = "UranusButton", fn = function() require("uranus.notebook").restart(true) end },
-  { id = 6, icon = "+", label = "Cell", hl = "UranusButton", fn = function() require("uranus.notebook").insert_cell("below") vim.cmd("startinsert!") end },
-  { id = 7, icon = "⌫", label = "Clear", hl = "UranusButton", fn = function() require("uranus.notebook").clear(true) end },
-  { id = 8, icon = "", label = "kernel", hl = "UranusButtonKernel", fn = function() require("uranus.notebook").select_kernel() end },
+  { id = 1, icon = "▶", label = "Run all", hl = "UranusButtonRun", fn = notebook("run", "all") },
+  { id = 2, icon = "+", label = "Code", hl = "UranusButton", fn = add_cell() },
+  { id = 3, icon = "¶", label = "Text", hl = "UranusButton", fn = add_cell("markdown") },
+  { id = 4, icon = "≡", label = "Outline", hl = "UranusButton", fn = notebook("goto_heading") },
+  { id = 5, icon = "■", label = "Stop", hl = "UranusButtonStop", busy = true, fn = notebook("interrupt") },
+  { id = 8, icon = "", label = "kernel", hl = "UranusButtonKernel", fn = notebook("kernel_menu") },
 }
 
 local function esc(s)
@@ -34,27 +48,33 @@ function M.render()
   if not nb.bufs[buf] then
     return ""
   end
-  local k = nb.bufs[buf].kernel or {}
-  local status = nb.status(buf)
-  local khl = (k.state == "busy" and "UranusPromptRunning")
-    or ((k.state == "dead" or k.state == "missing") and "UranusPromptError")
-    or "UranusButtonKernel"
+  local st = nb.bufs[buf]
+  local busy = nb.is_busy(st)
+  local k = st.kernel or {}
+  local state = k.state or "off"
+  local dot_hl = ({ idle = "UranusPromptDone", dead = "UranusPromptError", missing = "UranusPromptError", off = "UranusFaint" })[state]
+    or "UranusPromptRunning"
+  local name = k.display_name
+  name = name ~= vim.NIL and name or "no kernel"
+  local gpu = k.gpu and k.gpu ~= vim.NIL and "  GPU" or ""
+  local state_text = state == "off" and "not started" or state
   local width = api.nvim_win_get_width(win)
   -- Pick the richest layout that fits: labels, then icons only, then a short status.
   local function build(labels, short)
     local parts, used = {}, 0
     for _, a in ipairs(M.actions) do
-      if a.id ~= 8 then
+      if a.id ~= 8 and (busy or not a.busy) then
         local text = labels and (" %s %s "):format(a.icon, a.label) or (" %s "):format(a.icon)
         used = used + vim.fn.strdisplaywidth(text) + 1
         table.insert(parts, ("%%#%s#%%%d@UranusClick@%s%%X"):format(a.hl, a.id, esc(text)))
       end
     end
-    local st = short and (k.state or "") or status
-    used = used + vim.fn.strdisplaywidth(st) + 2
+    local left = short and " " or (" %s%s  "):format(name, gpu)
+    local right = (" %s ▾ "):format(state_text)
+    used = used + vim.fn.strdisplaywidth(left .. "●" .. right)
     local bar = table.concat(parts, "%#UranusToolbar# ")
       .. "%#UranusToolbar#%="
-      .. ("%%#%s#%%8@UranusClick@ %s %%X"):format(khl, esc(st))
+      .. ("%%8@UranusClick@%%#UranusButton#%s%%#%s#●%%#UranusButton#%s%%X"):format(esc(left), dot_hl, esc(right))
     return bar, used
   end
   for _, v in ipairs({ { true, false }, { false, false }, { false, true } }) do
@@ -164,6 +184,14 @@ function M.mouse(buf)
       end
     end
     if owner and outline and textcol >= 1 and textcol <= 5 then
+      -- the ▾ in front of an output folds it
+      for _, c in ipairs(nb.layout(buf)) do
+        local cs = c.id and st.cells[c.id]
+        if c.kind == "code" and c.anchor + 1 == owner and idx == (st.box_heads or {})[c.id] and cs and cs.rendered and #cs.rendered.lines > 0 then
+          api.nvim_set_current_win(pos.winid)
+          return nb.toggle_output(c.id)
+        end
+      end
       -- the bottom edge (and the button row of an empty cell) belong to the button column
       for _, c in ipairs(nb.layout(buf)) do
         if c.kind == "code" and c.anchor + 1 == owner and idx < ((st.box_heads or {})[c.id or c.first] or 0) then
@@ -172,7 +200,7 @@ function M.mouse(buf)
       end
     end
     if owner then
-      -- "+ Code" / "+ Markdown" bar under the selected cell
+      -- "+ Code" / "+ Text" bar under the selected cell
       local bar = st and st.bar
       if bar and owner == bar.row + 1 and idx == bar.index then
         local col = textcol - 1
@@ -237,7 +265,7 @@ local function add_lualine()
       return require("uranus").status()
     end,
     cond = function()
-      return require("uranus").is_notebook()
+      return require("uranus").is_notebook() and not require("uranus.config").toolbar
     end,
     uranus = true,
   })

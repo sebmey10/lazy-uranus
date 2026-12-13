@@ -77,4 +77,18 @@ date, decision, why, what it rules out.
     (bold, tinted band for H1–H3, rule under H1/H2).
 21. **Heavy box borders by default** (asked for thicker lines); `border = "rounded"`
     keeps the earlier thin look.
-
+    Superseded by 22: thick borders now mark the selected cell.
+22. **Controls are quieter than results** (2026-12, maintainer approved after a comparison
+    with Colab; design in `docs/superpowers/specs/2026-12-13-quieter-look-design.md`).
+    Thick border and ▶ only on the selected cell, the whole column stays clickable.
+    Outputs stay **outside** the box: the maintainer's call, unlike Colab.
+23. **No `Out[n]:` label.** Put in front of the first line it pushed DataFrame headers off
+    their columns, and the box above already shows the count.
+24. **Charts are recoloured at display time, never through rcParams**: a dark image would
+    be saved into the notebook. Only images that are mostly white are touched, so photos
+    and heat maps keep their colours.
+25. **"Edited since run" compares source text**, kept in Lua when a cell runs. Outputs
+    loaded from disk are assumed to match the saved code, and format-on-save doesn't
+    count as an edit.
+26. **Tracebacks are shortened only when understood** (IPython frames with a notebook
+    line); anything else is shown as it came. `<leader>jo` always has the full text.

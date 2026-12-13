@@ -92,12 +92,7 @@ function M.start()
     return false
   end
   job = id
-  local cfg = require("uranus.config")
-  M.request("configure", {
-    max_lines = cfg.max_output_lines,
-    blocks = require("uranus.ui").blocks_option(),
-    auto_kernel = cfg.auto_kernel,
-  })
+  M.configure()
   M.request("hello", {}, function(_, res)
     M.version = res and res.version
     local want = require("uranus.install").version()
@@ -113,6 +108,19 @@ function M.start()
     end
   end)
   return true
+end
+
+--- Send the display options to a running engine.
+function M.configure()
+  if not job then
+    return
+  end
+  local cfg = require("uranus.config")
+  M.request("configure", {
+    max_lines = cfg.max_output_lines,
+    blocks = require("uranus.ui").blocks_option(),
+    auto_kernel = cfg.auto_kernel,
+  })
 end
 
 --- Close the engine's stdin: it shuts every kernel down and exits.

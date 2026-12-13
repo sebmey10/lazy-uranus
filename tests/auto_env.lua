@@ -113,4 +113,4 @@ else
 end
 
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))
-vim.cmd("qa!")
+vim.cmd(failures == 0 and "qa!" or "cq!")

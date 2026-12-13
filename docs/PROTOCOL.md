@@ -16,8 +16,8 @@ Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 | method | params | result |
 |---|---|---|
 | `hello` | – | `{version}` (Cargo version; Lua warns when it differs from the plugin) |
-| `configure` | `max_lines?`, `image_dir?`, `blocks?: {cols, rows} \| false`, `auto_kernel?` | `true` |
-| `open` | `path`, `reload?`, `kernel?` | `{nb, lines, markers, cells, filetype, comment, kernel…}` (buffer text in percent format) |
+| `configure` | `max_lines?`, `image_dir?`, `blocks?: {cols, rows, bg?, fg?} \| false` (`"#rrggbb"`; given for dark themes), `auto_kernel?` | `true` |
+| `open` | `path`, `reload?`, `kernel?` | `{nb, lines, markers, cells, filetype, comment, kernel, python…}` (buffer text in percent format) |
 | `sync` | `nb`, `lines`, `markers` | `{markers}`: buffer → notebook model; cell ids follow the extmark `markers` |
 | `save` | `nb`, `lines`, `markers`, `path?` | `{markers}`: sync, then atomic Jupyter-style write |
 | `execute` | `nb`, `cells: [id]` | `true`; progress arrives as `cell` events |
@@ -39,15 +39,19 @@ Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 
 | event | params |
 |---|---|
-| `cell` | `nb`, `cell`, `state` (`queued` `running` `done` `error` `aborted` `idle`), `count`, `rendered: {lines, images, files, truncated}` |
-| `kernel` | `nb`, `state` (`preparing` `starting` `idle` `busy` `dead` `missing` `off`), `name`, `display_name`, `gpu?`, `message?` |
+| `cell` | `nb`, `cell`, `state` (`queued` `running` `done` `error` `aborted` `idle`), `count`, `rendered: {lines, images, files, truncated, error}` |
+| `kernel` | `nb`, `state` (`preparing` `starting` `idle` `busy` `dead` `missing` `off`), `name`, `display_name`, `gpu?`, `python?`, `message?` |
 | `input_request` | `nb`, `cell`, `prompt`, `password` |
 | `log` | `level`, `message` |
 
 `rendered.lines` is a list of virtual lines; each line is a list of `[text, hl_group]`
 chunks. Dynamic groups: `UranusAnsi_rrggbb` (truecolor ANSI) and
-`UranusPx_rrggbb_rrggbb` (image half-blocks: fg = top pixel, bg = bottom pixel); the Lua
-side defines them on first use (`ui.ensure_hl`).
+`UranusPx_<fg>_<bg>` (image quadrant blocks; each colour is `rrggbb`, or `none` for the
+editor's own background); the Lua side defines them on first use (`ui.ensure_hl`).
+
+`rendered.error` is null or `{count, line, message}`: the 1-based line that failed in the
+cell with that execution count. `python` is the interpreter the kernel runs on (in `open`:
+the one it would start), or null.
 
 `preparing` comes before `starting` when a Python environment is being set up
 (`kernel/env.rs`); its `message` says what is happening. A failed setup arrives as a

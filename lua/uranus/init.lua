@@ -84,6 +84,12 @@ M.commands = {
   clear = function()
     require("uranus.notebook").clear(true)
   end,
+  outline = function()
+    require("uranus.notebook").goto_heading()
+  end,
+  ["fold-output"] = function()
+    require("uranus.notebook").toggle_output()
+  end,
   output = function()
     require("uranus.notebook").open_output()
   end,

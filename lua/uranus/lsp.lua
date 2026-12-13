@@ -93,9 +93,43 @@ function M.filter(buf, diags)
   return kept, changed
 end
 
+local import_servers = { pyright = true, basedpyright = true }
+local ours = {} ---@type table<integer, string> client id → the Python we set
+
+--- Make Pyright / basedpyright look for packages where the kernel does, so imports that
+--- work when the cell runs aren't marked as missing. A `pythonPath` the user set wins.
+---@param python? string
+function M.use_python(buf, python)
+  if not python or python == vim.NIL or not vim.lsp.get_clients then
+    return
+  end
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+    local current = vim.tbl_get(client.settings or {}, "python", "pythonPath")
+    if import_servers[client.name] and current ~= python and (not current or current == ours[client.id]) then
+      ours[client.id] = python
+      client.settings = vim.tbl_deep_extend("force", client.settings or {}, { python = { pythonPath = python } })
+      local params = { settings = client.settings }
+      if vim.fn.has("nvim-0.11") == 1 then
+        client:notify("workspace/didChangeConfiguration", params)
+      else
+        client.notify("workspace/didChangeConfiguration", params)
+      end
+    end
+  end
+end
+
 local busy = false
 function M.setup()
   local group = api.nvim_create_augroup("uranus.lsp", { clear = true })
+  api.nvim_create_autocmd("LspAttach", {
+    group = group,
+    callback = function(ev)
+      local st = require("uranus.notebook").bufs[ev.buf]
+      if st then
+        M.use_python(ev.buf, (st.kernel or {}).python)
+      end
+    end,
+  })
   api.nvim_create_autocmd("DiagnosticChanged", {
     group = group,
     callback = function(ev)

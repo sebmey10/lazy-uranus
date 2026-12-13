@@ -18,16 +18,13 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
     │ step 0
     │ step 1
     │ step 2
-    │ Out[1]: {'total': 42, 'items': [1, 2, 3]}
+    │ {'total': 42, 'items': [1, 2, 3]}
  10
  11  In [2]: ✗ 23ms ────────────────────────────────────────────────────────
  12 undefined_name + 1
-    │ ---------------------------------------------------------------------------
-    │ NameError                                 Traceback (most recent call last)
-    │ Cell In[2], line 1
-    │ ----> 1 undefined_name + 1
-    │
     │ NameError: name 'undefined_name' is not defined
+    │ line 1  undefined_name + 1
+    │ <leader>jo shows the full traceback
 ```
 
 ## Features
@@ -36,36 +33,45 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
   attachments and unknown fields are preserved, and files are written exactly the way
   Jupyter writes them, so git diffs stay clean.
 - **Looks like Google Colab**: each code cell sits in its own outlined box
-  (`┏━━━┳━ [n] ✓ 1.2s ━━┓`) with a narrow column on its left that is one big ▶ run button
-  (■ to stop while it runs); click anywhere in that column. The selected cell's outline is
-  highlighted, outputs and plots appear right
+  (`╭───┬─ 3  1.2s ──╮`) with a narrow column on its left that is one big run button
+  (■ to stop while it runs); click anywhere in that column. The selected cell has a thick,
+  coloured outline and shows its ▶; outputs and plots appear right
   under the box, and markdown cells read as plain, rendered prose. Prefer the classic
   Jupyter look? Set `boxed_cells = false`.
-- **Add cells like in VS Code**: a `+ Code  + Markdown` bar sits under the selected cell;
+- **Add cells like in VS Code**: a `+ Code  + Text` bar sits under the selected cell;
   click a button and start typing in the new cell. (`<leader>jb` / `<leader>jB` do the
   same from the keyboard.)
 - **Cell buttons**: the selected cell shows `Run above`, `Run below` and `Delete` on its
   top edge (`<leader>ju`, `<leader>je`, `<leader>jd` from the keyboard).
-- **Press play**: every cell has a ▶ button (click it, or press `<CR>` on the prompt
-  line; it turns into ■ to stop a running cell), and the window bar has a toolbar:
-  ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear and the
-  kernel picker. It shrinks to icons in narrow windows. Kernel status also shows in lualine.
+- **Press play**: click a cell's left column or press `<CR>` on its top edge to run it.
+  The window bar has Run all, + Code, + Text and Outline, plus Stop while something runs.
+  Click the kernel name on the right to restart, clear all outputs or change the kernel.
+  The bar shrinks to icons in narrow windows.
+- **Know what's out of date**: a cell edited after it ran says `edited since run`, until
+  you run it again or undo the edit.
+- **Short errors**: the message first, then the lines you wrote, with library frames
+  counted instead of listed. The line that failed is marked in the cell, and `<leader>jo`
+  shows the full traceback.
+- **Fold and find**: click the ▾ next to an output (or `<leader>jz`) to fold it, and use
+  the outline (`<leader>jO`) to jump to a heading.
 - **Run like Jupyter**: `Shift-Enter` runs a cell and moves on. You also get run all,
-  run above or below, interrupt, restart, and restart & run all, with `In [n]` prompts, `*` while
-  queued or running, ✓/✗ with timing, and skipped cells after an error.
+  run above or below, interrupt, restart, and restart & run all, with execution counts,
+  timing, and skipped cells after an error.
 - **Full output support**: streaming stdout/stderr, `\r` progress bars (tqdm), coloured
-  tracebacks, `Out[n]` results, `display()` / `update_display`, `clear_output`,
+  tracebacks, results, `display()` / `update_display`, `clear_output`,
   `input()` / `getpass()`, `?obj` help, rich HTML (opens in the browser), and styled
   `Markdown()` outputs.
 - **Graphs**: matplotlib, seaborn, plotnine, PIL and any PNG/JPEG/GIF output show
   **inline**: as real images through snacks.nvim on kitty, ghostty or wezterm, and as
-  truecolor block graphics on every other terminal. Interactive plotly, altair/vega and
+  truecolor block graphics on every other terminal (charts are recoloured to match a
+  dark theme; the saved image stays as it is). Interactive plotly, altair/vega and
   HTML outputs are saved as standalone pages that `<leader>jo` opens in your browser.
 - **Real editing**: the buffer uses your kernel's language (`python`, `julia`, `r`, …),
   so LSP, Treesitter, completion, snippets and formatting all work. IPython syntax
   (`%magic`, `!cmd`, `obj?`, top-level `await`, a bare expression at the end of a cell)
-  doesn't produce false LSP errors, and LazyVim's autoformat runs on save.
-- **Rendered markdown cells**: headings (bold, on a coloured band), **bold**, *italic*,
+  doesn't produce false LSP errors, Pyright / basedpyright look for packages in the
+  kernel's environment, and LazyVim's autoformat runs on save.
+- **Rendered markdown cells**: headings, **bold**, *italic*,
   `code`, links, bullet and task lists, quotes, rules, tables, fenced code, math and
   inline HTML (`<h1>`, `<b>`, `<a>`, `<img>`, `<br>`, entities, …) are shown rendered;
   the raw markdown comes back on the line you're editing.
@@ -153,9 +159,11 @@ These are buffer-local in notebooks, under `<leader>j` by default, and mirror Ju
 | `<leader>js` / `jM` | Split cell at cursor / merge with next |
 | `<leader>jK` / `jJ` | Move cell up / down |
 | `<leader>jo` | Full output, or open image / HTML output |
+| `<leader>jz` | Fold or unfold the output |
 | `<leader>jc` / `jC` | Clear cell output / all outputs |
 | `<leader>jh` | Inspect object under cursor (docs, like Shift-Tab) |
 | `<leader>jE` | Export as script (`.py`, `.jl`, …) |
+| `<leader>jO` | Outline: go to a heading |
 | `<leader>jN` | New notebook (works anywhere) |
 | `]j` / `[j` | Next / previous cell |
 | `ij` / `aj` | Inner cell / a cell (text objects: `vij`, `yaj`, `daj`, …) |
@@ -203,15 +211,15 @@ Defaults are shown below. Pass any of them in `opts`:
     image_max_width = 80,
     image_blocks = true,       -- other terminals: draw plots with colored blocks
     boxed_cells = true,        -- Colab-style boxes (false: classic Jupyter "In [n]:" rules)
-    insert_buttons = true,     -- "+ Code  + Markdown" bar under the selected cell
+    insert_buttons = true,     -- "+ Code  + Text" bar under the selected cell
     cell_actions = true,       -- Run above / Run below / Delete on the selected cell
-    border = "heavy",          -- box outline: "heavy" or "rounded"
+    border = "auto",           -- box outline: "auto" (selected cell thick), "heavy" or "rounded"
     output_border = " ",       -- gutter before output lines ("│ " suits boxed_cells = false)
     wrap_output = true,        -- wrap long output lines to the window
     format_on_save = nil,      -- nil: follow LazyVim autoformat; true: always; false: never
-    toolbar = true,            -- ▶ Run / ⏭ Run all / ■ Stop … in the window bar
+    toolbar = true,            -- Run all, + Code, + Text, Outline, kernel menu in the window bar
     mouse = true,              -- click a cell's ▶ to run it
-    statusline = true,         -- kernel status in lualine
+    statusline = true,         -- kernel status in lualine when the toolbar is off
     conceal_markdown = true,   -- hide the "# " of markdown cells
     auto_install = true,       -- fetch/build the engine if missing
     auto_kernel = true,        -- set up a Python kernel by itself (see "How the kernel is chosen")

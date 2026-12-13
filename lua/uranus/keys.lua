@@ -37,10 +37,12 @@ function M.mappings()
     { "J", nb("move_cell", 1), "Move cell down" },
     -- outputs
     { "o", nb("open_output"), "Open full output / image / HTML" },
+    { "z", nb("toggle_output"), "Fold / unfold output" },
     { "c", nb("clear", false), "Clear cell output" },
     { "C", nb("clear", true), "Clear all outputs" },
     { "h", nb("inspect"), "Inspect object under cursor (docs)" },
     { "E", nb("export"), "Export as script" },
+    { "O", nb("goto_heading"), "Outline (go to a heading)" },
   }
 end
 

@@ -71,7 +71,7 @@ for _, m in ipairs(marks) do
 end
 local all = table.concat(texts, "\n")
 check(all:find("hello from 3", 1, true) ~= nil, "stdout rendered")
-check(all:find("Out[2]: 42", 1, true) ~= nil, "execute_result rendered")
+check(all:find("42", 1, true) ~= nil and not all:find("Out[", 1, true), "execute_result rendered without a label")
 check(all:find("ValueError: boom", 1, true) ~= nil, "traceback rendered")
 
 local ui_marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("uranus.ui"), 0, -1, { details = true })
@@ -83,7 +83,7 @@ for _, m in ipairs(ui_marks) do
     header = table.concat(t)
   end
 end
-check(header and header:find("[1]", 1, true) and (header:find("▶", 1, true) or header:find(require("uranus.notebook")._box().tl, 1, true)), "prompt shows execution count (" .. tostring(header) .. ")")
+check(header and header:find(" 1 ", 1, true) and (header:find("▶", 1, true) or header:find(require("uranus.notebook")._box(true).tl, 1, true)), "prompt shows execution count (" .. tostring(header) .. ")")
 
 vim.cmd.write()
 local json = vim.fn.json_decode(table.concat(vim.fn.readfile(path), "\n"))
@@ -116,4 +116,4 @@ end
 check(n == 3, "outputs restored when reopening (" .. n .. ")")
 
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))
-vim.cmd("qa!")
+vim.cmd(failures == 0 and "qa!" or "cq!")

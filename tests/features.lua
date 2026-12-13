@@ -70,15 +70,16 @@ if has_mpl then
   local px
   for _, l in ipairs(plot_cell.rendered.lines) do
     if l[1] and type(l[1][2]) == "string" and l[1][2]:find("^UranusPx_") then
-      px = l[1][2]
-      break
+      for _, ch in ipairs(l) do
+        px = (not px or px:find("none")) and ch[2] or px
+      end
     end
   end
   check(px ~= nil, "plot is drawn with colored blocks when the terminal has no image support")
   if px then
     nb.render(buf)
     local hl = api.nvim_get_hl(0, { name = px })
-    check(hl.fg ~= nil and hl.bg ~= nil, "block highlight has fg and bg (" .. px .. ")")
+    check(hl.fg ~= nil, "block highlight has a colour (" .. px .. ")")
   end
 else
   print("skip plot checks (matplotlib not installed)")
@@ -111,19 +112,20 @@ nb.render(buf)
 if vim.fn.has("nvim-0.10") == 1 then
   -- outlined boxes: ╭───┬ top on the prompt row, │ ▶ │ button column on code rows
   local strip, top = {}, {}
-  local B = nb._box()
+  local B, S = nb._box(), nb._box(true) -- other cells, selected cell
   for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
     local d = m[4]
-    if d.virt_text_pos == "inline" and d.virt_text and d.virt_text[1][1] == B.v then
+    if d.virt_text_pos == "inline" and d.virt_text and (d.virt_text[1][1] == B.v or d.virt_text[1][1] == S.v) then
       strip[m[2]] = (strip[m[2]] or "") .. d.virt_text[2][1]
       strip.hl = strip.hl or {}
       strip.hl[m[2]] = d.virt_text[1][2]
-    elseif d.virt_text_pos == "overlay" and d.virt_text and d.virt_text[1][1]:find(B.tl, 1, true) then
+    elseif d.virt_text_pos == "overlay" and d.virt_text and (d.virt_text[1][1]:find(B.tl, 1, true) or d.virt_text[1][1]:find(S.tl, 1, true)) then
       top[m[2]] = true
     end
   end
   check(top[6] and top[9], "code cells are outlined boxes")
   check(strip[7] and strip[10] and strip[10]:find("▶", 1, true), "left button column with ▶")
+  check(not strip[7]:find("▶", 1, true) and B.v ~= S.v, "only the selected cell has ▶ and a thick border")
   check(strip.hl and strip.hl[10] == "UranusCellBorderActive" and strip.hl[7] == "UranusCellBorder", "selected cell box is highlighted")
   check(strip[1] == nil and strip[2] == nil, "markdown cells have no box")
 else
@@ -169,7 +171,7 @@ do
   check(c and c.kind == "code" and c.anchor == row, "new code cell: the line to type on is inside its box")
   local strip_here = false
   for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, { row, 0 }, { row, -1 }, { details = true })) do
-    if m[4].virt_text_pos == "inline" and m[4].virt_text and m[4].virt_text[1][1] == nb._box().v then
+    if m[4].virt_text_pos == "inline" and m[4].virt_text and m[4].virt_text[1][1] == nb._box(true).v then
       strip_here = true
     end
   end
@@ -224,7 +226,7 @@ api.nvim_buf_set_lines(buf, 0, -1, false, {
 api.nvim_win_set_cursor(0, { 9, 0 })
 nb.render(buf)
 do
-  local inline_rows, above, band, rule = {}, false, false, false
+  local inline_rows, above, rule = {}, false, nil
   for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
     local d = m[4]
     if d.virt_text_pos == "inline" and d.virt_text then
@@ -233,16 +235,13 @@ do
     if d.virt_lines_above then
       above = true
     end
-    if d.line_hl_group == "UranusMdH1Bg" then
-      band = true
-    end
     if d.virt_lines and d.virt_lines[1][1] and d.virt_lines[1][1][2] == "UranusMdH1Rule" then
-      rule = true
+      rule = vim.fn.strdisplaywidth(d.virt_lines[1][1][1])
     end
   end
   check((inline_rows[1] or ""):find("│ Course: │", 1, true) and not (inline_rows[1] or ""):find("<h2>", 1, true), "table row drawn with borders, HTML gone")
   check((inline_rows[2] or ""):find("┼", 1, true) and above, "table separator and top border")
-  check(band and rule, "H1 has a band and a rule under it")
+  check(rule == #"Big heading", "H1 has a rule as long as its text")
 end
 
 -- toolbar
@@ -254,6 +253,67 @@ vim.cmd("vsplit")
 vim.cmd("vertical resize 40")
 check(not tb.render():find("Run all", 1, true), "narrow window: icons only")
 vim.cmd("only")
+
+-- edited since run, folded outputs, error on its line, outline
+vim.cmd("only")
+api.nvim_buf_set_lines(buf, 0, -1, false, {
+  "# %% [markdown]",
+  "# # One **bold**",
+  "# ```",
+  "# # not a heading",
+  "# ```",
+  "# ## Two",
+  "",
+  "# %%",
+  "x = 'out'",
+  "print(x)",
+  "",
+  "# %%",
+  "y = 1",
+  "{}['west']",
+})
+nb.run("all")
+do
+  local function cells()
+    local l = nb.layout(buf)
+    return l[2], st.cells[l[2].id] or {}, l[3], st.cells[l[3].id] or {}
+  end
+  check(vim.wait(20000, function()
+    local _, a, _, b = cells()
+    return a.state == "done" and b.state == "error"
+  end, 50), "cells ran (one fails on purpose)")
+  local function screen()
+    nb.render(buf)
+    local t = {}
+    for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+      if m[4].virt_text then
+        t[#t + 1] = m[2] .. ":" .. text_of(m[4].virt_text)
+      end
+      for _, l in ipairs(m[4].virt_lines or {}) do
+        t[#t + 1] = text_of(l)
+      end
+    end
+    return table.concat(t, "\n")
+  end
+  local out = screen()
+  check(out:find("13:    ← KeyError: 'west'", 1, true), "the failing line says why")
+  check(out:find("line 2  {}['west']", 1, true) and not out:find("Traceback (most", 1, true), "short traceback")
+  check(not out:find("edited since run", 1, true), "fresh outputs aren't marked")
+  local c, cs = cells()
+  api.nvim_buf_set_lines(buf, c.first, c.first + 1, false, { "x = 'new'" })
+  check(screen():find("edited since run", 1, true), "edited cell is marked")
+  api.nvim_buf_set_lines(buf, c.first, c.first + 1, false, { "x = 'out'" })
+  check(not screen():find("edited since run", 1, true), "undoing the edit clears the mark")
+  nb.toggle_output(c.id)
+  check(cs.folded and screen():find("▸  1 line of output", 1, true) ~= nil or screen():find("▸   1 line of output", 1, true) ~= nil, "folded output is one line")
+  nb.toggle_output(c.id)
+  check(screen():find("▾   out", 1, true) ~= nil, "unfolded output is back")
+  local heads = {}
+  for _, h in ipairs(nb.headings(buf)) do
+    heads[#heads + 1] = h.level .. h.text .. "@" .. h.row
+  end
+  check(table.concat(heads, ",") == "1One bold@1,2Two@5", "outline skips code fences (" .. table.concat(heads, ",") .. ")")
+end
 
 -- diagnostics filter: IPython syntax is not an error, real errors stay
 local lsp = require("uranus.lsp")

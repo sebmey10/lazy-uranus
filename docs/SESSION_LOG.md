@@ -3,6 +3,16 @@
 Newest first. One entry per working session: what changed, what was verified, what is
 left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 
+## 2026-12-13 (quieter look, after comparing with Colab)
+- Fixed: DataFrame headers misaligned by `Out[n]:`; Pyright not finding the kernel's
+  packages; tracebacks that hid the user's own line; washed-out block plots.
+- New look (decision 22), "edited since run", foldable outputs, outline, kernel menu.
+- e2e, kernel_ops and auto_env exited 0 even when a check failed, so CI could not see
+  it. They now exit non-zero.
+- Verified: 24 Rust tests and all four Lua suites pass; looked at in the maintainer's
+  LazyVim through tmux, with real mouse clicks. Not looked at in foot or ghostty itself.
+- Left: sixel for foot, collapsible sections, variables panel, table viewer.
+
 ## 2026-12-09 (editing fixes from real use)
 - New/empty cells: the box now takes in an empty cell's blank line and a trailing blank
   line holding the cursor (`o` at the end of a cell), so typing never lands below the
