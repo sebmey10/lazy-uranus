@@ -500,12 +500,12 @@ local function output_lines(cs, width, head)
     local chunks = {}
     for _, chunk in ipairs(line) do
       local hl = chunk[2]
-      if hl and (hl:sub(1, 11) == "UraynusAnsi_" or hl:sub(1, 9) == "UraynusPx_") then
+      if hl and (vim.startswith(hl, "UraynusAnsi_") or vim.startswith(hl, "UraynusPx_")) then
         ui.ensure_hl(hl)
       end
       table.insert(chunks, { chunk[1], hl })
     end
-    local pixels = line[1] and type(line[1][2]) == "string" and line[1][2]:sub(1, 9) == "UraynusPx_"
+    local pixels = line[1] and type(line[1][2]) == "string" and vim.startswith(line[1][2], "UraynusPx_")
     local pieces = (config.wrap_output and not pixels) and wrap_chunks(chunks, width and (width - bw)) or { chunks }
     for i, piece in ipairs(pieces) do
       local lead = i > 1 and string.rep(" ", bw) or n == 1 and first or border
