@@ -4,7 +4,7 @@
 //! The rules, in order (only for Python notebooks the user didn't pin a kernel for):
 //! 1. A project venv without ipykernel → install ipykernel into it.
 //! 2. A uv project (`uv.lock`) without a venv → `uv sync`, then rule 1.
-//! 3. No Python kernel anywhere → create lazy-uranus' own environment with ipykernel
+//! 3. No Python kernel anywhere → create lazy-uraynus' own environment with ipykernel
 //!    and the usual data / ML basics.
 
 use super::spec::{self, KernelSpec};
@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
-/// Packages for lazy-uranus' own environment (rule 3).
+/// Packages for lazy-uraynus' own environment (rule 3).
 const MANAGED_PACKAGES: &[&str] = &["ipykernel", "numpy", "pandas", "matplotlib"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub enum Plan {
     InstallInto(PathBuf),
     /// Run `uv sync` in this uv project directory.
     UvSync(PathBuf),
-    /// Create lazy-uranus' own environment.
+    /// Create lazy-uraynus' own environment.
     Managed,
 }
 
@@ -55,11 +55,11 @@ fn short(p: &Path) -> String {
     }
 }
 
-/// Where lazy-uranus keeps its own Python environment.
+/// Where lazy-uraynus keeps its own Python environment.
 pub fn managed_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("lazy-uranus")
+        .join("lazy-uraynus")
         .join("python")
 }
 
@@ -285,7 +285,7 @@ mod tests {
 
     fn tempdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(
-            "uranus-env-{tag}-{}",
+            "uraynus-env-{tag}-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&d).unwrap();

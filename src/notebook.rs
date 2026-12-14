@@ -287,7 +287,7 @@ impl Notebook {
         {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension(format!("ipynb.uranus-{}.tmp", std::process::id()));
+        let tmp = path.with_extension(format!("ipynb.uraynus-{}.tmp", std::process::id()));
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, path).or_else(|_| {
             // rename across devices / locked files on Windows

@@ -1,4 +1,4 @@
--- JSON-lines RPC with the `uranus` engine process.
+-- JSON-lines RPC with the `uraynus` engine process.
 local M = {}
 
 local job = nil ---@type integer?
@@ -28,7 +28,7 @@ local function dispatch(line)
     if h then
       local okh, err = pcall(h, msg.params or {})
       if not okh then
-        vim.notify("lazy-uranus: " .. tostring(err), vim.log.levels.ERROR)
+        vim.notify("lazy-uraynus: " .. tostring(err), vim.log.levels.ERROR)
       end
     end
   end
@@ -54,7 +54,7 @@ function M.start()
   if job then
     return true
   end
-  local bin = require("uranus.install").bin()
+  local bin = require("uraynus.install").bin()
   if not bin then
     return false
   end
@@ -78,7 +78,7 @@ function M.start()
       end
       if code ~= 0 and code ~= 143 and code ~= 129 then
         vim.notify(
-          ("lazy-uranus engine exited (%d)\n%s"):format(code, table.concat(stderr, "\n")),
+          ("lazy-uraynus engine exited (%d)\n%s"):format(code, table.concat(stderr, "\n")),
           vim.log.levels.ERROR
         )
       end
@@ -88,18 +88,18 @@ function M.start()
     end,
   })
   if id <= 0 then
-    vim.notify("lazy-uranus: could not start " .. bin, vim.log.levels.ERROR)
+    vim.notify("lazy-uraynus: could not start " .. bin, vim.log.levels.ERROR)
     return false
   end
   job = id
   M.configure()
   M.request("hello", {}, function(_, res)
     M.version = res and res.version
-    local want = require("uranus.install").version()
+    local want = require("uraynus.install").version()
     if M.version and want and M.version ~= want and not M._warned then
       M._warned = true
       vim.notify(
-        ("lazy-uranus: engine v%s does not match the plugin (v%s). Run :Uranus build (or :Lazy build lazy-uranus)."):format(
+        ("lazy-uraynus: engine v%s does not match the plugin (v%s). Run :Uraynus build (or :Lazy build lazy-uraynus)."):format(
           M.version,
           want
         ),
@@ -115,10 +115,10 @@ function M.configure()
   if not job then
     return
   end
-  local cfg = require("uranus.config")
+  local cfg = require("uraynus.config")
   M.request("configure", {
     max_lines = cfg.max_output_lines,
-    blocks = require("uranus.ui").blocks_option(),
+    blocks = require("uraynus.ui").blocks_option(),
     auto_kernel = cfg.auto_kernel,
   })
 end

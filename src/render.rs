@@ -79,10 +79,10 @@ const BASIC: [&str; 8] = [
 
 fn xterm256(n: u8) -> String {
     if n < 8 {
-        return format!("UranusAnsi{}", BASIC[n as usize]);
+        return format!("UraynusAnsi{}", BASIC[n as usize]);
     }
     if n < 16 {
-        return format!("UranusAnsiBright{}", BASIC[(n - 8) as usize]);
+        return format!("UraynusAnsiBright{}", BASIC[(n - 8) as usize]);
     }
     let (r, g, b) = if n >= 232 {
         let v = 8 + (n - 232) as u32 * 10;
@@ -92,7 +92,7 @@ fn xterm256(n: u8) -> String {
         let c = |x: u32| if x == 0 { 0 } else { 55 + x * 40 };
         (c(i / 36), c((i / 6) % 6), c(i % 6))
     };
-    format!("UranusAnsi_{r:02x}{g:02x}{b:02x}")
+    format!("UraynusAnsi_{r:02x}{g:02x}{b:02x}")
 }
 
 #[derive(Clone, Default)]
@@ -105,7 +105,7 @@ impl Sgr {
     fn group(&self, base: &str) -> String {
         match (&self.fg, self.bold) {
             (Some(f), _) => f.clone(),
-            (None, true) => "UranusAnsiBold".into(),
+            (None, true) => "UraynusAnsiBold".into(),
             (None, false) => base.into(),
         }
     }
@@ -121,10 +121,10 @@ impl Sgr {
                 0 => *self = Sgr::default(),
                 1 => self.bold = true,
                 22 => self.bold = false,
-                30..=37 => self.fg = Some(format!("UranusAnsi{}", BASIC[(nums[i] - 30) as usize])),
+                30..=37 => self.fg = Some(format!("UraynusAnsi{}", BASIC[(nums[i] - 30) as usize])),
                 90..=97 => {
                     self.fg = Some(format!(
-                        "UranusAnsiBright{}",
+                        "UraynusAnsiBright{}",
                         BASIC[(nums[i] - 90) as usize]
                     ))
                 }
@@ -140,7 +140,7 @@ impl Sgr {
                             (nums.get(i + 2), nums.get(i + 3), nums.get(i + 4))
                         {
                             self.fg = Some(format!(
-                                "UranusAnsi_{:02x}{:02x}{:02x}",
+                                "UraynusAnsi_{:02x}{:02x}{:02x}",
                                 r & 255,
                                 g & 255,
                                 b & 255
@@ -374,7 +374,7 @@ impl Opts {
     pub fn test(max_lines: usize) -> Self {
         Opts {
             max_lines,
-            image_dir: std::env::temp_dir().join("uranus-test-img"),
+            image_dir: std::env::temp_dir().join("uraynus-test-img"),
             blocks: None,
         }
     }
@@ -388,9 +388,9 @@ pub fn render(outputs: &[Value], o: &Opts) -> Rendered {
         match ty {
             "stream" => {
                 let base = if out["name"] == "stderr" {
-                    "UranusStderr"
+                    "UraynusStderr"
                 } else {
-                    "UranusOutput"
+                    "UraynusOutput"
                 };
                 push_text(
                     &mut r,
@@ -419,7 +419,7 @@ pub fn render(outputs: &[Value], o: &Opts) -> Rendered {
                 } else {
                     tb.join("\n")
                 };
-                push_text(&mut r, ansi_lines(&text, "UranusError"), o.max_lines);
+                push_text(&mut r, ansi_lines(&text, "UraynusError"), o.max_lines);
             }
             "execute_result" | "display_data" => {
                 // no "Out[n]:" label: the box above shows the count, and a label in front
@@ -523,7 +523,7 @@ fn short_traceback(
     };
     let mut lines: Vec<Vec<Chunk>> = message
         .lines()
-        .map(|l| vec![(l.to_string(), "UranusErrorTitle".into())])
+        .map(|l| vec![(l.to_string(), "UraynusErrorTitle".into())])
         .collect();
     let label = |f: &Frame| match f {
         Frame::Cell(n, line, _) if *n == own.0 => format!("line {line}"),
@@ -538,7 +538,7 @@ fn short_traceback(
             let s = if *hidden == 1 { "" } else { "s" };
             lines.push(vec![(
                 format!("… {hidden} library frame{s}"),
-                "UranusDim".into(),
+                "UraynusDim".into(),
             )]);
             *hidden = 0;
         }
@@ -549,8 +549,8 @@ fn short_traceback(
             Frame::Cell(_, _, code) | Frame::File(_, code) => {
                 flush(&mut hidden, &mut lines);
                 lines.push(vec![
-                    (format!("{:<pad$}  ", label(f)), "UranusDim".into()),
-                    (code.clone(), "UranusOutput".into()),
+                    (format!("{:<pad$}  ", label(f)), "UraynusDim".into()),
+                    (code.clone(), "UraynusOutput".into()),
                 ]);
             }
         }
@@ -564,11 +564,11 @@ fn short_traceback(
         && let Some(first) = cause.trim().lines().next()
         && Some(first) != message.lines().next()
     {
-        lines.push(vec![(format!("caused by {first}"), "UranusDim".into())]);
+        lines.push(vec![(format!("caused by {first}"), "UraynusDim".into())]);
     }
     lines.push(vec![(
         "<leader>jo shows the full traceback".into(),
-        "UranusDim".into(),
+        "UraynusDim".into(),
     )]);
     let at = ErrorAt {
         count: own.0,
@@ -588,7 +588,7 @@ fn push_text(r: &mut Rendered, mut lines: Vec<Vec<Chunk>>, max: usize) {
         lines.truncate(head);
         lines.push(vec![(
             format!("… {cut} more lines (<leader>jo shows everything) …"),
-            "UranusDim".into(),
+            "UraynusDim".into(),
         )]);
         lines.extend(tail_lines);
         r.truncated += cut;
@@ -621,7 +621,7 @@ fn repaint(p: Rgb, (bg, fg): (Rgb, Rgb)) -> Rgb {
 }
 
 /// Pixel art from quadrant characters: each cell shows 2×2 pixels in two colours.
-/// Highlight groups are named UranusPx_<fg>_<bg>; the editor defines them on demand.
+/// Highlight groups are named UraynusPx_<fg>_<bg>; the editor defines them on demand.
 /// A colour called "none" is the page itself, so charts sit on the editor's background.
 pub fn image_blocks(bytes: &[u8], opts: Blocks) -> Option<Vec<Vec<Chunk>>> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -742,7 +742,7 @@ pub fn image_blocks(bytes: &[u8], opts: Blocks) -> Option<Vec<Vec<Chunk>>> {
             if fg == "none" {
                 ch = ' ';
             }
-            let hl = format!("UranusPx_{fg}_{bg}");
+            let hl = format!("UraynusPx_{fg}_{bg}");
             match chunks.last_mut() {
                 Some(last) if last.1 == hl => last.0.push(ch),
                 _ => chunks.push((ch.into(), hl)),
@@ -759,7 +759,7 @@ const PLOTLY_JS: &str = "https://cdn.plot.ly/plotly-2.35.2.min.js";
 fn chart_html(mime: &str, spec: &Value) -> Option<(String, &'static str)> {
     let json = serde_json::to_string(spec).ok()?.replace("</", "<\\/");
     let head =
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>lazy-uranus chart</title>";
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>lazy-uraynus chart</title>";
     if mime == "application/vnd.plotly.v1+json" {
         return Some((
             format!(
@@ -796,7 +796,7 @@ fn wrap_html(fragment: &str) -> String {
         return fragment.to_string();
     }
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>lazy-uranus output</title></head><body>{fragment}</body></html>"
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>lazy-uraynus output</title></head><body>{fragment}</body></html>"
     )
 }
 
@@ -832,7 +832,7 @@ fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
                         Some(px) => r.lines.extend(px),
                         None => r
                             .lines
-                            .push(vec![(format!("󰋩 {mime}{dims}"), "UranusImage".into())]),
+                            .push(vec![(format!("󰋩 {mime}{dims}"), "UraynusImage".into())]),
                     }
                     return;
                 }
@@ -851,7 +851,7 @@ fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
         });
         r.lines.push(vec![(
             "󰋩 image/svg+xml — <leader>jo to view".into(),
-            "UranusImage".into(),
+            "UraynusImage".into(),
         )]);
         return;
     }
@@ -864,7 +864,7 @@ fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
                 r.files.push(path);
                 r.lines.push(vec![(
                     format!("󰄧 interactive {what} — <leader>jo opens it in your browser"),
-                    "UranusImage".into(),
+                    "UraynusImage".into(),
                 )]);
                 return;
             }
@@ -882,24 +882,24 @@ fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
     }
     if let Some(v) = data.get("text/plain") {
         let text = data_text(v);
-        push_text(r, ansi_lines(&text, "UranusOutput"), o.max_lines);
+        push_text(r, ansi_lines(&text, "UraynusOutput"), o.max_lines);
         if html.is_some() && text.starts_with('<') && text.ends_with('>') {
             r.lines.push(vec![(
                 "  (rich HTML output — <leader>jo opens it in your browser)".into(),
-                "UranusDim".into(),
+                "UraynusDim".into(),
             )]);
         }
         return;
     }
     if let Some(v) = data.get("text/latex") {
-        push_text(r, ansi_lines(&data_text(v), "UranusOutput"), o.max_lines);
+        push_text(r, ansi_lines(&data_text(v), "UraynusOutput"), o.max_lines);
         return;
     }
     if let Some(h) = html {
-        push_text(r, ansi_lines(&strip_html(&h), "UranusOutput"), o.max_lines);
+        push_text(r, ansi_lines(&strip_html(&h), "UraynusOutput"), o.max_lines);
         r.lines.push(vec![(
             "  (HTML output — <leader>jo opens it in your browser)".into(),
-            "UranusDim".into(),
+            "UraynusDim".into(),
         )]);
         return;
     }
@@ -908,15 +908,15 @@ fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
         .and_then(|o| o.iter().find(|(k, _)| k.contains("json")))
     {
         let s = serde_json::to_string_pretty(v).unwrap_or_default();
-        r.lines.push(vec![(format!("{mime}:"), "UranusDim".into())]);
-        push_text(r, ansi_lines(&s, "UranusOutput"), o.max_lines);
+        r.lines.push(vec![(format!("{mime}:"), "UraynusDim".into())]);
+        push_text(r, ansi_lines(&s, "UraynusOutput"), o.max_lines);
         return;
     }
     if let Some(o) = data.as_object() {
         let mimes: Vec<&str> = o.keys().map(|s| s.as_str()).collect();
         r.lines.push(vec![(
             format!("[{}]", mimes.join(", ")),
-            "UranusDim".into(),
+            "UraynusDim".into(),
         )]);
     }
 }
@@ -932,7 +932,7 @@ pub fn markdown_lines(md: &str) -> Vec<Vec<Chunk>> {
             continue;
         }
         if in_code {
-            out.push(vec![(format!("  {line}"), "UranusMdCode".into())]);
+            out.push(vec![(format!("  {line}"), "UraynusMdCode".into())]);
             continue;
         }
         let t = line.trim_start();
@@ -940,12 +940,12 @@ pub fn markdown_lines(md: &str) -> Vec<Vec<Chunk>> {
         if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
             out.push(vec![(
                 t[hashes + 1..].to_string(),
-                format!("UranusMdH{hashes}"),
+                format!("UraynusMdH{hashes}"),
             )]);
             continue;
         }
         if t == "---" || t == "***" || t == "___" {
-            out.push(vec![("─".repeat(40), "UranusRule".into())]);
+            out.push(vec![("─".repeat(40), "UraynusRule".into())]);
             continue;
         }
         let indent = &line[..line.len() - t.len()];
@@ -962,11 +962,11 @@ pub fn markdown_lines(md: &str) -> Vec<Vec<Chunk>> {
         };
         let mut chunks: Vec<Chunk> = Vec::new();
         if !prefix.is_empty() {
-            chunks.push((prefix, "UranusMdBullet".into()));
+            chunks.push((prefix, "UraynusMdBullet".into()));
         }
         chunks.extend(inline_md(rest));
         if chunks.is_empty() {
-            chunks.push((String::new(), "UranusOutput".into()));
+            chunks.push((String::new(), "UraynusOutput".into()));
         }
         out.push(chunks);
     }
@@ -981,7 +981,7 @@ fn inline_md(s: &str) -> Vec<Chunk> {
     let mut i = 0;
     let flush = |buf: &mut String, out: &mut Vec<Chunk>| {
         if !buf.is_empty() {
-            out.push((std::mem::take(buf), "UranusOutput".into()));
+            out.push((std::mem::take(buf), "UraynusOutput".into()));
         }
     };
     let find = |from: usize, pat: &[char]| -> Option<usize> {
@@ -992,21 +992,21 @@ fn inline_md(s: &str) -> Vec<Chunk> {
         if c == '`' {
             if let Some(e) = find(i + 1, &['`']) {
                 flush(&mut buf, &mut out);
-                out.push((chars[i + 1..e].iter().collect(), "UranusMdCode".into()));
+                out.push((chars[i + 1..e].iter().collect(), "UraynusMdCode".into()));
                 i = e + 1;
                 continue;
             }
         } else if c == '*' && chars.get(i + 1) == Some(&'*') {
             if let Some(e) = find(i + 2, &['*', '*']) {
                 flush(&mut buf, &mut out);
-                out.push((chars[i + 2..e].iter().collect(), "UranusMdBold".into()));
+                out.push((chars[i + 2..e].iter().collect(), "UraynusMdBold".into()));
                 i = e + 2;
                 continue;
             }
         } else if (c == '*' || c == '_') && chars.get(i + 1).is_some_and(|n| !n.is_whitespace()) {
             if let Some(e) = find(i + 1, &[c]) {
                 flush(&mut buf, &mut out);
-                out.push((chars[i + 1..e].iter().collect(), "UranusMdItalic".into()));
+                out.push((chars[i + 1..e].iter().collect(), "UraynusMdItalic".into()));
                 i = e + 1;
                 continue;
             }
@@ -1015,7 +1015,7 @@ fn inline_md(s: &str) -> Vec<Chunk> {
             && let Some(end) = find(close + 2, &[')'])
         {
             flush(&mut buf, &mut out);
-            out.push((chars[i + 1..close].iter().collect(), "UranusMdLink".into()));
+            out.push((chars[i + 1..close].iter().collect(), "UraynusMdLink".into()));
             i = end + 1;
             continue;
         }
@@ -1077,13 +1077,13 @@ mod tests {
 
     #[test]
     fn ansi_colours() {
-        let l = ansi_lines("\x1b[0;31mValueError\x1b[0m: bad\tx", "UranusError");
+        let l = ansi_lines("\x1b[0;31mValueError\x1b[0m: bad\tx", "UraynusError");
         assert_eq!(l.len(), 1);
-        assert_eq!(l[0][0], ("ValueError".into(), "UranusAnsiRed".into()));
-        assert_eq!(l[0][1], (": bad x".into(), "UranusError".into()));
+        assert_eq!(l[0][0], ("ValueError".into(), "UraynusAnsiRed".into()));
+        assert_eq!(l[0][1], (": bad x".into(), "UraynusError".into()));
         let l = ansi_lines("\x1b[38;5;196mX\x1b[38;2;1;2;3mY", "B");
-        assert_eq!(l[0][0].1, "UranusAnsi_ff0000");
-        assert_eq!(l[0][1].1, "UranusAnsi_010203");
+        assert_eq!(l[0][0].1, "UraynusAnsi_ff0000");
+        assert_eq!(l[0][1].1, "UraynusAnsi_010203");
     }
 
     #[test]
@@ -1119,7 +1119,7 @@ mod tests {
         o.blocks = Some(blocks(80, 20));
         let r = render(&[out], &o);
         assert_eq!(r.lines.len(), 1);
-        assert!(r.lines[0][0].1.starts_with("UranusPx_"));
+        assert!(r.lines[0][0].1.starts_with("UraynusPx_"));
         assert_eq!(r.lines[0][0].0, "▀");
     }
 
@@ -1133,7 +1133,7 @@ mod tests {
         assert_eq!(lines.len(), 20);
         assert_eq!(lines[0].len(), 1, "same colour merges into one chunk");
         assert_eq!(lines[0][0].0.chars().count(), 80);
-        assert_eq!(lines[0][0].1, "UranusPx_ff0000_ff0000");
+        assert_eq!(lines[0][0].1, "UraynusPx_ff0000_ff0000");
         // height limit wins
         let lines = image_blocks(png.get_ref(), blocks(200, 10)).unwrap();
         assert_eq!(lines.len(), 10);
@@ -1168,18 +1168,18 @@ mod tests {
             img.put_pixel(x, 102, image::Rgba([220, 20, 20, 255]));
         }
         let lines = image_blocks(&png(img), opts).unwrap();
-        assert_eq!(lines[0][0].1, "UranusPx_none_none");
+        assert_eq!(lines[0][0].1, "UraynusPx_none_none");
         let line = lines
             .iter()
             .flatten()
-            .find(|c| c.1 != "UranusPx_none_none")
+            .find(|c| c.1 != "UraynusPx_none_none")
             .expect("the thin line survives");
         let red = u8::from_str_radix(&line.1[9..11], 16).unwrap();
         assert!(red > 100, "and stays strong: {}", line.1);
         // a black photo keeps its black
         let img = image::RgbaImage::from_pixel(40, 40, image::Rgba([0, 0, 0, 255]));
         let lines = image_blocks(&png(img), opts).unwrap();
-        assert_eq!(lines[0][0].1, "UranusPx_000000_000000");
+        assert_eq!(lines[0][0].1, "UraynusPx_000000_000000");
     }
 
     fn error(ename: &str, evalue: &str, tb: &[&str]) -> Rendered {
@@ -1259,11 +1259,11 @@ mod tests {
     #[test]
     fn markdown_output_is_styled() {
         let l = markdown_lines("# Title\n- **bold** and `code` [link](http://x)\n");
-        assert_eq!(l[0][0], ("Title".into(), "UranusMdH1".into()));
+        assert_eq!(l[0][0], ("Title".into(), "UraynusMdH1".into()));
         assert_eq!(l[1][0].0, "• ");
-        assert_eq!(l[1][1], ("bold".into(), "UranusMdBold".into()));
-        assert!(l[1].iter().any(|c| c.0 == "code" && c.1 == "UranusMdCode"));
-        assert!(l[1].iter().any(|c| c.0 == "link" && c.1 == "UranusMdLink"));
+        assert_eq!(l[1][1], ("bold".into(), "UraynusMdBold".into()));
+        assert!(l[1].iter().any(|c| c.0 == "code" && c.1 == "UraynusMdCode"));
+        assert!(l[1].iter().any(|c| c.0 == "link" && c.1 == "UraynusMdLink"));
     }
 
     #[test]

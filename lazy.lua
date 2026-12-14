@@ -1,12 +1,12 @@
--- lazy.nvim spec bundled with the plugin: `{ "sebmey10/lazy-uranus" }` is all you need.
+-- lazy.nvim spec bundled with the plugin: `{ "sebmey10/lazy-uraynus" }` is all you need.
 return {
   {
-    "sebmey10/lazy-uranus",
-    main = "uranus",
+    "sebmey10/lazy-uraynus",
+    main = "uraynus",
     lazy = false, -- tiny startup cost: only registers the *.ipynb autocmds
     opts = {},
     keys = {
-      { "<leader>jN", function() require("uranus").new() end, desc = "New notebook" },
+      { "<leader>jN", function() require("uraynus").new() end, desc = "New notebook" },
     },
   },
   -- `<leader>j` group in which-key

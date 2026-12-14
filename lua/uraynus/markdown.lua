@@ -51,7 +51,7 @@ local function inline(buf, ns, row, text, off)
     end
     local z = close + #ticks - 1
     conceal(buf, ns, row, off + a - 1, off + a - 1 + #ticks)
-    mark(buf, ns, row, off + a - 1 + #ticks, off + close - 1, { hl_group = "UranusMdCode" })
+    mark(buf, ns, row, off + a - 1 + #ticks, off + close - 1, { hl_group = "UraynusMdCode" })
     conceal(buf, ns, row, off + close - 1, off + z)
     take(a, z)
     i = z + 1
@@ -60,7 +60,7 @@ local function inline(buf, ns, row, text, off)
   -- $math$ and $$math$$ (kept visible, just coloured)
   for a, z in text:gmatch("()%$%$?[^%$]+%$%$?()") do
     if free(a, z - 1) then
-      mark(buf, ns, row, off + a - 1, off + z - 1, { hl_group = "UranusMdMath" })
+      mark(buf, ns, row, off + a - 1, off + z - 1, { hl_group = "UraynusMdMath" })
       take(a, z - 1)
     end
   end
@@ -77,17 +77,17 @@ local function inline(buf, ns, row, text, off)
       if bang == "!" then
         conceal(buf, ns, row, off + a - 1, off + ls - 1)
         mark(buf, ns, row, off + a - 1, off + a - 1, {
-          virt_text = { { "󰋩 ", "UranusMdLink" } },
+          virt_text = { { "󰋩 ", "UraynusMdLink" } },
           virt_text_pos = "inline",
         })
       else
         conceal(buf, ns, row, off + a - 1, off + ls - 1)
       end
       if #label > 0 then
-        mark(buf, ns, row, off + ls - 1, off + ls - 1 + #label, { hl_group = "UranusMdLink" })
+        mark(buf, ns, row, off + ls - 1, off + ls - 1 + #label, { hl_group = "UraynusMdLink" })
       elseif bang == "!" then
         mark(buf, ns, row, off + a - 1, off + a - 1, {
-          virt_text = { { vim.fn.fnamemodify(url, ":t"), "UranusMdLink" } },
+          virt_text = { { vim.fn.fnamemodify(url, ":t"), "UraynusMdLink" } },
           virt_text_pos = "inline",
         })
       end
@@ -99,11 +99,11 @@ local function inline(buf, ns, row, text, off)
 
   -- **bold**, __bold__, ~~strike~~, *italic*, _italic_
   local spans = {
-    { "%*%*", 2, "UranusMdBold" },
-    { "__", 2, "UranusMdBold" },
-    { "~~", 2, "UranusMdStrike" },
-    { "%*", 1, "UranusMdItalic" },
-    { "_", 1, "UranusMdItalic" },
+    { "%*%*", 2, "UraynusMdBold" },
+    { "__", 2, "UraynusMdBold" },
+    { "~~", 2, "UraynusMdStrike" },
+    { "%*", 1, "UraynusMdItalic" },
+    { "_", 1, "UraynusMdItalic" },
   }
   for _, sp in ipairs(spans) do
     local pat, n, hl = sp[1], sp[2], sp[3]
@@ -158,13 +158,13 @@ local function decode(s)
 end
 
 local tag_hl = {
-  b = "UranusMdBold", strong = "UranusMdBold",
-  i = "UranusMdItalic", em = "UranusMdItalic", cite = "UranusMdItalic",
-  u = "UranusMdUnderline", ins = "UranusMdUnderline",
-  s = "UranusMdStrike", del = "UranusMdStrike", strike = "UranusMdStrike",
-  code = "UranusMdCode", tt = "UranusMdCode", kbd = "UranusMdCode", samp = "UranusMdCode", pre = "UranusMdCode",
-  a = "UranusMdLink",
-  h1 = "UranusMdH1", h2 = "UranusMdH2", h3 = "UranusMdH3", h4 = "UranusMdH4", h5 = "UranusMdH5", h6 = "UranusMdH6",
+  b = "UraynusMdBold", strong = "UraynusMdBold",
+  i = "UraynusMdItalic", em = "UraynusMdItalic", cite = "UraynusMdItalic",
+  u = "UraynusMdUnderline", ins = "UraynusMdUnderline",
+  s = "UraynusMdStrike", del = "UraynusMdStrike", strike = "UraynusMdStrike",
+  code = "UraynusMdCode", tt = "UraynusMdCode", kbd = "UraynusMdCode", samp = "UraynusMdCode", pre = "UraynusMdCode",
+  a = "UraynusMdLink",
+  h1 = "UraynusMdH1", h2 = "UraynusMdH2", h3 = "UraynusMdH3", h4 = "UraynusMdH4", h5 = "UraynusMdH5", h6 = "UraynusMdH6",
 }
 
 local function attr(attrs, name)
@@ -183,7 +183,7 @@ local function md_chunks(text, base, out)
       if extra then
         table.insert(hl, extra)
       end
-      table.insert(out, { decode(str), #hl > 0 and hl or "UranusMarkdown" })
+      table.insert(out, { decode(str), #hl > 0 and hl or "UraynusMarkdown" })
     end
   end
   local i, plain = 1, {}
@@ -199,25 +199,25 @@ local function md_chunks(text, base, out)
       a, b, inner = text:find("^`+([^`]+)`+", i)
       if a then
         flush()
-        emit(inner, "UranusMdCode")
+        emit(inner, "UraynusMdCode")
       end
     elseif c2 == "![" then
       a, b, inner, url = text:find("^!%[([^%]]*)%]%(([^%)]*)%)", i)
       if a then
         flush()
-        emit("󰋩 " .. (inner ~= "" and inner or vim.fn.fnamemodify(url, ":t")), "UranusMdLink")
+        emit("󰋩 " .. (inner ~= "" and inner or vim.fn.fnamemodify(url, ":t")), "UraynusMdLink")
       end
     elseif c == "[" then
       a, b, inner = text:find("^%[([^%]]*)%]%([^%)]*%)", i)
       if a then
         flush()
-        md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { "UranusMdLink" }), out)
+        md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { "UraynusMdLink" }), out)
       end
     elseif c2 == "**" or c2 == "__" or c2 == "~~" then
       a, b, inner = text:find("^" .. vim.pesc(c2) .. "(%S.-)" .. vim.pesc(c2), i)
       if a then
         flush()
-        local hl = c2 == "~~" and "UranusMdStrike" or "UranusMdBold"
+        local hl = c2 == "~~" and "UraynusMdStrike" or "UraynusMdBold"
         md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { hl }), out)
       end
     elseif (c == "*" or c == "_") and not (c == "_" and i > 1 and text:sub(i - 1, i - 1):match("%w")) then
@@ -227,7 +227,7 @@ local function md_chunks(text, base, out)
       end
       if a then
         flush()
-        md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { "UranusMdItalic" }), out)
+        md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { "UraynusMdItalic" }), out)
       end
     end
     if a then
@@ -275,17 +275,17 @@ function M.render_line(text)
       elseif name == "br" or name == "p" or name == "div" then
         -- line breaks inside one buffer line: keep words apart
         if #out > 0 then
-          table.insert(out, { " ", "UranusMarkdown" })
+          table.insert(out, { " ", "UraynusMarkdown" })
         end
       elseif name == "img" then
         local alt = attr(attrs, "alt")
         local src = attr(attrs, "src") or ""
         local label = (alt and alt ~= "") and alt or vim.fn.fnamemodify(src, ":t")
-        table.insert(out, { "󰋩 " .. label, vim.list_extend(base(), { "UranusMdLink" }) })
+        table.insert(out, { "󰋩 " .. label, vim.list_extend(base(), { "UraynusMdLink" }) })
       elseif name == "hr" then
-        table.insert(out, { string.rep("─", 40), "UranusRule" })
+        table.insert(out, { string.rep("─", 40), "UraynusRule" })
       elseif name == "li" then
-        table.insert(out, { "• ", "UranusMdBullet" })
+        table.insert(out, { "• ", "UraynusMdBullet" })
       elseif tag_hl[name] and not attrs:find("/%s*$") then
         table.insert(stack, { tag = name, hl = tag_hl[name] })
       end
@@ -370,7 +370,7 @@ local function table_block(buf, ns, rows, cursor_row)
     for j = 1, ncol do
       parts[j] = string.rep("─", widths[j] + 2)
     end
-    return { { l .. table.concat(parts, m) .. r, "UranusMdTable" } }
+    return { { l .. table.concat(parts, m) .. r, "UraynusMdTable" } }
   end
   for k, l in ipairs(rows) do
     local p = parsed[k]
@@ -379,15 +379,15 @@ local function table_block(buf, ns, rows, cursor_row)
       if p.sep then
         chunks = rule("├", "┼", "┤")
       else
-        chunks = { { "│", "UranusMdTable" } }
+        chunks = { { "│", "UraynusMdTable" } }
         for j = 1, ncol do
           local cell = p.cells[j] or {}
           local pad = widths[j] - chunks_width(cell)
           local left = (align[j] == "right" and pad) or (align[j] == "center" and math.floor(pad / 2)) or 0
-          table.insert(chunks, { string.rep(" ", left + 1), "UranusMarkdown" })
+          table.insert(chunks, { string.rep(" ", left + 1), "UraynusMarkdown" })
           vim.list_extend(chunks, cell)
-          table.insert(chunks, { string.rep(" ", pad - left + 1), "UranusMarkdown" })
-          table.insert(chunks, { "│", "UranusMdTable" })
+          table.insert(chunks, { string.rep(" ", pad - left + 1), "UraynusMarkdown" })
+          table.insert(chunks, { "│", "UraynusMdTable" })
         end
       end
       replace(buf, ns, l.row, l.s, l.s + #l.text, chunks)
@@ -407,7 +407,7 @@ local function heading_rule(buf, ns, row, level, chunks)
   for _, c in ipairs(chunks) do
     w = w + vim.fn.strdisplaywidth(c[1])
   end
-  mark(buf, ns, row, 0, 0, { virt_lines = { { { string.rep("━", math.max(1, w)), "UranusMdH1Rule" } } } })
+  mark(buf, ns, row, 0, 0, { virt_lines = { { { string.rep("━", math.max(1, w)), "UraynusMdH1Rule" } } } })
 end
 
 --- Decorate the markdown lines of one cell.
@@ -427,7 +427,7 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
     local raw = row == opts.cursor_row -- the line being edited: plain text, no virtual text
     local f = text:match("^%s*(```+)") or text:match("^%s*(~~~+)")
     if fence then
-      mark(buf, ns, row, s, e, { hl_group = "UranusMdCode", hl_eol = true, priority = 205 })
+      mark(buf, ns, row, s, e, { hl_group = "UraynusMdCode", hl_eol = true, priority = 205 })
       if f and f:sub(1, 1) == fence:sub(1, 1) and #f >= #fence then
         fence = nil
         if conceal_on then
@@ -436,12 +436,12 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
       end
     elseif f then
       fence = f
-      mark(buf, ns, row, s, e, { hl_group = "UranusMdCode", hl_eol = true, priority = 205 })
+      mark(buf, ns, row, s, e, { hl_group = "UraynusMdCode", hl_eol = true, priority = 205 })
       if conceal_on then
         local lang = text:match("^%s*[`~]+%s*(%S*)")
         conceal(buf, ns, row, s, e)
         if lang and #lang > 0 and not raw then
-          mark(buf, ns, row, s, s, { virt_text = { { lang, "UranusMdFence" } }, virt_text_pos = "inline" })
+          mark(buf, ns, row, s, s, { virt_text = { { lang, "UraynusMdFence" } }, virt_text_pos = "inline" })
         end
       end
     elseif conceal_on and is_table_row(text) and rows[k + 1] and is_separator(split_row(rows[k + 1].text)) then
@@ -462,14 +462,14 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
       if level then
         for _, c in ipairs(chunks) do
           local hl = c[2]
-          if hl == "UranusMarkdown" then
-            c[2] = "UranusMdH" .. level
+          if hl == "UraynusMarkdown" then
+            c[2] = "UraynusMdH" .. level
           else
-            c[2] = vim.list_extend({ "UranusMdH" .. level }, type(hl) == "table" and hl or { hl })
+            c[2] = vim.list_extend({ "UraynusMdH" .. level }, type(hl) == "table" and hl or { hl })
           end
         end
         heading_rule(buf, ns, row, level, chunks)
-        mark(buf, ns, row, s, e, { hl_group = "UranusMdH" .. level, priority = 205 })
+        mark(buf, ns, row, s, e, { hl_group = "UraynusMdH" .. level, priority = 205 })
       end
       if not raw then
         replace(buf, ns, row, s, e, chunks)
@@ -477,7 +477,7 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
     else
       local hashes = text:match("^(#+)%s")
       if hashes and #hashes <= 6 then
-        local hl = "UranusMdH" .. #hashes
+        local hl = "UraynusMdH" .. #hashes
         mark(buf, ns, row, s, e, { hl_group = hl, priority = 205 })
         heading_rule(buf, ns, row, #hashes, (M.render_line(text:sub(#hashes + 2))))
         if conceal_on and not raw then
@@ -488,7 +488,7 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
         if conceal_on and not raw then
           conceal(buf, ns, row, s, e)
           mark(buf, ns, row, s, s, {
-            virt_text = { { string.rep("─", 60), "UranusRule" } },
+            virt_text = { { string.rep("─", 60), "UraynusRule" } },
             virt_text_pos = "inline",
           })
         end
@@ -496,7 +496,7 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
         local body, boff = text, 0
         local q = text:match("^(%s*>+%s?)")
         if q then
-          mark(buf, ns, row, s, e, { hl_group = "UranusMdQuote", priority = 205 })
+          mark(buf, ns, row, s, e, { hl_group = "UraynusMdQuote", priority = 205 })
           if conceal_on then
             conceal(buf, ns, row, s, s + #q, "▎")
           end
@@ -508,7 +508,7 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
           if conceal_on then
             conceal(buf, ns, row, bs, bs + 1, (#ind >= 2) and "◦" or "•")
           end
-          mark(buf, ns, row, bs, bs + 1, { hl_group = "UranusMdBullet" })
+          mark(buf, ns, row, bs, bs + 1, { hl_group = "UraynusMdBullet" })
           local box = body:match("^%s*[-*+]%s(%[[ xX]%])")
           if box and conceal_on then
             local cs = bs + 2
@@ -518,7 +518,7 @@ function M.decorate(buf, ns, rows, conceal_on, opts)
           local nind, num = body:match("^(%s*)(%d+[.)])%s")
           if num then
             local ns_ = s + boff + #nind
-            mark(buf, ns, row, ns_, ns_ + #num, { hl_group = "UranusMdBullet" })
+            mark(buf, ns, row, ns_, ns_ + #num, { hl_group = "UraynusMdBullet" })
           end
         end
         if conceal_on then

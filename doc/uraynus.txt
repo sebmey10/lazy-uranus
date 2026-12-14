@@ -1,16 +1,16 @@
-*uranus.txt*  Jupyter notebooks in Neovim / LazyVim
+*uraynus.txt*  Jupyter notebooks in Neovim / LazyVim
 
 ==============================================================================
-CONTENTS                                                     *uranus-contents*
+CONTENTS                                                     *uraynus-contents*
 
-  1. Usage ............................................. |uranus-usage|
-  2. Keymaps ........................................... |uranus-keymaps|
-  3. Commands .......................................... |:Uranus|
-  4. Configuration ..................................... |uranus-config|
-  5. Kernels ........................................... |uranus-kernels|
+  1. Usage ............................................. |uraynus-usage|
+  2. Keymaps ........................................... |uraynus-keymaps|
+  3. Commands .......................................... |:Uraynus|
+  4. Configuration ..................................... |uraynus-config|
+  5. Kernels ........................................... |uraynus-kernels|
 
 ==============================================================================
-1. USAGE                                                        *uranus-usage*
+1. USAGE                                                        *uraynus-usage*
 
 Open any `.ipynb` file. Cells appear in the "percent" format: >
 
@@ -39,7 +39,7 @@ Markdown cells are shown rendered (headings, emphasis, code, links, lists,
 quotes); the raw text comes back on the cursor line.
 
 ==============================================================================
-2. KEYMAPS                                                    *uranus-keymaps*
+2. KEYMAPS                                                    *uraynus-keymaps*
 
 Buffer-local in notebooks (prefix configurable, default <leader>j):
 
@@ -60,25 +60,25 @@ Buffer-local in notebooks (prefix configurable, default <leader>j):
   ]j  [j        next / previous cell          ij  aj      cell text objects
 
 ==============================================================================
-3. COMMANDS                                                          *:Uranus*
+3. COMMANDS                                                          *:Uraynus*
 
-:Uranus new [path]        create and open a notebook
-:Uranus run | run-all | run-above | run-below
-:Uranus interrupt | restart | restart-run-all
-:Uranus kernel            pick a kernel
-:Uranus clear             clear all outputs
-:Uranus output            full output of the current cell
-:Uranus inspect           kernel docs for the object under the cursor
-:Uranus export [path]     write the notebook as a script
-:Uranus install-kernel    pip/uv install ipykernel into the project venv
-:Uranus build             (re)install the engine
-:Uranus health            :checkhealth uranus
+:Uraynus new [path]        create and open a notebook
+:Uraynus run | run-all | run-above | run-below
+:Uraynus interrupt | restart | restart-run-all
+:Uraynus kernel            pick a kernel
+:Uraynus clear             clear all outputs
+:Uraynus output            full output of the current cell
+:Uraynus inspect           kernel docs for the object under the cursor
+:Uraynus export [path]     write the notebook as a script
+:Uraynus install-kernel    pip/uv install ipykernel into the project venv
+:Uraynus build             (re)install the engine
+:Uraynus health            :checkhealth uraynus
 
 ==============================================================================
-4. CONFIGURATION                                               *uranus-config*
+4. CONFIGURATION                                               *uraynus-config*
 
 >lua
-    require("uranus").setup({
+    require("uraynus").setup({
       keys = true,
       prefix = "<leader>j",
       max_output_lines = 40,
@@ -102,13 +102,13 @@ Buffer-local in notebooks (prefix configurable, default <leader>j):
       binary = nil,
     })
 <
-Statusline: `require("uranus").status()`
+Statusline: `require("uraynus").status()`
 
 ==============================================================================
-5. KERNELS                                                    *uranus-kernels*
+5. KERNELS                                                    *uraynus-kernels*
 
 Kernels are discovered like `jupyter kernelspec list`, and project virtualenvs
 (.venv, venv, $VIRTUAL_ENV, $CONDA_PREFIX) with ipykernel are preferred for
-Python notebooks. List them from a shell with `uranus --kernels`.
+Python notebooks. List them from a shell with `uraynus --kernels`.
 
  vim:tw=78:ts=8:ft=help:norl:

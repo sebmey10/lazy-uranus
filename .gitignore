@@ -1,5 +1,5 @@
 /target
 /bin
-*.ipynb.uranus-*.tmp
+*.ipynb.uraynus-*.tmp
 .ipynb_checkpoints/
 doc/tags

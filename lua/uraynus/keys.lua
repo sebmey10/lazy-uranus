@@ -6,7 +6,7 @@ function M.mappings()
   local nb = function(fn, ...)
     local args = { ... }
     return function()
-      require("uranus.notebook")[fn](unpack(args))
+      require("uraynus.notebook")[fn](unpack(args))
     end
   end
   return {
@@ -47,7 +47,7 @@ function M.mappings()
 end
 
 function M.setup(buf)
-  local cfg = require("uranus.config")
+  local cfg = require("uraynus.config")
   if not cfg.keys then
     return
   end
@@ -56,7 +56,7 @@ function M.setup(buf)
     local lhs = m[1]:sub(1, 1) == "<" and m[1] or (prefix .. m[1])
     vim.keymap.set(m[4] or "n", lhs, m[2], { buffer = buf, desc = m[3], silent = true })
   end
-  local nb = require("uranus.notebook")
+  local nb = require("uraynus.notebook")
   vim.keymap.set({ "n", "x", "o" }, "]j", function() nb.goto_cell(1) end, { buffer = buf, desc = "Next cell" })
   vim.keymap.set({ "n", "x", "o" }, "[j", function() nb.goto_cell(-1) end, { buffer = buf, desc = "Previous cell" })
   -- cell text objects: through mini.ai when present (LazyVim), plain mappings otherwise
@@ -84,7 +84,7 @@ function M.setup(buf)
   end, { buffer = buf, expr = true, desc = "Run cell (on prompt line)" })
   if cfg.mouse then
     vim.keymap.set({ "n", "i" }, "<LeftMouse>", function()
-      require("uranus.toolbar").mouse(buf)
+      require("uraynus.toolbar").mouse(buf)
     end, { buffer = buf, desc = "Click ▶ to run a cell" })
   end
   local ok, wk = pcall(require, "which-key")

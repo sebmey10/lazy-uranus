@@ -1,8 +1,8 @@
 -- Headless end-to-end test: nvim --headless -u NONE -l tests/e2e.lua  (or -S)
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
-vim.cmd("runtime plugin/uranus.lua")
-require("uranus").setup({})
+vim.cmd("runtime plugin/uraynus.lua")
+require("uraynus").setup({})
 
 local dir = vim.fn.tempname()
 vim.fn.mkdir(dir, "p")
@@ -19,7 +19,7 @@ end
 
 vim.cmd.edit(path)
 local buf = vim.api.nvim_get_current_buf()
-local nb = require("uranus.notebook")
+local nb = require("uraynus.notebook")
 check(nb.bufs[buf] ~= nil, "new notebook buffer attached")
 check(vim.bo[buf].filetype == "python", "filetype is python")
 vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
@@ -58,7 +58,7 @@ check(finished, "all cells executed")
 vim.wait(100)
 nb.render(buf)
 
-local marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("uranus.out"), 0, -1, { details = true })
+local marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("uraynus.out"), 0, -1, { details = true })
 local texts = {}
 for _, m in ipairs(marks) do
   for _, vl in ipairs(m[4].virt_lines or {}) do
@@ -74,7 +74,7 @@ check(all:find("hello from 3", 1, true) ~= nil, "stdout rendered")
 check(all:find("42", 1, true) ~= nil and not all:find("Out[", 1, true), "execute_result rendered without a label")
 check(all:find("ValueError: boom", 1, true) ~= nil, "traceback rendered")
 
-local ui_marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("uranus.ui"), 0, -1, { details = true })
+local ui_marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("uraynus.ui"), 0, -1, { details = true })
 local header
 for _, m in ipairs(ui_marks) do
   if m[2] == 3 and m[4].virt_text then
@@ -83,7 +83,7 @@ for _, m in ipairs(ui_marks) do
     header = table.concat(t)
   end
 end
-check(header and header:find(" 1 ", 1, true) and (header:find("▶", 1, true) or header:find(require("uranus.notebook")._box(true).tl, 1, true)), "prompt shows execution count (" .. tostring(header) .. ")")
+check(header and header:find(" 1 ", 1, true) and (header:find("▶", 1, true) or header:find(require("uraynus.notebook")._box(true).tl, 1, true)), "prompt shows execution count (" .. tostring(header) .. ")")
 
 vim.cmd.write()
 local json = vim.fn.json_decode(table.concat(vim.fn.readfile(path), "\n"))

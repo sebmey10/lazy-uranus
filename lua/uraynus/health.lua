@@ -8,23 +8,23 @@ local err = h.error or h.report_error
 local info = h.info or h.report_info
 
 function M.check()
-  start("lazy-uranus")
+  start("lazy-uraynus")
   if vim.fn.has("nvim-0.10") == 1 then
     ok("Neovim " .. tostring(vim.version()))
   else
     warn("Neovim 0.10+ is recommended (cell tracking is more robust)")
   end
 
-  local install = require("uranus.install")
+  local install = require("uraynus.install")
   local bin = install.bin()
   if not bin then
-    err("engine binary not found", { "Run :Lazy build lazy-uranus (or :Uranus build)" })
+    err("engine binary not found", { "Run :Lazy build lazy-uraynus (or :Uraynus build)" })
   else
     local out = vim.fn.system({ bin, "--version" })
     local want = install.version()
-    local have = out:match("uranus%s+(%S+)")
+    local have = out:match("uraynus%s+(%S+)")
     if have and want and have ~= want then
-      warn(("engine %s is older than the plugin (%s)"):format(have, want), { "Run :Lazy build lazy-uranus" })
+      warn(("engine %s is older than the plugin (%s)"):format(have, want), { "Run :Lazy build lazy-uraynus" })
     else
       ok(("engine %s (%s)"):format(have or "?", bin))
     end
@@ -33,12 +33,12 @@ function M.check()
       return l:match("%S")
     end, kernels)
     if #kernels == 0 then
-      if require("uranus.config").auto_kernel then
+      if require("uraynus.config").auto_kernel then
         info("no Jupyter kernel yet: one is set up automatically the first time you run a Python cell")
       else
         err("no Jupyter kernels found", {
           "Install ipykernel in your project: `uv add --dev ipykernel` or `pip install ipykernel`",
-          "or run :Uranus install-kernel (or set auto_kernel = true)",
+          "or run :Uraynus install-kernel (or set auto_kernel = true)",
         })
       end
     else

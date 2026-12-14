@@ -38,7 +38,7 @@ end
 --- Decide which diagnostics to keep for a notebook buffer.
 ---@return table[] kept, boolean changed
 function M.filter(buf, diags)
-  local nb = require("uranus.notebook")
+  local nb = require("uraynus.notebook")
   local st = nb.bufs[buf]
   if not st or #diags == 0 then
     return diags, false
@@ -120,11 +120,11 @@ end
 
 local busy = false
 function M.setup()
-  local group = api.nvim_create_augroup("uranus.lsp", { clear = true })
+  local group = api.nvim_create_augroup("uraynus.lsp", { clear = true })
   api.nvim_create_autocmd("LspAttach", {
     group = group,
     callback = function(ev)
-      local st = require("uranus.notebook").bufs[ev.buf]
+      local st = require("uraynus.notebook").bufs[ev.buf]
       if st then
         M.use_python(ev.buf, (st.kernel or {}).python)
       end
@@ -133,7 +133,7 @@ function M.setup()
   api.nvim_create_autocmd("DiagnosticChanged", {
     group = group,
     callback = function(ev)
-      if busy or not vim.b[ev.buf].uranus then
+      if busy or not vim.b[ev.buf].uraynus then
         return
       end
       local by_ns = {}
@@ -156,7 +156,7 @@ end
 --- Format before saving, following LazyVim's autoformat toggles (`<leader>uf` / `<leader>uF`).
 --- A BufWriteCmd write never fires BufWritePre, so the usual format-on-save hook can't run.
 function M.format_on_save(buf)
-  local cfg = require("uranus.config")
+  local cfg = require("uraynus.config")
   if cfg.format_on_save == false then
     return
   end

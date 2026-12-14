@@ -1,8 +1,8 @@
 -- Interrupt, restart and image outputs.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
-vim.cmd("runtime plugin/uranus.lua")
-require("uranus").setup({})
+vim.cmd("runtime plugin/uraynus.lua")
+require("uraynus").setup({})
 local failures = 0
 local function check(cond, msg)
   print((cond and "ok   " or "FAIL ") .. msg)
@@ -13,7 +13,7 @@ end
 local path = vim.fn.tempname() .. ".ipynb"
 vim.cmd.edit(path)
 local buf = vim.api.nvim_get_current_buf()
-local nb = require("uranus.notebook")
+local nb = require("uraynus.notebook")
 vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
   "# %%",
   "import time; x = 7; time.sleep(30)",

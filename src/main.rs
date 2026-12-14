@@ -1,4 +1,4 @@
-//! `uranus` — the engine behind lazy-uranus.
+//! `uraynus` — the engine behind lazy-uraynus.
 //!
 //! Neovim starts this process once and talks to it with newline-delimited JSON on
 //! stdin/stdout:
@@ -79,7 +79,7 @@ fn finish_execution(st: &mut State, out: &Out, nb_id: &str, msg_id: &str, state:
         return;
     };
     if let Some(c) = doc.nb.cell_mut(&cid) {
-        c.extra.remove("_uranus_clear_wait");
+        c.extra.remove("_uraynus_clear_wait");
     }
     let idle = doc.running.is_empty() && doc.kernel.queue.is_empty();
     st.dirty.retain(|(n, c)| !(n == nb_id && c == &cid));
@@ -233,7 +233,7 @@ async fn prepare_env(shared: &Shared, out: &Out, nb_id: &str) {
         if let Err(e) = res {
             out.event(
                 "log",
-                json!({"level": "error", "message": format!("lazy-uranus could not prepare a Python environment: {e:#}")}),
+                json!({"level": "error", "message": format!("lazy-uraynus could not prepare a Python environment: {e:#}")}),
             );
             return;
         }
@@ -291,7 +291,7 @@ fn start_kernel(
                         "kernel",
                         json!({
                             "nb": nb_id, "state": "missing",
-                            "message": format!("No Jupyter kernel found for '{lang}'. Install one for it (for Python: :Uranus install-kernel), then run the cell again."),
+                            "message": format!("No Jupyter kernel found for '{lang}'. Install one for it (for Python: :Uraynus install-kernel), then run the cell again."),
                         }),
                     );
                     for c in queued {
@@ -472,10 +472,10 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
                 o["metadata"] = json!({});
             }
             if let Some(did) = &display_id {
-                o["metadata"]["uranus_display_id"] = json!(did);
+                o["metadata"]["uraynus_display_id"] = json!(did);
             }
             if let Some(c) = doc.nb.cell_mut(&cid) {
-                if c.extra.remove("_uranus_clear_wait").is_some() {
+                if c.extra.remove("_uraynus_clear_wait").is_some() {
                     c.outputs.clear();
                 }
                 push_output(&mut c.outputs, o);
@@ -490,7 +490,7 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
             let mut touched = Vec::new();
             for c in doc.nb.cells.iter_mut() {
                 for o in c.outputs.iter_mut() {
-                    if o["metadata"]["uranus_display_id"] == did {
+                    if o["metadata"]["uraynus_display_id"] == did {
                         o["data"] = m.content["data"].clone();
                         if let Some(md) = m.content.get("metadata").and_then(|v| v.as_object()) {
                             for (k, v) in md {
@@ -517,7 +517,7 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
             let wait = m.content["wait"].as_bool().unwrap_or(false);
             if let Some(c) = doc.nb.cell_mut(&cid) {
                 if wait {
-                    c.extra.insert("_uranus_clear_wait".into(), json!(true));
+                    c.extra.insert("_uraynus_clear_wait".into(), json!(true));
                 } else {
                     c.outputs.clear();
                 }
@@ -792,7 +792,7 @@ async fn handle_request(
                 doc.kernel.state = KState::Starting;
                 doc.kernel.queue.clear();
                 for c in doc.nb.cells.iter_mut() {
-                    c.extra.remove("_uranus_clear_wait");
+                    c.extra.remove("_uraynus_clear_wait");
                 }
                 doc.replied.clear();
                 doc.idled.clear();
@@ -961,7 +961,7 @@ fn reply(out: &Out, req: &Request, res: Result<Value>) {
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("uranus {VERSION}");
+        println!("uraynus {VERSION}");
         return Ok(());
     }
     if args.iter().any(|a| a == "--gpu") {
@@ -994,7 +994,7 @@ async fn main() -> Result<()> {
 
     let image_dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("lazy-uranus")
+        .join("lazy-uraynus")
         .join("outputs");
     let shared: Shared = Arc::new(Mutex::new(State {
         docs: HashMap::new(),

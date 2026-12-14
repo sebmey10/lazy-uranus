@@ -3,6 +3,11 @@
 Newest first. One entry per working session: what changed, what was verified, what is
 left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 
+## 2026-12-14 (rename to lazy-uraynus)
+- Renamed everything from lazy-uranus / uranus to lazy-uraynus / uraynus (decision 27).
+  Pure rename, no behaviour change. Built on top of `fix/editing-and-looks`.
+- Verified on GitHub CI only (no Neovim in the cloud workspace).
+
 ## 2026-12-13 (quieter look, after comparing with Colab)
 - Fixed: DataFrame headers misaligned by `Out[n]:`; Pyright not finding the kernel's
   packages; tracebacks that hid the user's own line; washed-out block plots.

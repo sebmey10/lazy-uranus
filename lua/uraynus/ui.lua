@@ -26,30 +26,30 @@ end
 
 function M.setup_highlights()
   local links = {
-    UranusHeader = "Title",
-    UranusRule = "WinSeparator",
-    UranusPromptIn = "Function",
-    UranusPromptQueued = "DiagnosticHint",
-    UranusPromptRunning = "DiagnosticWarn",
-    UranusPromptDone = "DiagnosticOk",
-    UranusPromptError = "DiagnosticError",
-    UranusMarkdownLabel = "Special",
-    UranusTime = "Comment",
-    UranusOutPrompt = "Constant",
-    UranusOutput = "Normal",
-    UranusStderr = "DiagnosticWarn",
-    UranusError = "DiagnosticError",
-    UranusDim = "Comment",
-    UranusImage = "Special",
-    UranusStale = "DiagnosticWarn",
-    UranusBorder = "Comment",
-    UranusAnsiBold = "Bold",
-    UranusMdHeading = "Title",
-    UranusButton = "UranusQuiet",
-    UranusButtonRun = "DiagnosticOk",
-    UranusButtonStop = "DiagnosticError",
-    UranusButtonKernel = "Special",
-    UranusToolbar = "WinBar",
+    UraynusHeader = "Title",
+    UraynusRule = "WinSeparator",
+    UraynusPromptIn = "Function",
+    UraynusPromptQueued = "DiagnosticHint",
+    UraynusPromptRunning = "DiagnosticWarn",
+    UraynusPromptDone = "DiagnosticOk",
+    UraynusPromptError = "DiagnosticError",
+    UraynusMarkdownLabel = "Special",
+    UraynusTime = "Comment",
+    UraynusOutPrompt = "Constant",
+    UraynusOutput = "Normal",
+    UraynusStderr = "DiagnosticWarn",
+    UraynusError = "DiagnosticError",
+    UraynusDim = "Comment",
+    UraynusImage = "Special",
+    UraynusStale = "DiagnosticWarn",
+    UraynusBorder = "Comment",
+    UraynusAnsiBold = "Bold",
+    UraynusMdHeading = "Title",
+    UraynusButton = "UraynusQuiet",
+    UraynusButtonRun = "DiagnosticOk",
+    UraynusButtonStop = "DiagnosticError",
+    UraynusButtonKernel = "Special",
+    UraynusToolbar = "WinBar",
   }
   for k, v in pairs(links) do
     vim.api.nvim_set_hl(0, k, { link = v, default = true })
@@ -73,37 +73,37 @@ function M.setup_highlights()
   -- Labels and buttons: present, but quieter than code and results.
   local quiet = M.blend(base_bg, base_fg, 0.62)
   local faint = M.blend(base_bg, base_fg, 0.42)
-  vim.api.nvim_set_hl(0, "UranusQuiet", { fg = quiet, default = true })
-  vim.api.nvim_set_hl(0, "UranusFaint", { fg = faint, default = true })
+  vim.api.nvim_set_hl(0, "UraynusQuiet", { fg = quiet, default = true })
+  vim.api.nvim_set_hl(0, "UraynusFaint", { fg = faint, default = true })
   -- A terminal can't use a bigger font, so heading levels differ by weight and colour:
   -- accent with a rule, bold, then quieter. No level may look like an error.
-  vim.api.nvim_set_hl(0, "UranusMdH1", { fg = accent or base_fg, bold = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusMdH1Rule", { fg = accent or base_fg, default = true })
-  vim.api.nvim_set_hl(0, "UranusMdH2", { fg = base_fg, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdH1", { fg = accent or base_fg, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdH1Rule", { fg = accent or base_fg, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdH2", { fg = base_fg, bold = true, default = true })
   for i = 3, 6 do
-    vim.api.nvim_set_hl(0, "UranusMdH" .. i, { fg = quiet, bold = true, italic = i > 3, default = true })
+    vim.api.nvim_set_hl(0, "UraynusMdH" .. i, { fg = quiet, bold = true, italic = i > 3, default = true })
   end
-  vim.api.nvim_set_hl(0, "UranusMdUnderline", { underline = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusMdTable", { link = "WinSeparator", default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdUnderline", { underline = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdTable", { link = "WinSeparator", default = true })
   local md = {
-    UranusMdCode = { "@markup.raw.markdown_inline", "@markup.raw", "@text.literal", "String" },
-    UranusMdLink = { "@markup.link.label.markdown_inline", "@markup.link", "@text.reference", "Underlined" },
-    UranusMdBullet = { "@markup.list.markdown", "@markup.list", "Special" },
-    UranusMdQuote = { "@markup.quote.markdown", "@markup.quote", "Comment" },
-    UranusMdMath = { "@markup.math", "Number" },
-    UranusMdFence = { "Comment" },
+    UraynusMdCode = { "@markup.raw.markdown_inline", "@markup.raw", "@text.literal", "String" },
+    UraynusMdLink = { "@markup.link.label.markdown_inline", "@markup.link", "@text.reference", "Underlined" },
+    UraynusMdBullet = { "@markup.list.markdown", "@markup.list", "Special" },
+    UraynusMdQuote = { "@markup.quote.markdown", "@markup.quote", "Comment" },
+    UraynusMdMath = { "@markup.math", "Number" },
+    UraynusMdFence = { "Comment" },
   }
   for k, v in pairs(md) do
     vim.api.nvim_set_hl(0, k, { link = pick(unpack(v)), default = true })
   end
-  vim.api.nvim_set_hl(0, "UranusMdBold", { bold = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusMdItalic", { italic = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusMdStrike", { strikethrough = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusRaw", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdBold", { bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdItalic", { italic = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdStrike", { strikethrough = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusRaw", { link = "Comment", default = true })
   -- Markdown prose: normal text colour, not italic comment colour.
   -- nocombine: the comment syntax underneath must not leak its italic.
-  vim.api.nvim_set_hl(0, "UranusMarkdown", { fg = normal.fg, nocombine = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusMarkdownMarker", { fg = normal.bg, bg = normal.bg, nocombine = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMarkdown", { fg = normal.fg, nocombine = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusMarkdownMarker", { fg = normal.bg, bg = normal.bg, nocombine = true, default = true })
   -- Code cell box (Colab style): Normal background nudged towards the text colour.
   local blend = M.blend
   local cell_bg
@@ -113,19 +113,19 @@ function M.setup_highlights()
   else
     cell_bg = get_hl("CursorLine").bg or get_hl("ColorColumn").bg
   end
-  vim.api.nvim_set_hl(0, "UranusCell", { bg = cell_bg, default = true })
+  vim.api.nvim_set_hl(0, "UraynusCell", { bg = cell_bg, default = true })
   local active_bg = normal.bg
       and blend(normal.bg, normal.fg or (vim.o.background == "dark" and 0xffffff or 0), vim.o.background == "dark" and 0.12 or 0.09)
     or cell_bg
-  vim.api.nvim_set_hl(0, "UranusPlaceholder", { link = "Comment", default = true })
-  vim.api.nvim_set_hl(0, "UranusInsertRule", { link = "WinSeparator", default = true })
-  vim.api.nvim_set_hl(0, "UranusInsertButton", { link = "UranusQuiet", default = true })
-  vim.api.nvim_set_hl(0, "UranusCellActive", { bg = active_bg, default = true })
+  vim.api.nvim_set_hl(0, "UraynusPlaceholder", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "UraynusInsertRule", { link = "WinSeparator", default = true })
+  vim.api.nvim_set_hl(0, "UraynusInsertButton", { link = "UraynusQuiet", default = true })
+  vim.api.nvim_set_hl(0, "UraynusCellActive", { bg = active_bg, default = true })
   -- Outlined boxes: quiet border, accent border on the selected cell, shaded button column
   local fg = normal.fg or (vim.o.background == "dark" and 0xffffff or 0)
   local border = normal.bg and blend(normal.bg, fg, 0.28) or nil
-  vim.api.nvim_set_hl(0, "UranusCellBorder", border and { fg = border, default = true } or { link = "WinSeparator", default = true })
-  vim.api.nvim_set_hl(0, "UranusCellBorderActive", accent and { fg = accent, default = true } or { link = "FloatBorder", default = true })
+  vim.api.nvim_set_hl(0, "UraynusCellBorder", border and { fg = border, default = true } or { link = "WinSeparator", default = true })
+  vim.api.nvim_set_hl(0, "UraynusCellBorderActive", accent and { fg = accent, default = true } or { link = "FloatBorder", default = true })
   -- The button column must not look like the cursor line: with a transparent theme
   -- cell_bg falls back to CursorLine's colour, so tint it with the run colour instead.
   local ok_fg = get_hl("DiagnosticOk").fg or get_hl("String").fg
@@ -135,38 +135,38 @@ function M.setup_highlights()
   if ok_fg and (not normal.bg or (cul_bg and ("#%06x"):format(cul_bg) == cell_bg)) then
     strip_bg = blend(base_bg, ok_fg, 0.12)
   end
-  vim.api.nvim_set_hl(0, "UranusStrip", { bg = strip_bg, default = true })
-  vim.api.nvim_set_hl(0, "UranusStripRun", { fg = ok_fg, bg = strip_bg, bold = true, default = true })
-  vim.api.nvim_set_hl(0, "UranusStripStop", { fg = err_fg, bg = strip_bg, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusStrip", { bg = strip_bg, default = true })
+  vim.api.nvim_set_hl(0, "UraynusStripRun", { fg = ok_fg, bg = strip_bg, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusStripStop", { fg = err_fg, bg = strip_bg, bold = true, default = true })
   -- cursor line drawn by the plugin inside the box (see notebook.lua: draw_cursorline)
-  vim.api.nvim_set_hl(0, "UranusCursorLine", { link = "CursorLine", default = true })
+  vim.api.nvim_set_hl(0, "UraynusCursorLine", { link = "CursorLine", default = true })
   -- Run above / Run below / Delete on the selected cell
-  vim.api.nvim_set_hl(0, "UranusCellAction", { link = "UranusQuiet", default = true })
-  vim.api.nvim_set_hl(0, "UranusCellActionDelete", { link = "UranusQuiet", default = true })
-  vim.api.nvim_set_hl(0, "UranusErrorTitle", { fg = err_fg, bold = true, default = true })
+  vim.api.nvim_set_hl(0, "UraynusCellAction", { link = "UraynusQuiet", default = true })
+  vim.api.nvim_set_hl(0, "UraynusCellActionDelete", { link = "UraynusQuiet", default = true })
+  vim.api.nvim_set_hl(0, "UraynusErrorTitle", { fg = err_fg, bold = true, default = true })
   for i, name in ipairs(ansi) do
     local c = vim.g["terminal_color_" .. (i - 1)] or fallback[i]
     local b = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8]
-    vim.api.nvim_set_hl(0, "UranusAnsi" .. name, { fg = c, default = true })
-    vim.api.nvim_set_hl(0, "UranusAnsiBright" .. name, { fg = b, default = true })
+    vim.api.nvim_set_hl(0, "UraynusAnsi" .. name, { fg = c, default = true })
+    vim.api.nvim_set_hl(0, "UraynusAnsiBright" .. name, { fg = b, default = true })
   end
   M.defined = {}
 end
 
 M.defined = {}
 
---- Make sure dynamic truecolor groups (UranusAnsi_rrggbb) exist.
+--- Make sure dynamic truecolor groups (UraynusAnsi_rrggbb) exist.
 function M.ensure_hl(name)
   if M.defined[name] then
     return
   end
   M.defined[name] = true
-  local hex = name:match("^UranusAnsi_(%x%x%x%x%x%x)$")
+  local hex = name:match("^UraynusAnsi_(%x%x%x%x%x%x)$")
   if hex then
     vim.api.nvim_set_hl(0, name, { fg = "#" .. hex })
     return
   end
-  local fg, bg = name:match("^UranusPx_(%w+)_(%w+)$")
+  local fg, bg = name:match("^UraynusPx_(%w+)_(%w+)$")
   if fg then
     -- "none" = the page itself: leave the editor's background alone
     vim.api.nvim_set_hl(0, name, {
@@ -178,7 +178,7 @@ end
 
 --- Can snacks.nvim draw real images (kitty graphics protocol) here?
 function M.images_supported()
-  local config = require("uranus.config")
+  local config = require("uraynus.config")
   if not config.images then
     return false
   end
@@ -192,7 +192,7 @@ end
 
 --- Size of the colored-block fallback for plots, or false when not wanted.
 function M.blocks_option()
-  local config = require("uranus.config")
+  local config = require("uraynus.config")
   if not config.images or config.image_blocks == false or M.images_supported() then
     return false
   end

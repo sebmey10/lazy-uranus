@@ -5,7 +5,7 @@ date, decision, why, what it rules out.
 
 1. **2026-12 — Rust engine as a separate process, JSON lines over stdio.** Kernels,
    ZeroMQ, HMAC, output rendering and nbformat all live in Rust so Neovim never blocks.
-   stdio JSON is trivial to debug (`echo '{"id":1,"method":"hello"}' | bin/uranus`).
+   stdio JSON is trivial to debug (`echo '{"id":1,"method":"hello"}' | bin/uraynus`).
 2. **Pure-Rust `zeromq` crate, no libzmq.** Single static binary, prebuilt per platform,
    nothing to install besides the kernel itself.
 3. **Percent format (`# %%`) in the buffer.** Notebooks become an ordinary Python buffer,
@@ -21,7 +21,7 @@ date, decision, why, what it rules out.
    attaches to `buftype == ""` buffers. BufReadPre/BufReadPost/BufWritePost are fired by
    hand because BufReadCmd/BufWriteCmd suppress them, and LazyVim hangs LSP loading on
    them.
-7. **IPython syntax diagnostics are filtered** (`lua/uranus/lsp.lua`) rather than
+7. **IPython syntax diagnostics are filtered** (`lua/uraynus/lsp.lua`) rather than
    rewriting the buffer for the LSP: simpler, and real errors are never hidden.
 8. **Cells finish on reply + idle** (see PROTOCOL.md): earlier versions lost the last
    outputs of fast cells.
@@ -92,3 +92,7 @@ date, decision, why, what it rules out.
     count as an edit.
 26. **Tracebacks are shortened only when understood** (IPython frames with a notebook
     line); anything else is shown as it came. `<leader>jo` always has the full text.
+27. **Renamed to lazy-uraynus** (2026-12-14, maintainer's request). Repo, Lua module
+    (`require("uraynus")`), command (`:Uraynus`), engine binary (`uraynus`), highlight
+    groups (`Uraynus*`) and help file all follow. The managed Python env moves to
+    `<data dir>/lazy-uraynus`, so it is rebuilt once on first use.

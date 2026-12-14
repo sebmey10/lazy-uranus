@@ -1,21 +1,21 @@
 -- A notebook buffer: loading / saving .ipynb through the engine, tracking cells,
 -- drawing Jupyter-style prompts and outputs, and all cell actions.
-local config = require("uranus.config")
-local rpc = require("uranus.rpc")
-local ui = require("uranus.ui")
-local markdown = require("uranus.markdown")
+local config = require("uraynus.config")
+local rpc = require("uraynus.rpc")
+local ui = require("uraynus.ui")
+local markdown = require("uraynus.markdown")
 
 local M = {}
 
 local api = vim.api
-local ns_cells = api.nvim_create_namespace("uranus.cells") -- one extmark per cell marker → cell id
-local ns_ui = api.nvim_create_namespace("uranus.ui") -- prompts, markdown styling
-local ns_out = api.nvim_create_namespace("uranus.out") -- output virtual lines
-local ns_cur = api.nvim_create_namespace("uranus.cursor") -- cursor line inside the box
+local ns_cells = api.nvim_create_namespace("uraynus.cells") -- one extmark per cell marker → cell id
+local ns_ui = api.nvim_create_namespace("uraynus.ui") -- prompts, markdown styling
+local ns_out = api.nvim_create_namespace("uraynus.out") -- output virtual lines
+local ns_cur = api.nvim_create_namespace("uraynus.cursor") -- cursor line inside the box
 local has_invalidate = vim.fn.has("nvim-0.10") == 1
 local uv = vim.uv or vim.loop
 
----@class uranus.CellState
+---@class uraynus.CellState
 ---@field state? string queued|running|done|error|aborted|idle
 ---@field count? integer
 ---@field rendered? {lines: table, images: table, files: table, truncated: integer}
@@ -24,17 +24,17 @@ local uv = vim.uv or vim.loop
 ---@field ran? string source the shown outputs belong to
 ---@field folded? boolean outputs hidden
 
----@class uranus.Buf
+---@class uraynus.Buf
 ---@field nb string
 ---@field comment string
 ---@field pattern string
 ---@field ids table<integer, string> extmark id → cell id
----@field cells table<string, uranus.CellState>
+---@field cells table<string, uraynus.CellState>
 ---@field out_marks table<string, integer>
 ---@field images table<string, any>
 ---@field kernel table
 
----@type table<integer, uranus.Buf>
+---@type table<integer, uraynus.Buf>
 M.bufs = {}
 local by_nb = {} ---@type table<string, integer>
 
@@ -54,7 +54,7 @@ local function marker_kind(line, st)
   return "code"
 end
 
----@class uranus.Cell
+---@class uraynus.Cell
 ---@field row? integer 0-based marker row (nil for a preamble without marker)
 ---@field first integer first body row
 ---@field last integer last row (incl. trailing blanks)
@@ -69,7 +69,7 @@ end
 ---   * the blank line of an empty cell (so a new cell has a real line to type on), and
 ---   * a trailing blank line holding the cursor (after `o` at the end of a cell), so
 ---     the line being typed never sits below the box, its outputs and the insert bar.
----@return uranus.Cell[]
+---@return uraynus.Cell[]
 function M.layout(buf)
   local st = M.bufs[buf]
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -119,7 +119,7 @@ function M.layout(buf)
   return cells
 end
 
----@return uranus.Cell?, integer index
+---@return uraynus.Cell?, integer index
 function M.cell_at(buf, row, layout)
   layout = layout or M.layout(buf)
   local found, idx = nil, 0
@@ -236,26 +236,26 @@ local function cell_label(cs, stale)
   local state = cs.state
   local count = cs.count and cs.count ~= vim.NIL and tostring(cs.count) or nil
   if state == "running" then
-    return { { "● running", "UranusPromptRunning" } }
+    return { { "● running", "UraynusPromptRunning" } }
   elseif state == "queued" then
-    return { { "queued", "UranusPromptQueued" } }
+    return { { "queued", "UraynusPromptQueued" } }
   elseif state == "aborted" then
-    return { { "skipped, an earlier cell failed", "UranusStale" } }
+    return { { "skipped, an earlier cell failed", "UraynusStale" } }
   end
   local out = {}
   local function add(text, hl)
     table.insert(out, { (#out > 0 and "  " or "") .. text, hl })
   end
   if count then
-    add(count, state == "error" and "UranusPromptError" or "UranusQuiet")
+    add(count, state == "error" and "UraynusPromptError" or "UraynusQuiet")
   end
   if state == "error" then
-    add(cs.elapsed and "failed after " .. fmt_time(cs.elapsed) or "failed", "UranusPromptError")
+    add(cs.elapsed and "failed after " .. fmt_time(cs.elapsed) or "failed", "UraynusPromptError")
   elseif state == "done" and cs.elapsed then
-    add(fmt_time(cs.elapsed), "UranusFaint")
+    add(fmt_time(cs.elapsed), "UraynusFaint")
   end
   if stale then
-    add("edited since run", "UranusStale")
+    add("edited since run", "UraynusStale")
   end
   return out
 end
@@ -281,50 +281,50 @@ end
 
 local function header(c, cs, width, active, stale)
   if c.kind == "code" and outline() then
-    return box_top(cs, width, c.box_hl or "UranusCellBorder", active, stale)
+    return box_top(cs, width, c.box_hl or "UraynusCellBorder", active, stale)
   end
   if c.kind == "markdown" and config.boxed_cells then
     -- Colab style: markdown is plain prose, the marker row stays quiet
-    return { { string.rep(" ", width or 200), "UranusMarkdownMarker" } }
+    return { { string.rep(" ", width or 200), "UraynusMarkdownMarker" } }
   elseif c.kind == "markdown" then
-    return { { " Markdown ", "UranusMarkdownLabel" }, { rule, "UranusRule" } }
+    return { { " Markdown ", "UraynusMarkdownLabel" }, { rule, "UraynusRule" } }
   elseif c.kind == "raw" then
-    return { { " Raw ", "UranusMarkdownLabel" }, { rule, "UranusRule" } }
+    return { { " Raw ", "UraynusMarkdownLabel" }, { rule, "UraynusRule" } }
   end
   cs = cs or {}
   local state = cs.state
   local count = (state == "queued" or state == "running") and "*" or (cs.count and tostring(cs.count) or " ")
   local hl = ({
-    queued = "UranusPromptQueued",
-    running = "UranusPromptRunning",
-    error = "UranusPromptError",
-    aborted = "UranusPromptError",
-  })[state] or "UranusPromptIn"
+    queued = "UraynusPromptQueued",
+    running = "UraynusPromptRunning",
+    error = "UraynusPromptError",
+    aborted = "UraynusPromptError",
+  })[state] or "UraynusPromptIn"
   local busy = state == "queued" or state == "running"
   local chunks = {
-    { busy and " ■ " or " ▶ ", busy and "UranusButtonStop" or "UranusButtonRun" },
+    { busy and " ■ " or " ▶ ", busy and "UraynusButtonStop" or "UraynusButtonRun" },
     config.boxed_cells and { ("[%s] "):format(count), hl } or { ("In [%s]: "):format(count), hl },
   }
   local status
   if state == "running" then
-    status = { "● running ", "UranusPromptRunning" }
+    status = { "● running ", "UraynusPromptRunning" }
   elseif state == "queued" then
-    status = { "◌ queued ", "UranusPromptQueued" }
+    status = { "◌ queued ", "UraynusPromptQueued" }
   elseif state == "error" then
-    status = { "✗ " .. (fmt_time(cs.elapsed) or "") .. " ", "UranusPromptError" }
+    status = { "✗ " .. (fmt_time(cs.elapsed) or "") .. " ", "UraynusPromptError" }
   elseif state == "aborted" then
-    status = { "⊘ skipped ", "UranusPromptError" }
+    status = { "⊘ skipped ", "UraynusPromptError" }
   elseif state == "done" and cs.elapsed then
-    status = { "✓ " .. fmt_time(cs.elapsed) .. " ", "UranusPromptDone" }
+    status = { "✓ " .. fmt_time(cs.elapsed) .. " ", "UraynusPromptDone" }
   end
   if status then
     table.insert(chunks, status)
   end
   if config.boxed_cells then
     -- pad so the marker text underneath never shows through
-    table.insert(chunks, { string.rep(" ", width or 200), "UranusCell" })
+    table.insert(chunks, { string.rep(" ", width or 200), "UraynusCell" })
   else
-    table.insert(chunks, { rule, "UranusRule" })
+    table.insert(chunks, { rule, "UraynusRule" })
   end
   return chunks
 end
@@ -418,19 +418,19 @@ local function insert_bar(width)
   end
   local w = width or 80
   local left = math.max(2, math.floor((w - inner) / 2))
-  local line = { { string.rep("─", left - 1) .. " ", "UranusInsertRule" } }
+  local line = { { string.rep("─", left - 1) .. " ", "UraynusInsertRule" } }
   local buttons, col = {}, left
   for i, l in ipairs(labels) do
     if i > 1 then
-      table.insert(line, { "  ", "UranusInsertRule" })
+      table.insert(line, { "  ", "UraynusInsertRule" })
       col = col + 2
     end
     local lw = vim.fn.strdisplaywidth(l[1])
-    table.insert(line, { l[1], "UranusInsertButton" })
+    table.insert(line, { l[1], "UraynusInsertButton" })
     table.insert(buttons, { kind = l[2], s = col, e = col + lw })
     col = col + lw
   end
-  table.insert(line, { " " .. string.rep("─", math.max(0, w - col - 1)), "UranusInsertRule" })
+  table.insert(line, { " " .. string.rep("─", math.max(0, w - col - 1)), "UraynusInsertRule" })
   return line, buttons
 end
 
@@ -438,9 +438,9 @@ end
 --- they end at text column `right` (exclusive). Returns the chunks, the column where
 --- they start and the buttons' text-column ranges (0-based, end exclusive).
 local ACTIONS = {
-  { "above", "↑", "Run above", "UranusCellAction" },
-  { "below", "↓", "Run below", "UranusCellAction" },
-  { "delete", "󰆴", "Delete", "UranusCellActionDelete" },
+  { "above", "↑", "Run above", "UraynusCellAction" },
+  { "below", "↓", "Run below", "UraynusCellAction" },
+  { "delete", "󰆴", "Delete", "UraynusCellActionDelete" },
 }
 local function action_buttons(right, join, join_hl)
   local function build(labels)
@@ -488,11 +488,11 @@ local function output_lines(cs, width, head)
     border = string.rep(" ", STRIP + 1)
     first = (cs.folded and "  ▸" or "  ▾") .. string.rep(" ", STRIP - 2)
   elseif config.boxed_cells then
-    table.insert(out, { { "", "UranusOutput" } })
+    table.insert(out, { { "", "UraynusOutput" } })
   end
   if cs.folded then
     local n = #r.lines + (r.truncated or 0)
-    table.insert(out, { { first, "UranusFaint" }, { ("%d line%s of output"):format(n, n == 1 and "" or "s"), "UranusFaint" } })
+    table.insert(out, { { first, "UraynusFaint" }, { ("%d line%s of output"):format(n, n == 1 and "" or "s"), "UraynusFaint" } })
     return out
   end
   local bw = vim.fn.strdisplaywidth(border)
@@ -500,16 +500,16 @@ local function output_lines(cs, width, head)
     local chunks = {}
     for _, chunk in ipairs(line) do
       local hl = chunk[2]
-      if hl and (hl:sub(1, 11) == "UranusAnsi_" or hl:sub(1, 9) == "UranusPx_") then
+      if hl and (hl:sub(1, 11) == "UraynusAnsi_" or hl:sub(1, 9) == "UraynusPx_") then
         ui.ensure_hl(hl)
       end
       table.insert(chunks, { chunk[1], hl })
     end
-    local pixels = line[1] and type(line[1][2]) == "string" and line[1][2]:sub(1, 9) == "UranusPx_"
+    local pixels = line[1] and type(line[1][2]) == "string" and line[1][2]:sub(1, 9) == "UraynusPx_"
     local pieces = (config.wrap_output and not pixels) and wrap_chunks(chunks, width and (width - bw)) or { chunks }
     for i, piece in ipairs(pieces) do
       local lead = i > 1 and string.rep(" ", bw) or n == 1 and first or border
-      table.insert(piece, 1, { lead, outline() and "UranusFaint" or "UranusBorder" })
+      table.insert(piece, 1, { lead, outline() and "UraynusFaint" or "UraynusBorder" })
       table.insert(out, piece)
     end
   end
@@ -559,7 +559,7 @@ function M.render(buf)
       end
     end
     if c.kind == "code" and outline() then
-      c.box_hl = active and "UranusCellBorderActive" or "UranusCellBorder"
+      c.box_hl = active and "UraynusCellBorderActive" or "UraynusCellBorder"
     end
     if c.row then
       api.nvim_buf_set_extmark(buf, ns_ui, c.row, 0, {
@@ -588,7 +588,7 @@ function M.render(buf)
       local b = bx(active)
       local busy = cs and (cs.state == "running" or cs.state == "queued")
       local btn = busy and " ■ " or " ▶ "
-      local btn_hl = busy and "UranusStripStop" or "UranusStripRun"
+      local btn_hl = busy and "UraynusStripStop" or "UraynusStripRun"
       local first_body = c.row and c.row + 1 or c.first
       local body_last = c.anchor
       local mid = math.floor((first_body + body_last) / 2)
@@ -596,7 +596,7 @@ function M.render(buf)
         return {
           { b.v, bhl },
           -- every column is clickable, but only the selected (or busy) cell shows it
-          { show and (active or busy) and btn or "   ", active and (show and btn_hl or "UranusStrip") or busy and show and btn_hl or "" },
+          { show and (active or busy) and btn or "   ", active and (show and btn_hl or "UraynusStrip") or busy and show and btn_hl or "" },
           { b.v, bhl },
           { " ", "" },
         }
@@ -626,7 +626,7 @@ function M.render(buf)
           end
           if room >= 12 then
             api.nvim_buf_set_extmark(buf, ns_ui, r, 0, {
-              virt_text = { { "    ← " .. msg, "UranusError" } },
+              virt_text = { { "    ← " .. msg, "UraynusError" } },
               virt_text_pos = "eol",
               priority = 90,
             })
@@ -645,10 +645,10 @@ function M.render(buf)
       st.box_heads[c.id or c.first] = #head
     elseif c.kind == "code" and config.boxed_cells then
       -- Neovim 0.9: a shaded panel from the prompt row to the last code line
-      head = { { { string.rep(" ", width + 1), active and "UranusCellActive" or "UranusCell" } } }
+      head = { { { string.rep(" ", width + 1), active and "UraynusCellActive" or "UraynusCell" } } }
       for r = c.row or c.first, c.anchor do
         api.nvim_buf_set_extmark(buf, ns_ui, r, 0, {
-          line_hl_group = active and "UranusCellActive" or "UranusCell",
+          line_hl_group = active and "UraynusCellActive" or "UraynusCell",
           priority = 50,
         })
       end
@@ -664,7 +664,7 @@ function M.render(buf)
           end
           api.nvim_buf_set_extmark(buf, ns_ui, r, body_start, {
             end_col = #l,
-            hl_group = c.kind == "markdown" and "UranusMarkdown" or "UranusRaw",
+            hl_group = c.kind == "markdown" and "UraynusMarkdown" or "UraynusRaw",
             priority = 200,
           })
           md[#md + 1] = { row = r, s = body_start, text = l:sub(body_start + 1) }
@@ -685,7 +685,7 @@ function M.render(buf)
         end
         if empty and c.row and c.first <= c.last then
           api.nvim_buf_set_extmark(buf, ns_ui, c.first, 0, {
-            virt_text = { { "󰍔 Markdown: type here", "UranusPlaceholder" } },
+            virt_text = { { "󰍔 Markdown: type here", "UraynusPlaceholder" } },
             virt_text_pos = "eol",
             priority = 100,
           })
@@ -703,7 +703,7 @@ function M.render(buf)
       local vl = c.kind == "code" and output_lines(cs, width, head) or nil
       if vl and config.insert_buttons and st.active == (c.id or c.first) then
         local bar, buttons = insert_bar(width)
-        table.insert(vl, { { "", "UranusOutput" } })
+        table.insert(vl, { { "", "UraynusOutput" } })
         table.insert(vl, bar)
         st.bar = { row = c.anchor, index = #vl - 1, buttons = buttons }
       end
@@ -756,14 +756,14 @@ end
 --- column's virtual text starts instead of running through it.
 function M.draw_cursorline(buf)
   api.nvim_buf_clear_namespace(buf, ns_cur, 0, -1)
-  if api.nvim_get_current_buf() ~= buf or not vim.w.uranus_cursorline then
+  if api.nvim_get_current_buf() ~= buf or not vim.w.uraynus_cursorline then
     return
   end
   local row = cursor_row()
   pcall(api.nvim_buf_set_extmark, buf, ns_cur, row, 0, {
     end_row = row + 1,
     end_col = 0,
-    hl_group = "UranusCursorLine",
+    hl_group = "UraynusCursorLine",
     hl_eol = true,
     priority = 1,
   })
@@ -776,7 +776,7 @@ function M.own_cursorline(buf)
   end
   local win = api.nvim_get_current_win()
   if vim.wo[win].cursorline then
-    vim.w[win].uranus_cursorline = true
+    vim.w[win].uraynus_cursorline = true
     api.nvim_set_option_value("cursorlineopt", "number", { scope = "local", win = win })
   end
 end
@@ -844,16 +844,16 @@ rpc.handlers.kernel = function(p)
     return
   end
   st.kernel = vim.tbl_extend("force", st.kernel or {}, p)
-  require("uranus.lsp").use_python(buf, p.python)
+  require("uraynus.lsp").use_python(buf, p.python)
   if p.state == "preparing" and p.message and kernel_msgs[p.nb] ~= p.message then
     -- a one-time environment setup (ipykernel install, uv sync, ...): can take a while
     kernel_msgs[p.nb] = p.message
-    vim.notify(p.message, vim.log.levels.INFO, { title = "lazy-uranus" })
+    vim.notify(p.message, vim.log.levels.INFO, { title = "lazy-uraynus" })
   elseif p.state == "starting" then
-    vim.notify(("Starting kernel %s …"):format(p.display_name or ""), vim.log.levels.INFO, { title = "lazy-uranus" })
+    vim.notify(("Starting kernel %s …"):format(p.display_name or ""), vim.log.levels.INFO, { title = "lazy-uraynus" })
   elseif (p.state == "dead" or p.state == "missing") and p.message and kernel_msgs[p.nb] ~= p.message then
     kernel_msgs[p.nb] = p.message
-    vim.notify(p.message, vim.log.levels.ERROR, { title = "lazy-uranus" })
+    vim.notify(p.message, vim.log.levels.ERROR, { title = "lazy-uraynus" })
   elseif p.state == "idle" then
     kernel_msgs[p.nb] = nil
   end
@@ -880,7 +880,7 @@ rpc.handlers.input_request = function(p)
 end
 
 rpc.handlers.log = function(p)
-  vim.notify(p.message or "", p.level == "error" and vim.log.levels.ERROR or vim.log.levels.INFO, { title = "lazy-uranus" })
+  vim.notify(p.message or "", p.level == "error" and vim.log.levels.ERROR or vim.log.levels.INFO, { title = "lazy-uraynus" })
 end
 
 rpc.handlers._exit = function()
@@ -923,7 +923,7 @@ local function apply_open(buf, res)
     end
   end
   st.kernel = { state = res.kernel_state or "off", display_name = res.kernel, python = res.python }
-  require("uranus.lsp").use_python(buf, res.python)
+  require("uraynus.lsp").use_python(buf, res.python)
 end
 
 --- Remember the file's on-disk stamp, to notice changes made by other programs.
@@ -955,7 +955,7 @@ function M.check_disk(buf)
   st.disk = now_stamp
   if vim.bo[buf].modified then
     vim.notify(
-      "lazy-uranus: " .. vim.fn.fnamemodify(path, ":~:.") .. " changed on disk; you have unsaved edits (:e! to load the disk version, :w to keep yours)",
+      "lazy-uraynus: " .. vim.fn.fnamemodify(path, ":~:.") .. " changed on disk; you have unsaved edits (:e! to load the disk version, :w to keep yours)",
       vim.log.levels.WARN
     )
   else
@@ -964,7 +964,7 @@ function M.check_disk(buf)
     if view then
       vim.fn.winrestview(view)
     end
-    vim.notify("lazy-uranus: reloaded " .. vim.fn.fnamemodify(path, ":~:.") .. " (changed on disk)", vim.log.levels.INFO)
+    vim.notify("lazy-uraynus: reloaded " .. vim.fn.fnamemodify(path, ":~:.") .. " (changed on disk)", vim.log.levels.INFO)
   end
 end
 
@@ -972,7 +972,7 @@ end
 local function fire(event, buf)
   local ok, e = pcall(api.nvim_exec_autocmds, event, { buffer = buf, modeline = false })
   if not ok then
-    vim.notify(("lazy-uranus: a %s autocommand failed: %s"):format(event, e), vim.log.levels.WARN)
+    vim.notify(("lazy-uraynus: a %s autocommand failed: %s"):format(event, e), vim.log.levels.WARN)
   end
 end
 
@@ -987,7 +987,7 @@ function M.read(buf, path)
   fire("BufReadPre", buf)
   local res, err = rpc.request_sync("open", { path = path, reload = true }, 30000)
   if not res then
-    vim.notify("lazy-uranus: cannot open notebook: " .. tostring(err), vim.log.levels.ERROR)
+    vim.notify("lazy-uraynus: cannot open notebook: " .. tostring(err), vim.log.levels.ERROR)
     -- fall back to showing the raw JSON so nothing is lost
     local ok, raw = pcall(vim.fn.readfile, path)
     if ok then
@@ -1009,8 +1009,8 @@ function M.read(buf, path)
   }
   apply_open(buf, res)
   vim.bo[buf].swapfile = false
-  vim.b[buf].uranus = true
-  vim.b[buf].uranus_ft = res.filetype -- picked up by filetype detection (see plugin/uranus.lua)
+  vim.b[buf].uraynus = true
+  vim.b[buf].uraynus_ft = res.filetype -- picked up by filetype detection (see plugin/uraynus.lua)
   if not old then
     M.attach(buf)
   end
@@ -1026,13 +1026,13 @@ function M.read(buf, path)
 end
 
 function M.engine_missing(buf, path)
-  local msg = "lazy-uranus: the notebook engine is not installed."
+  local msg = "lazy-uraynus: the notebook engine is not installed."
   if not config.auto_install then
-    vim.notify(msg .. " Run :Lazy build lazy-uranus", vim.log.levels.ERROR)
+    vim.notify(msg .. " Run :Lazy build lazy-uraynus", vim.log.levels.ERROR)
     return
   end
   vim.notify(msg .. " Installing it now…", vim.log.levels.WARN)
-  require("uranus.install").build(function(ok)
+  require("uraynus.install").build(function(ok)
     if ok and api.nvim_buf_is_valid(buf) then
       M.read(buf, path)
     end
@@ -1057,7 +1057,7 @@ function M.write(buf, path)
     return out
   end
   local before = fresh()
-  require("uranus.lsp").format_on_save(buf)
+  require("uraynus.lsp").format_on_save(buf)
   local formatted = api.nvim_buf_get_lines(buf, 0, -1, false)
   for _, c in ipairs(M.layout(buf)) do
     if c.id and before[c.id] then
@@ -1066,7 +1066,7 @@ function M.write(buf, path)
   end
   local res, err = M.sync(buf, "save", path)
   if not res then
-    vim.notify("lazy-uranus: save failed: " .. tostring(err), vim.log.levels.ERROR)
+    vim.notify("lazy-uraynus: save failed: " .. tostring(err), vim.log.levels.ERROR)
     return
   end
   if path == vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p") then
@@ -1103,7 +1103,7 @@ local function buf_state(buf)
   buf = buf or api.nvim_get_current_buf()
   local st = M.bufs[buf]
   if not st then
-    vim.notify("lazy-uranus: not a notebook buffer", vim.log.levels.WARN)
+    vim.notify("lazy-uraynus: not a notebook buffer", vim.log.levels.WARN)
   end
   return buf, st
 end
@@ -1138,7 +1138,7 @@ function M.run(which, opts)
   if #ids > 0 then
     rpc.request("execute", { nb = st.nb, cells = ids }, function(err)
       if err then
-        vim.notify("lazy-uranus: " .. err, vim.log.levels.ERROR)
+        vim.notify("lazy-uraynus: " .. err, vim.log.levels.ERROR)
       end
     end)
   end
@@ -1447,7 +1447,7 @@ function M.select_kernel()
   rpc.request("kernels", { cwd = dir }, function(err, specs)
     vim.schedule(function()
       if err or not specs or #specs == 0 then
-        vim.notify("lazy-uranus: no Jupyter kernels found. Run :Uranus install-kernel", vim.log.levels.WARN)
+        vim.notify("lazy-uraynus: no Jupyter kernels found. Run :Uraynus install-kernel", vim.log.levels.WARN)
         return
       end
       vim.ui.select(specs, {
@@ -1484,9 +1484,9 @@ function M.inspect()
   rpc.request("inspect", { nb = st.nb, code = table.concat(lines, "\n"), cursor_pos = pos }, function(err, res)
     vim.schedule(function()
       if err then
-        vim.notify("lazy-uranus: " .. err, vim.log.levels.WARN)
+        vim.notify("lazy-uraynus: " .. err, vim.log.levels.WARN)
       elseif not res.found or res.text == "" then
-        vim.notify("lazy-uranus: nothing found", vim.log.levels.INFO)
+        vim.notify("lazy-uraynus: nothing found", vim.log.levels.INFO)
       else
         ui.show_text("Inspect", res.text, "markdown")
       end
@@ -1506,7 +1506,7 @@ function M.open_output()
   end
   local res, err = rpc.request_sync("output_text", { nb = st.nb, cell = c.id })
   if not res then
-    vim.notify("lazy-uranus: " .. tostring(err), vim.log.levels.WARN)
+    vim.notify("lazy-uraynus: " .. tostring(err), vim.log.levels.WARN)
     return
   end
   local items = {}
@@ -1520,7 +1520,7 @@ function M.open_output()
     table.insert(items, { label = "Open HTML output in browser", run = function() ui.open(f) end })
   end
   if #items == 0 then
-    vim.notify("lazy-uranus: this cell has no output", vim.log.levels.INFO)
+    vim.notify("lazy-uraynus: this cell has no output", vim.log.levels.INFO)
   elseif #items == 1 then
     items[1].run()
   else
@@ -1587,7 +1587,7 @@ function M.goto_heading()
   local win = api.nvim_get_current_win()
   local items = M.headings(buf)
   if #items == 0 then
-    vim.notify("No headings yet. Start a line in a text cell with # to add one.", vim.log.levels.INFO, { title = "lazy-uranus" })
+    vim.notify("No headings yet. Start a line in a text cell with # to add one.", vim.log.levels.INFO, { title = "lazy-uraynus" })
     return
   end
   vim.ui.select(items, {
@@ -1651,7 +1651,7 @@ function M.export(path)
   path = path or vim.fn.fnamemodify(st.nb, ":r") .. "." .. ext
   local _, err = rpc.request_sync("export", { nb = st.nb, path = path })
   if err then
-    vim.notify("lazy-uranus: " .. err, vim.log.levels.ERROR)
+    vim.notify("lazy-uraynus: " .. err, vim.log.levels.ERROR)
   else
     vim.notify("Exported to " .. vim.fn.fnamemodify(path, ":~:."), vim.log.levels.INFO)
   end
@@ -1660,7 +1660,7 @@ end
 -- ─────────────────────────── buffer setup ───────────────────────────
 
 function M.attach(buf)
-  local group = api.nvim_create_augroup("uranus.buf." .. buf, { clear = true })
+  local group = api.nvim_create_augroup("uraynus.buf." .. buf, { clear = true })
   api.nvim_buf_attach(buf, false, {
     on_lines = function()
       if not M.bufs[buf] then
@@ -1721,7 +1721,7 @@ function M.attach(buf)
     vim.b[buf].snacks_indent = false
     vim.b[buf].miniindentscope_disable = true
   end
-  require("uranus.keys").setup(buf)
+  require("uraynus.keys").setup(buf)
 end
 
 -- ─────────────────────────── statusline ───────────────────────────

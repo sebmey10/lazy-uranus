@@ -1,8 +1,8 @@
 [package]
-name = "lazy-uranus"
+name = "lazy-uraynus"
 description = "Fast Jupyter notebook engine for Neovim / LazyVim"
 license = "MIT"
-repository = "https://github.com/sebmey10/lazy-uranus"
+repository = "https://github.com/sebmey10/lazy-uraynus"
 version = "0.1.0"
 edition = "2024"
 
@@ -29,7 +29,7 @@ libc = "0.2.191"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
 
 [[bin]]
-name = "uranus"
+name = "uraynus"
 path = "src/main.rs"
 
 [profile.release]

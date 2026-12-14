@@ -3,8 +3,8 @@
 -- rendered markdown cells, the toolbar and the IPython diagnostics filter.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
-vim.cmd("runtime plugin/uranus.lua")
-require("uranus").setup({})
+vim.cmd("runtime plugin/uraynus.lua")
+require("uraynus").setup({})
 vim.o.termguicolors = true
 vim.o.columns = 120
 
@@ -17,7 +17,7 @@ local function check(cond, msg)
 end
 
 local api = vim.api
-local nb = require("uranus.notebook")
+local nb = require("uraynus.notebook")
 local path = vim.fn.tempname() .. ".ipynb"
 vim.cmd.edit(path)
 local buf = api.nvim_get_current_buf()
@@ -69,7 +69,7 @@ check(text_of(last_cell):find("last", 1, true) ~= nil, "last cell output is show
 if has_mpl then
   local px
   for _, l in ipairs(plot_cell.rendered.lines) do
-    if l[1] and type(l[1][2]) == "string" and l[1][2]:find("^UranusPx_") then
+    if l[1] and type(l[1][2]) == "string" and l[1][2]:find("^UraynusPx_") then
       for _, ch in ipairs(l) do
         px = (not px or px:find("none")) and ch[2] or px
       end
@@ -98,12 +98,12 @@ for _, m in ipairs(marks) do
     concealed = concealed + 1
   end
 end
-check(groups.UranusMdH1, "heading highlighted")
-check(groups.UranusMdBold and groups.UranusMdItalic, "bold and italic spans")
-check(groups.UranusMdCode, "inline code span")
-check(groups.UranusMdLink, "link label")
-check(groups.UranusMdQuote, "block quote")
-check(groups.UranusMdBullet, "list bullet")
+check(groups.UraynusMdH1, "heading highlighted")
+check(groups.UraynusMdBold and groups.UraynusMdItalic, "bold and italic spans")
+check(groups.UraynusMdCode, "inline code span")
+check(groups.UraynusMdLink, "link label")
+check(groups.UraynusMdQuote, "block quote")
+check(groups.UraynusMdBullet, "list bullet")
 check(concealed >= 8, "markdown markers concealed (" .. concealed .. ")")
 
 -- Colab-style boxes: code rows carry the cell panel, the cursor's cell is brighter
@@ -126,7 +126,7 @@ if vim.fn.has("nvim-0.10") == 1 then
   check(top[6] and top[9], "code cells are outlined boxes")
   check(strip[7] and strip[10] and strip[10]:find("▶", 1, true), "left button column with ▶")
   check(not strip[7]:find("▶", 1, true) and B.v ~= S.v, "only the selected cell has ▶ and a thick border")
-  check(strip.hl and strip.hl[10] == "UranusCellBorderActive" and strip.hl[7] == "UranusCellBorder", "selected cell box is highlighted")
+  check(strip.hl and strip.hl[10] == "UraynusCellBorderActive" and strip.hl[7] == "UraynusCellBorder", "selected cell box is highlighted")
   check(strip[1] == nil and strip[2] == nil, "markdown cells have no box")
 else
   local panel = {}
@@ -135,8 +135,8 @@ else
       panel[m[2]] = m[4].line_hl_group
     end
   end
-  check(panel[6] == "UranusCell" and panel[7] == "UranusCell", "code cell rows sit in a shaded box")
-  check(panel[9] == "UranusCellActive" and panel[10] == "UranusCellActive", "selected cell box is highlighted")
+  check(panel[6] == "UraynusCell" and panel[7] == "UraynusCell", "code cell rows sit in a shaded box")
+  check(panel[9] == "UraynusCellActive" and panel[10] == "UraynusCellActive", "selected cell box is highlighted")
   check(panel[1] == nil, "markdown cells have no box")
 end
 
@@ -200,7 +200,7 @@ nb.own_cursorline(buf)
 check(vim.wo.cursorlineopt == "number" or not vim.wo.cursorline, "window cursor line limited to the number column")
 
 -- HTML, entities and tables in markdown cells
-local md = require("uranus.markdown")
+local md = require("uraynus.markdown")
 local function text_of(chunks)
   local t = {}
   for _, c in ipairs(chunks) do
@@ -235,7 +235,7 @@ do
     if d.virt_lines_above then
       above = true
     end
-    if d.virt_lines and d.virt_lines[1][1] and d.virt_lines[1][1][2] == "UranusMdH1Rule" then
+    if d.virt_lines and d.virt_lines[1][1] and d.virt_lines[1][1][2] == "UraynusMdH1Rule" then
       rule = vim.fn.strdisplaywidth(d.virt_lines[1][1][1])
     end
   end
@@ -245,10 +245,10 @@ do
 end
 
 -- toolbar
-local tb = require("uranus.toolbar")
+local tb = require("uraynus.toolbar")
 local bar = tb.render()
-check(bar:find("UranusClick", 1, true) and bar:find("Run", 1, true), "toolbar has clickable Run buttons")
-check(vim.wo.winbar:find("uranus", 1, true) ~= nil, "toolbar attached to the window")
+check(bar:find("UraynusClick", 1, true) and bar:find("Run", 1, true), "toolbar has clickable Run buttons")
+check(vim.wo.winbar:find("uraynus", 1, true) ~= nil, "toolbar attached to the window")
 vim.cmd("vsplit")
 vim.cmd("vertical resize 40")
 check(not tb.render():find("Run all", 1, true), "narrow window: icons only")
@@ -316,7 +316,7 @@ do
 end
 
 -- diagnostics filter: IPython syntax is not an error, real errors stay
-local lsp = require("uranus.lsp")
+local lsp = require("uraynus.lsp")
 api.nvim_buf_set_lines(buf, 0, -1, false, {
   "# %%",
   "%matplotlib inline",

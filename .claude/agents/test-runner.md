@@ -1,6 +1,6 @@
 ---
 name: test-runner
-description: Build lazy-uranus and run its Rust and headless-Neovim test suites, then report a short pass/fail summary with only the relevant failure output. Use so long build/test logs never enter the main context.
+description: Build lazy-uraynus and run its Rust and headless-Neovim test suites, then report a short pass/fail summary with only the relevant failure output. Use so long build/test logs never enter the main context.
 tools: Bash, Read, Grep
 model: haiku
 ---

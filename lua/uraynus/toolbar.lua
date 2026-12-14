@@ -6,21 +6,21 @@ local api = vim.api
 
 -- Vimscript click handler (works for winbar/statusline `%@...@` regions on every version).
 vim.cmd([[
-function! UranusClick(minwid, clicks, button, mods) abort
-  call v:lua.require'uranus.toolbar'.click(a:minwid, a:clicks, a:button, a:mods)
+function! UraynusClick(minwid, clicks, button, mods) abort
+  call v:lua.require'uraynus.toolbar'.click(a:minwid, a:clicks, a:button, a:mods)
 endfunction
 ]])
 
 local function notebook(fn, ...)
   local args = { ... }
   return function()
-    require("uranus.notebook")[fn](unpack(args))
+    require("uraynus.notebook")[fn](unpack(args))
   end
 end
 
 local function add_cell(kind)
   return function()
-    require("uranus.notebook").insert_cell("below", kind)
+    require("uraynus.notebook").insert_cell("below", kind)
     vim.cmd("startinsert!")
   end
 end
@@ -28,12 +28,12 @@ end
 -- Only what a reader reaches for all the time. Running one cell is the ▶ on the cell;
 -- restarting, clearing and changing the kernel are in the kernel menu on the right.
 M.actions = {
-  { id = 1, icon = "▶", label = "Run all", hl = "UranusButtonRun", fn = notebook("run", "all") },
-  { id = 2, icon = "+", label = "Code", hl = "UranusButton", fn = add_cell() },
-  { id = 3, icon = "¶", label = "Text", hl = "UranusButton", fn = add_cell("markdown") },
-  { id = 4, icon = "≡", label = "Outline", hl = "UranusButton", fn = notebook("goto_heading") },
-  { id = 5, icon = "■", label = "Stop", hl = "UranusButtonStop", busy = true, fn = notebook("interrupt") },
-  { id = 8, icon = "", label = "kernel", hl = "UranusButtonKernel", fn = notebook("kernel_menu") },
+  { id = 1, icon = "▶", label = "Run all", hl = "UraynusButtonRun", fn = notebook("run", "all") },
+  { id = 2, icon = "+", label = "Code", hl = "UraynusButton", fn = add_cell() },
+  { id = 3, icon = "¶", label = "Text", hl = "UraynusButton", fn = add_cell("markdown") },
+  { id = 4, icon = "≡", label = "Outline", hl = "UraynusButton", fn = notebook("goto_heading") },
+  { id = 5, icon = "■", label = "Stop", hl = "UraynusButtonStop", busy = true, fn = notebook("interrupt") },
+  { id = 8, icon = "", label = "kernel", hl = "UraynusButtonKernel", fn = notebook("kernel_menu") },
 }
 
 local function esc(s)
@@ -44,7 +44,7 @@ end
 function M.render()
   local win = vim.g.statusline_winid or api.nvim_get_current_win()
   local buf = api.nvim_win_get_buf(win)
-  local nb = require("uranus.notebook")
+  local nb = require("uraynus.notebook")
   if not nb.bufs[buf] then
     return ""
   end
@@ -52,8 +52,8 @@ function M.render()
   local busy = nb.is_busy(st)
   local k = st.kernel or {}
   local state = k.state or "off"
-  local dot_hl = ({ idle = "UranusPromptDone", dead = "UranusPromptError", missing = "UranusPromptError", off = "UranusFaint" })[state]
-    or "UranusPromptRunning"
+  local dot_hl = ({ idle = "UraynusPromptDone", dead = "UraynusPromptError", missing = "UraynusPromptError", off = "UraynusFaint" })[state]
+    or "UraynusPromptRunning"
   local name = k.display_name
   name = name ~= vim.NIL and name or "no kernel"
   local gpu = k.gpu and k.gpu ~= vim.NIL and "  GPU" or ""
@@ -66,15 +66,15 @@ function M.render()
       if a.id ~= 8 and (busy or not a.busy) then
         local text = labels and (" %s %s "):format(a.icon, a.label) or (" %s "):format(a.icon)
         used = used + vim.fn.strdisplaywidth(text) + 1
-        table.insert(parts, ("%%#%s#%%%d@UranusClick@%s%%X"):format(a.hl, a.id, esc(text)))
+        table.insert(parts, ("%%#%s#%%%d@UraynusClick@%s%%X"):format(a.hl, a.id, esc(text)))
       end
     end
     local left = short and " " or (" %s%s  "):format(name, gpu)
     local right = (" %s ▾ "):format(state_text)
     used = used + vim.fn.strdisplaywidth(left .. "●" .. right)
-    local bar = table.concat(parts, "%#UranusToolbar# ")
-      .. "%#UranusToolbar#%="
-      .. ("%%8@UranusClick@%%#UranusButton#%s%%#%s#●%%#UranusButton#%s%%X"):format(esc(left), dot_hl, esc(right))
+    local bar = table.concat(parts, "%#UraynusToolbar# ")
+      .. "%#UraynusToolbar#%="
+      .. ("%%8@UraynusClick@%%#UraynusButton#%s%%#%s#●%%#UraynusButton#%s%%X"):format(esc(left), dot_hl, esc(right))
     return bar, used
   end
   for _, v in ipairs({ { true, false }, { false, false }, { false, true } }) do
@@ -101,17 +101,17 @@ function M.click(minwid)
 end
 
 function M.attach_window(win)
-  local cfg = require("uranus.config")
+  local cfg = require("uraynus.config")
   if not cfg.toolbar or not api.nvim_win_is_valid(win) then
     return
   end
-  if vim.wo[win].winbar == "" or vim.wo[win].winbar:find("uranus", 1, true) then
-    vim.wo[win].winbar = "%{%v:lua.require'uranus.toolbar'.render()%}"
+  if vim.wo[win].winbar == "" or vim.wo[win].winbar:find("uraynus", 1, true) then
+    vim.wo[win].winbar = "%{%v:lua.require'uraynus.toolbar'.render()%}"
   end
 end
 
 function M.detach_window(win)
-  if api.nvim_win_is_valid(win) and vim.wo[win].winbar:find("uranus", 1, true) then
+  if api.nvim_win_is_valid(win) and vim.wo[win].winbar:find("uraynus", 1, true) then
     vim.wo[win].winbar = ""
   end
 end
@@ -156,7 +156,7 @@ end
 function M.mouse(buf)
   local pos = vim.fn.getmousepos()
   if pos.winid ~= 0 and api.nvim_win_is_valid(pos.winid) and api.nvim_win_get_buf(pos.winid) == buf and pos.line > 0 then
-    local nb = require("uranus.notebook")
+    local nb = require("uraynus.notebook")
     local st = nb.bufs[buf]
     local info = vim.fn.getwininfo(pos.winid)[1]
     local textcol = pos.wincol - (info and info.textoff or 0)
@@ -256,31 +256,31 @@ local function add_lualine()
     return
   end
   for _, c in ipairs(x) do
-    if type(c) == "table" and c.uranus then
+    if type(c) == "table" and c.uraynus then
       return
     end
   end
   table.insert(x, 1, {
     function()
-      return require("uranus").status()
+      return require("uraynus").status()
     end,
     cond = function()
-      return require("uranus").is_notebook() and not require("uranus.config").toolbar
+      return require("uraynus").is_notebook() and not require("uraynus.config").toolbar
     end,
-    uranus = true,
+    uraynus = true,
   })
   lualine.setup(cfg)
 end
 
 function M.setup_statusline()
-  if not require("uranus.config").statusline then
+  if not require("uraynus.config").statusline then
     return
   end
   if package.loaded["lualine"] then
     vim.schedule(add_lualine)
   end
   api.nvim_create_autocmd("User", {
-    group = api.nvim_create_augroup("uranus.lualine", { clear = true }),
+    group = api.nvim_create_augroup("uraynus.lualine", { clear = true }),
     pattern = "LazyLoad",
     callback = function(ev)
       if ev.data == "lualine.nvim" then

@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag matching the version in Cargo.toml (e.g. v0.1.0) to publish prebuilt
-# engines. The plugin downloads `uranus-<os>-<arch>` from the release on install.
+# engines. The plugin downloads `uraynus-<os>-<arch>` from the release on install.
 on:
   push:
     tags: ["v*"]
@@ -15,11 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: uranus-linux-x86_64, musl: true }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: uranus-linux-aarch64, musl: true }
-          - { os: macos-latest, target: aarch64-apple-darwin, asset: uranus-macos-aarch64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, asset: uranus-macos-x86_64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: uranus-windows-x86_64.exe, exe: true }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: uraynus-linux-x86_64, musl: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: uraynus-linux-aarch64, musl: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: uraynus-macos-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: uraynus-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: uraynus-windows-x86_64.exe, exe: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +31,7 @@ jobs:
       - run: cargo build --release --target ${{ matrix.target }}
       - shell: bash
         run: |
-          src=target/${{ matrix.target }}/release/uranus${{ matrix.exe && '.exe' || '' }}
+          src=target/${{ matrix.target }}/release/uraynus${{ matrix.exe && '.exe' || '' }}
           cp "$src" "${{ matrix.asset }}"
       - uses: softprops/action-gh-release@v2
         with:

@@ -66,7 +66,7 @@ pub fn new_header(session: &str, msg_type: &str) -> Value {
     json!({
         "msg_id": uuid::Uuid::new_v4().to_string(),
         "session": session,
-        "username": "uranus",
+        "username": "uraynus",
         "date": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
         "msg_type": msg_type,
         "version": PROTOCOL_VERSION,

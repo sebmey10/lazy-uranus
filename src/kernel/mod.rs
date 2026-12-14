@@ -115,7 +115,7 @@ fn free_ports(n: usize) -> Result<Vec<u16>> {
 }
 
 fn runtime_dir() -> PathBuf {
-    let d = std::env::temp_dir().join("lazy-uranus");
+    let d = std::env::temp_dir().join("lazy-uraynus");
     let _ = std::fs::create_dir_all(&d);
     d
 }

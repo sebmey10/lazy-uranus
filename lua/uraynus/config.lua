@@ -1,8 +1,8 @@
 local M = {}
 
----@class uranus.Config
+---@class uraynus.Config
 M.defaults = {
-  -- Path to the `uranus` engine binary. nil = auto (downloaded or built by :Lazy build)
+  -- Path to the `uraynus` engine binary. nil = auto (downloaded or built by :Lazy build)
   binary = nil,
   -- Set up the default keymaps in notebook buffers (see README)
   keys = true,
@@ -39,7 +39,7 @@ M.defaults = {
   auto_install = true,
   -- Zero-setup kernels: when a Python notebook has no usable kernel, install
   -- ipykernel into the project's venv (running `uv sync` first for a uv project with
-  -- no venv yet), or create lazy-uranus' own environment (ipykernel, numpy, pandas,
+  -- no venv yet), or create lazy-uraynus' own environment (ipykernel, numpy, pandas,
   -- matplotlib) when there is no Python kernel at all. false = never install anything.
   auto_kernel = true,
   -- Shut the kernel down when the notebook buffer is deleted
@@ -55,7 +55,7 @@ M.defaults = {
   wrap_output = true,
 }
 
----@type uranus.Config
+---@type uraynus.Config
 M.options = vim.deepcopy(M.defaults)
 
 function M.setup(opts)

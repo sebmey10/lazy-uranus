@@ -3,8 +3,8 @@
 > Read this first in every session. Keep it under ~40 lines: it is printed at session
 > start. Update it before you stop (see "Session protocol" in AGENTS.md).
 
-**Last updated:** 2026-12-13
-**Branch:** `fix/editing-and-looks`
+**Last updated:** 2026-12-14
+**Branch:** `claude/rename-lazy-uraynus` (on top of `fix/editing-and-looks`)
 
 ## State
 Feature-complete for everyday notebook work in LazyVim: open/create/save `.ipynb`, run

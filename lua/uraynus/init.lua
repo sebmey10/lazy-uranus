@@ -1,14 +1,14 @@
--- lazy-uranus: Jupyter notebooks in Neovim / LazyVim, powered by a Rust engine.
+-- lazy-uraynus: Jupyter notebooks in Neovim / LazyVim, powered by a Rust engine.
 local M = {}
 
 M._setup_done = false
 
----@param opts? uranus.Config
+---@param opts? uraynus.Config
 function M.setup(opts)
-  require("uranus.config").setup(opts)
-  require("uranus.ui").setup_highlights()
-  require("uranus.lsp").setup()
-  require("uranus.toolbar").setup_statusline()
+  require("uraynus.config").setup(opts)
+  require("uraynus.ui").setup_highlights()
+  require("uraynus.lsp").setup()
+  require("uraynus.toolbar").setup_statusline()
   M._setup_done = true
 end
 
@@ -29,7 +29,7 @@ function M.new(path)
     vim.cmd.edit(vim.fn.fnameescape(p))
     vim.cmd.write()
     local buf = vim.api.nvim_get_current_buf()
-    if vim.b[buf].uranus then
+    if vim.b[buf].uraynus then
       vim.api.nvim_win_set_cursor(0, { math.min(2, vim.api.nvim_buf_line_count(buf)), 0 })
     end
   end
@@ -46,11 +46,11 @@ end
 
 --- Statusline component (used by the lualine integration in lazy.lua).
 function M.status()
-  return require("uranus.notebook").status()
+  return require("uraynus.notebook").status()
 end
 
 function M.is_notebook(buf)
-  return require("uranus.notebook").bufs[buf or vim.api.nvim_get_current_buf()] ~= nil
+  return require("uraynus.notebook").bufs[buf or vim.api.nvim_get_current_buf()] ~= nil
 end
 
 M.commands = {
@@ -58,56 +58,56 @@ M.commands = {
     M.new(args[1])
   end,
   run = function()
-    require("uranus.notebook").run("cell")
+    require("uraynus.notebook").run("cell")
   end,
   ["run-all"] = function()
-    require("uranus.notebook").run("all")
+    require("uraynus.notebook").run("all")
   end,
   ["run-above"] = function()
-    require("uranus.notebook").run("above")
+    require("uraynus.notebook").run("above")
   end,
   ["run-below"] = function()
-    require("uranus.notebook").run("below")
+    require("uraynus.notebook").run("below")
   end,
   interrupt = function()
-    require("uranus.notebook").interrupt()
+    require("uraynus.notebook").interrupt()
   end,
   restart = function()
-    require("uranus.notebook").restart(false)
+    require("uraynus.notebook").restart(false)
   end,
   ["restart-run-all"] = function()
-    require("uranus.notebook").restart(true)
+    require("uraynus.notebook").restart(true)
   end,
   kernel = function()
-    require("uranus.notebook").select_kernel()
+    require("uraynus.notebook").select_kernel()
   end,
   clear = function()
-    require("uranus.notebook").clear(true)
+    require("uraynus.notebook").clear(true)
   end,
   outline = function()
-    require("uranus.notebook").goto_heading()
+    require("uraynus.notebook").goto_heading()
   end,
   ["fold-output"] = function()
-    require("uranus.notebook").toggle_output()
+    require("uraynus.notebook").toggle_output()
   end,
   output = function()
-    require("uranus.notebook").open_output()
+    require("uraynus.notebook").open_output()
   end,
   inspect = function()
-    require("uranus.notebook").inspect()
+    require("uraynus.notebook").inspect()
   end,
   export = function(args)
-    require("uranus.notebook").export(args[1])
+    require("uraynus.notebook").export(args[1])
   end,
   ["install-kernel"] = function()
-    require("uranus.install").install_kernel()
+    require("uraynus.install").install_kernel()
   end,
   ["build"] = function()
-    require("uranus.rpc").stop()
-    require("uranus.install").build()
+    require("uraynus.rpc").stop()
+    require("uraynus.install").build()
   end,
   health = function()
-    vim.cmd("checkhealth uranus")
+    vim.cmd("checkhealth uraynus")
   end,
 }
 
@@ -116,7 +116,7 @@ function M.command(opts)
   local sub = table.remove(args, 1) or "new"
   local fn = M.commands[sub]
   if not fn then
-    vim.notify("lazy-uranus: unknown command '" .. sub .. "'", vim.log.levels.ERROR)
+    vim.notify("lazy-uraynus: unknown command '" .. sub .. "'", vim.log.levels.ERROR)
     return
   end
   fn(args)

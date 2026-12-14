@@ -1,11 +1,11 @@
--- Locating, downloading or building the `uranus` engine binary.
+-- Locating, downloading or building the `uraynus` engine binary.
 local M = {}
 
 local uv = vim.uv or vim.loop
 local is_win = vim.fn.has("win32") == 1
-local exe = is_win and "uranus.exe" or "uranus"
+local exe = is_win and "uraynus.exe" or "uraynus"
 
-M.repo = "sebmey10/lazy-uranus"
+M.repo = "sebmey10/lazy-uraynus"
 
 function M.root()
   local src = debug.getinfo(1, "S").source:sub(2)
@@ -28,7 +28,7 @@ end
 
 --- Path of the engine, or nil.
 function M.bin()
-  local cfg = require("uranus.config")
+  local cfg = require("uraynus.config")
   if cfg.binary then
     return exists(vim.fn.expand(cfg.binary)) and vim.fn.expand(cfg.binary) or nil
   end
@@ -38,11 +38,11 @@ function M.bin()
       return p
     end
   end
-  local onpath = vim.fn.exepath("uranus")
+  local onpath = vim.fn.exepath("uraynus")
   return onpath ~= "" and onpath or nil
 end
 
---- Release asset name for this machine, e.g. uranus-linux-x86_64
+--- Release asset name for this machine, e.g. uraynus-linux-x86_64
 function M.asset()
   local u = uv.os_uname()
   local os = u.sysname:lower()
@@ -59,7 +59,7 @@ function M.asset()
   elseif os:find("linux") then
     os = "linux"
   end
-  return ("uranus-%s-%s%s"):format(os, arch, os == "windows" and ".exe" or "")
+  return ("uraynus-%s-%s%s"):format(os, arch, os == "windows" and ".exe" or "")
 end
 
 --- Shell steps to get a binary: try the prebuilt release, then cargo.
@@ -97,36 +97,36 @@ local function verify(bin)
     return false
   end
   local out = vim.fn.system({ bin, "--version" })
-  return vim.v.shell_error == 0 and out:match("uranus") ~= nil
+  return vim.v.shell_error == 0 and out:match("uraynus") ~= nil
 end
 
 --- Blocking install, used by lazy.nvim's build.lua.
 function M.build_sync()
   for _, step in ipairs(M.steps()) do
-    print("lazy-uranus: " .. step.name)
+    print("lazy-uraynus: " .. step.name)
     local out = vim.fn.system(step.cmd)
     if vim.v.shell_error == 0 then
       if step.after then
         step.after()
       end
       if verify(M.bin()) then
-        print("lazy-uranus: engine ready → " .. M.bin())
+        print("lazy-uraynus: engine ready → " .. M.bin())
         return true
       end
     end
     if step.cleanup then
       step.cleanup()
     end
-    print(("lazy-uranus: %s failed\n%s"):format(step.name, out))
+    print(("lazy-uraynus: %s failed\n%s"):format(step.name, out))
   end
-  error("lazy-uranus: could not get the engine. Install Rust (https://rustup.rs) and run :Lazy build lazy-uranus")
+  error("lazy-uraynus: could not get the engine. Install Rust (https://rustup.rs) and run :Lazy build lazy-uraynus")
 end
 
 --- Async install with notifications; calls cb(ok) when done.
 function M.build(cb)
   local steps = M.steps()
   if #steps == 0 then
-    vim.notify("lazy-uranus: need `curl` or `cargo` to install the engine", vim.log.levels.ERROR)
+    vim.notify("lazy-uraynus: need `curl` or `cargo` to install the engine", vim.log.levels.ERROR)
     return cb and cb(false)
   end
   local i = 0
@@ -134,10 +134,10 @@ function M.build(cb)
     i = i + 1
     local step = steps[i]
     if not step then
-      vim.notify("lazy-uranus: could not install the engine. Install Rust (https://rustup.rs) and run :Lazy build lazy-uranus", vim.log.levels.ERROR)
+      vim.notify("lazy-uraynus: could not install the engine. Install Rust (https://rustup.rs) and run :Lazy build lazy-uraynus", vim.log.levels.ERROR)
       return cb and cb(false)
     end
-    vim.notify("lazy-uranus: " .. step.name .. " …", vim.log.levels.INFO)
+    vim.notify("lazy-uraynus: " .. step.name .. " …", vim.log.levels.INFO)
     local errs = {}
     vim.fn.jobstart(step.cmd, {
       stderr_buffered = true,
@@ -151,7 +151,7 @@ function M.build(cb)
               step.after()
             end
             if verify(M.bin()) then
-              vim.notify("lazy-uranus: engine ready", vim.log.levels.INFO)
+              vim.notify("lazy-uraynus: engine ready", vim.log.levels.INFO)
               return cb and cb(true)
             end
           end
@@ -161,7 +161,7 @@ function M.build(cb)
           if i < #steps then
             run_next()
           else
-            vim.notify("lazy-uranus: " .. step.name .. " failed:\n" .. table.concat(errs, "\n"), vim.log.levels.ERROR)
+            vim.notify("lazy-uraynus: " .. step.name .. " failed:\n" .. table.concat(errs, "\n"), vim.log.levels.ERROR)
             return cb and cb(false)
           end
         end)
@@ -193,7 +193,7 @@ function M.install_kernel()
     local py = vim.fn.exepath("python3") ~= "" and "python3" or "python"
     cmd = { py, "-m", "pip", "install", "--user", "ipykernel" }
   end
-  vim.notify("lazy-uranus: " .. table.concat(cmd, " "), vim.log.levels.INFO)
+  vim.notify("lazy-uraynus: " .. table.concat(cmd, " "), vim.log.levels.INFO)
   local ok, snacks = pcall(require, "snacks")
   if ok and snacks.terminal then
     snacks.terminal.open(cmd, { interactive = false, win = { position = "bottom", height = 0.3 } })

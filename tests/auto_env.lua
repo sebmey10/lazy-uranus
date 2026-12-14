@@ -1,5 +1,5 @@
 -- Zero-setup kernels: ipykernel installed into a bare project venv, `uv sync` for a uv
--- project, lazy-uranus' own environment when there is no Python kernel at all, GPU
+-- project, lazy-uraynus' own environment when there is no Python kernel at all, GPU
 -- awareness, and the kernel's whole process group going away on close.
 -- Needs `uv` and network access (it installs ipykernel from PyPI).
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
@@ -28,9 +28,9 @@ vim.env.CONDA_PREFIX = nil
 vim.env.JUPYTER_PATH = nil
 vim.env.TF_FORCE_GPU_ALLOW_GROWTH = nil
 
-vim.cmd("runtime plugin/uranus.lua")
-require("uranus").setup({})
-local nb = require("uranus.notebook")
+vim.cmd("runtime plugin/uraynus.lua")
+require("uraynus").setup({})
+local nb = require("uraynus.notebook")
 
 local failures = 0
 local function check(cond, msg)
@@ -96,8 +96,8 @@ sh({ "uv", "lock", "-q" }, uvp)
 out = run_in(uvp .. "/notebooks", "c", "import sys; print(sys.prefix)")
 check(out:find(uvp .. "/.venv", 1, true) ~= nil, "uv project synced and its venv runs the kernel")
 
--- 4. No Python kernel anywhere: lazy-uranus' own environment, ready for data work.
-local kernels = vim.fn.systemlist({ require("uranus.install").bin(), "--kernels" })
+-- 4. No Python kernel anywhere: lazy-uraynus' own environment, ready for data work.
+local kernels = vim.fn.systemlist({ require("uraynus.install").bin(), "--kernels" })
 local has_python = false
 for _, l in ipairs(kernels) do
   has_python = has_python or l:find("python") ~= nil
@@ -108,7 +108,7 @@ else
   local plain = tmp .. "/plain"
   vim.fn.mkdir(plain, "p")
   out = run_in(plain, "d", "import sys, numpy, matplotlib.pyplot as plt; print(sys.prefix); plt.plot([1, 3, 2]); plt.show()")
-  check(out:find(tmp .. "/data/lazy-uranus/python", 1, true) ~= nil, "own environment created and used (numpy available)")
+  check(out:find(tmp .. "/data/lazy-uraynus/python", 1, true) ~= nil, "own environment created and used (numpy available)")
   check(out:find(".png", 1, true) ~= nil, "matplotlib plot shows inline with no setup")
 end
 

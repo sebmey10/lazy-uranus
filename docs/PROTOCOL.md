@@ -1,6 +1,6 @@
 # Engine ↔ Neovim protocol
 
-The Rust engine (`bin/uranus`) is started by `lua/uranus/rpc.lua` with `jobstart` and
+The Rust engine (`bin/uraynus`) is started by `lua/uraynus/rpc.lua` with `jobstart` and
 talks **JSON lines** on stdin/stdout: one JSON object per line, UTF-8, no framing.
 Closing stdin (or SIGTERM/SIGHUP) makes the engine shut every kernel down and exit.
 
@@ -45,8 +45,8 @@ Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 | `log` | `level`, `message` |
 
 `rendered.lines` is a list of virtual lines; each line is a list of `[text, hl_group]`
-chunks. Dynamic groups: `UranusAnsi_rrggbb` (truecolor ANSI) and
-`UranusPx_<fg>_<bg>` (image quadrant blocks; each colour is `rrggbb`, or `none` for the
+chunks. Dynamic groups: `UraynusAnsi_rrggbb` (truecolor ANSI) and
+`UraynusPx_<fg>_<bg>` (image quadrant blocks; each colour is `rrggbb`, or `none` for the
 editor's own background); the Lua side defines them on first use (`ui.ensure_hl`).
 
 `rendered.error` is null or `{count, line, message}`: the 1-based line that failed in the
@@ -58,8 +58,8 @@ the one it would start), or null.
 `log` event with the failing command's output. `gpu` is a label such as
 `NVIDIA GeForce RTX 4070 (12 GB)`, or null.
 
-The binary also answers `uranus --kernels` (what discovery finds from the current
-directory) and `uranus --gpu` (the detected GPU, or `none`).
+The binary also answers `uraynus --kernels` (what discovery finds from the current
+directory) and `uraynus --gpu` (the detected GPU, or `none`).
 
 ## Timing rules
 

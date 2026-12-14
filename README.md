@@ -1,4 +1,4 @@
-# 🪐 lazy-uranus
+# 🪐 lazy-uraynus
 
 **Jupyter notebooks in LazyVim. Open any `.ipynb`, run cells, see outputs inline, save. It just works.**
 
@@ -86,7 +86,7 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
 - **GPU aware**: an NVIDIA GPU (or Apple silicon) is detected and shown in the status
   line. TensorFlow and JAX take GPU memory as they need it instead of grabbing it all,
   and `!uv pip install torch` in a cell picks the build that matches your GPU.
-- **New notebooks**: use `<leader>jN` or `:Uranus new`.
+- **New notebooks**: use `<leader>jN` or `:Uraynus new`.
 - **Plays well with others**: if the file changes on disk (git checkout, Jupyter in a
   browser) the notebook reloads, or warns you if you have unsaved edits. Sessions
   (persistence.nvim) restore notebooks.
@@ -105,11 +105,11 @@ ZeroMQ, without needing a Jupyter server or a Python bridge. Neovim stays fast w
 
 ## Install (LazyVim / lazy.nvim)
 
-Create `~/.config/nvim/lua/plugins/uranus.lua`:
+Create `~/.config/nvim/lua/plugins/uraynus.lua`:
 
 ```lua
 return {
-  { "sebmey10/lazy-uranus" },
+  { "sebmey10/lazy-uraynus" },
 }
 ```
 
@@ -119,7 +119,7 @@ lualine and a `<leader>j` group to which-key.
 
 Then open a notebook: `nvim analysis.ipynb`.
 
-> Run `:checkhealth uranus` if anything looks off.
+> Run `:checkhealth uraynus` if anything looks off.
 
 ## How the kernel is chosen
 
@@ -131,7 +131,7 @@ For a Python notebook, the first run picks, in this order:
 2. **A uv project with no venv yet** (`pyproject.toml` + `uv.lock`): `uv sync` creates
    the venv, then step 1.
 3. **Any installed Python kernel** (kernelspecs, or a `python3` on PATH with ipykernel).
-4. **Its own environment** in `~/.local/share/lazy-uranus/python`, created once with
+4. **Its own environment** in `~/.local/share/lazy-uraynus/python`, created once with
    ipykernel, numpy, pandas and matplotlib.
 
 These one-time steps show a notification, and the cell runs as soon as they finish.
@@ -173,7 +173,7 @@ These are buffer-local in notebooks, under `<leader>j` by default, and mirror Ju
 
 ## Commands
 
-`:Uranus <sub>` supports tab completion: `new [path]`, `run`, `run-all`, `run-above`,
+`:Uraynus <sub>` supports tab completion: `new [path]`, `run`, `run-all`, `run-above`,
 `run-below`, `interrupt`, `restart`, `restart-run-all`, `kernel`, `clear`, `output`,
 `inspect`, `export [path]`, `install-kernel`, `build`, `health`.
 
@@ -201,7 +201,7 @@ Defaults are shown below. Pass any of them in `opts`:
 
 ```lua
 {
-  "sebmey10/lazy-uranus",
+  "sebmey10/lazy-uraynus",
   opts = {
     keys = true,               -- default keymaps in notebook buffers
     prefix = "<leader>j",
@@ -224,25 +224,25 @@ Defaults are shown below. Pass any of them in `opts`:
     auto_install = true,       -- fetch/build the engine if missing
     auto_kernel = true,        -- set up a Python kernel by itself (see "How the kernel is chosen")
     shutdown_on_close = true,  -- stop the kernel when the buffer is deleted
-    binary = nil,              -- custom path to the `uranus` engine
+    binary = nil,              -- custom path to the `uraynus` engine
   },
 }
 ```
 
-Every highlight group is `default`-linked, so you can restyle with `UranusOutput`, `UranusError`,
-`UranusStderr`, `UranusPromptIn`, `UranusPromptRunning`, `UranusPromptDone`,
-`UranusPromptError`, `UranusRule`, `UranusBorder`, `UranusMarkdown`, `UranusMdH1`…`UranusMdH6`,
-`UranusMdBold`, `UranusMdItalic`, `UranusMdCode`, `UranusMdLink`, `UranusMdQuote`,
-`UranusCellBorder`, `UranusCellBorderActive` (box outlines), `UranusStrip`, `UranusStripRun`,
-`UranusStripStop` (the button column), `UranusCursorLine`, `UranusCellAction`,
-`UranusCellActionDelete`, `UranusMdH1Bg`…`UranusMdH3Bg`, `UranusMdTable`, `UranusCell`, `UranusCellActive` (Neovim 0.9 panels), `UranusButton`, `UranusButtonRun`, `UranusButtonStop`, `UranusToolbar`.
+Every highlight group is `default`-linked, so you can restyle with `UraynusOutput`, `UraynusError`,
+`UraynusStderr`, `UraynusPromptIn`, `UraynusPromptRunning`, `UraynusPromptDone`,
+`UraynusPromptError`, `UraynusRule`, `UraynusBorder`, `UraynusMarkdown`, `UraynusMdH1`…`UraynusMdH6`,
+`UraynusMdBold`, `UraynusMdItalic`, `UraynusMdCode`, `UraynusMdLink`, `UraynusMdQuote`,
+`UraynusCellBorder`, `UraynusCellBorderActive` (box outlines), `UraynusStrip`, `UraynusStripRun`,
+`UraynusStripStop` (the button column), `UraynusCursorLine`, `UraynusCellAction`,
+`UraynusCellActionDelete`, `UraynusMdH1Bg`…`UraynusMdH3Bg`, `UraynusMdTable`, `UraynusCell`, `UraynusCellActive` (Neovim 0.9 panels), `UraynusButton`, `UraynusButtonRun`, `UraynusButtonStop`, `UraynusToolbar`.
 
-Statusline component: `require("uranus").status()`.
+Statusline component: `require("uraynus").status()`.
 
 ## Architecture
 
 ```
-Neovim (Lua)                          uranus (Rust, tokio)                 kernels
+Neovim (Lua)                          uraynus (Rust, tokio)                 kernels
 ────────────                          ────────────────────                 ───────
 BufReadCmd *.ipynb ── open ────────▶  nbformat load (lossless)
 buffer + extmarks  ◀─ lines/cells ──  percent-format conversion
@@ -257,26 +257,26 @@ BufWriteCmd ── save ───────────────▶  atomic
   follow extmarks, so outputs stay with their cell when you move or edit it.
 - `src/render.rs`: converts outputs into highlighted virtual lines (ANSI colours, `\r`
   overwrite, truncation, image extraction).
-- `lua/uranus/`: buffer handling, rendering, actions, install, and health.
+- `lua/uraynus/`: buffer handling, rendering, actions, install, and health.
 
 ## Troubleshooting
 
 - **"No Jupyter kernel found"**: with `auto_kernel = false`, install `ipykernel` in your
-  project venv or run `:Uranus install-kernel`. If the automatic setup failed, the error
-  says which command failed and why (often no network). `:checkhealth uranus` and
-  `uranus --kernels` show what was found.
+  project venv or run `:Uraynus install-kernel`. If the automatic setup failed, the error
+  says which command failed and why (often no network). `:checkhealth uraynus` and
+  `uraynus --kernels` show what was found.
 - **Wrong Python / packages missing**: a `.venv` next to (or above) the notebook is
   used automatically; create one there (`uv venv`, `uv sync`) and restart the kernel,
   or pick one with `<leader>jk`.
 - **GPU not shown**: the plugin asks `nvidia-smi`; if that isn't on your PATH, the GPU
-  still works, it just isn't shown. `uranus --gpu` prints what was detected.
+  still works, it just isn't shown. `uraynus --gpu` prints what was detected.
 - **Plots look blocky**: that's the fallback for terminals without the kitty graphics
   protocol. Use kitty, ghostty or wezterm for real images, or `<leader>jo` to open the
   plot in your viewer. Block graphics need `termguicolors` (on in LazyVim).
 - **plotly shows a placeholder**: interactive charts open in the browser with
   `<leader>jo`. For an inline static picture, use `fig.show("png")` or set
   `plotly.io.renderers.default = "png"` (needs `kaleido`).
-- **Engine missing / outdated**: run `:Lazy build lazy-uranus` (or `:Uranus build`).
+- **Engine missing / outdated**: run `:Lazy build lazy-uraynus` (or `:Uraynus build`).
 - **ipywidgets** render as their text fallback. Interactive widgets need a browser.
 
 ## Development

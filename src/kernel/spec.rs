@@ -270,13 +270,13 @@ pub fn discover(cwd: &Path) -> Vec<KernelSpec> {
         }
     }
 
-    // Last resort: the environment lazy-uranus prepared itself (see env.rs).
+    // Last resort: the environment lazy-uraynus prepared itself (see env.rs).
     let managed = super::env::managed_dir();
     if let Some(py) = prefix_python(&managed)
         && has_ipykernel(&py)
     {
         push(
-            python_spec("lazy-uranus", "Python (lazy-uranus)", &py, "managed"),
+            python_spec("lazy-uraynus", "Python (lazy-uraynus)", &py, "managed"),
             &mut specs,
             &mut order,
         );

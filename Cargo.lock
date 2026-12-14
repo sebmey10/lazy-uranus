@@ -513,7 +513,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lazy-uranus"
+name = "lazy-uraynus"
 version = "0.1.0"
 dependencies = [
  "anyhow",

@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && echo '== lazy-uranus: docs/STATUS.md ==' && head -n 40 docs/STATUS.md && echo && echo '== recent commits ==' && git log --oneline -5 2>/dev/null; true"
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && echo '== lazy-uraynus: docs/STATUS.md ==' && head -n 40 docs/STATUS.md && echo && echo '== recent commits ==' && git log --oneline -5 2>/dev/null; true"
           }
         ]
       }
