@@ -56,9 +56,9 @@ end
 
 -- ─────────────────────────── other servers ───────────────────────────
 
--- What the Python language server answers for the same word (lsp.lua reports it), so the
--- same name isn't listed twice.
-local others = { key = nil, labels = {}, pending = 0, on_done = nil }
+-- What the Python language server answers for the same word (lsp.lua lets us listen), so
+-- the same name isn't listed twice.
+local others = { key = nil, labels = {}, pending = {}, on_done = nil }
 
 --- Text before the word being typed: stays the same while the word grows.
 local function word_key(buf, position, line)
@@ -72,10 +72,19 @@ function M.listen(buf, params, callback)
   local text = api.nvim_buf_get_lines(buf, position.line, position.line + 1, false)[1] or ""
   local key = word_key(buf, position, text:sub(1, vim.str_byteindex(text, "utf-16", position.character, false)))
   if others.key ~= key then
-    others = { key = key, labels = {}, pending = 0 }
+    others = { key = key, labels = {}, pending = {} }
   end
   local mine = others
-  mine.pending = mine.pending + 1
+  local function reply(err, result)
+    if mine.pending[reply] then
+      mine.pending[reply] = nil
+      callback(err, result)
+      if mine.on_done and not next(mine.pending) then
+        mine.on_done()
+      end
+    end
+  end
+  mine.pending[reply] = true
   return function(err, result)
     for _, item in ipairs(result and (result.items or result) or {}) do
       -- a description is the module of an automatic import: another thing with that name
@@ -83,11 +92,14 @@ function M.listen(buf, params, callback)
         mine.labels[item.label:match("^[^%(%s]+") or item.label] = true
       end
     end
-    mine.pending = mine.pending - 1
-    callback(err, result)
-    if mine.pending == 0 and mine.on_done then
-      mine.on_done()
-    end
+    reply(err, result)
+  end
+end
+
+--- Answer for the other server: it has nothing to add, and can take seconds to say so.
+local function skip_others()
+  for reply in pairs(vim.tbl_extend("force", {}, others.pending)) do
+    reply(nil, { isIncomplete = false, items = {} })
   end
 end
 
@@ -111,7 +123,9 @@ local last_answer = {} -- the kernel's answer for the word being typed
 local function ask_kernel(st, before, key, cb)
   local typed = before.line:match("[%w_\128-\255]*$")
   if last_answer.key == key and vim.startswith(typed, last_answer.typed) and vim.uv.now() - last_answer.at < 5000 then
-    return cb(last_answer.reply)
+    return vim.schedule(function()
+      cb(last_answer.reply)
+    end)
   end
   if asking then
     next_question = function()
@@ -172,17 +186,18 @@ local function complete(params, reply)
       return reply({ isIncomplete = true, items = {} })
     end
     local typed = vim.tbl_get(found, "metadata", "_jupyter_types_experimental") or {}
-    local always, new = {}, {}
+    local always, new, in_string = {}, {}, false
     for i, text in ipairs(found.matches) do
       local info = typed[i] or {}
       local show = relevance(info.type, before.line)
       if show then
         local start = math.max(0, (info.start or found.cursor_start) - before.line_start)
         local start_byte = vim.str_byteindex(before.line, "utf-32", start, false)
-        local attribute = before.line:sub(start_byte, start_byte) == "."
+        local lead = before.line:sub(start_byte, start_byte)
+        in_string = in_string or lead == '"' or lead == "'"
         table.insert(show == "always" and always or new, {
           label = text,
-          kind = kinds[info.type] or attribute and Kind.Property or Kind.Variable,
+          kind = kinds[info.type] or lead == "." and Kind.Property or Kind.Variable,
           sortText = "0" .. text, -- few and specific: before what the language server lists
           data = show == "new" and before.line:sub(1, start_byte):match("[%w_%.\128-\255]*$") .. text or nil,
           textEdit = {
@@ -203,9 +218,13 @@ local function complete(params, reply)
       end
       reply({ isIncomplete = false, items = vim.list_extend(always, new) })
     end
-    -- (a menu waits for all servers anyway, so waiting for the other one costs nothing)
-    if #new > 0 and others.key == key and others.pending > 0 then
-      others.on_done = finish
+    if others.key ~= key or not next(others.pending) then
+      finish()
+    elseif in_string then
+      skip_others() -- keys and files in a string: the kernel has them all
+      finish()
+    elseif #new > 0 then
+      others.on_done = finish -- a menu waits for every server anyway
     else
       finish()
     end
@@ -289,7 +308,7 @@ function M.hover(buf, position, documented, cb)
       table.insert(facts, (it.Type:match("^DataFrame$") and "rows " or "length ") .. it.Length)
     end
     local dtype = found[".dtype"] and found[".dtype"]["String form"]
-    if dtype then
+    if dtype and not dtype:match("^<") then -- (`<property object …>` in pandas)
       table.insert(facts, (dtype:gsub("^torch%.", "")))
       local device = it.Type ~= "ndarray" and found[".device"] and found[".device"]["String form"]
       if device then
@@ -321,8 +340,10 @@ local function resolve(item, reply)
   end
   rpc.request("inspect", { nb = st.nb, code = item.data, cursor_pos = vim.str_utfindex(item.data, "utf-32") }, function(_, res)
     local info = res and res.found and parse_inspect(res.text) or {}
-    item.detail = info.Signature or info["Init signature"] or info["String form"] and clip(info["String form"], 12)
-    item.documentation = info.Docstring and { kind = "plaintext", value = clip(info.Docstring, 30) }
+    local signature = info.Signature or info["Init signature"]
+    item.detail = signature or info["String form"] and clip(info["String form"], 12)
+    -- a value's docstring is only its class's
+    item.documentation = signature and info.Docstring and { kind = "plaintext", value = clip(info.Docstring, 30) } or nil
     reply(item)
   end)
 end
