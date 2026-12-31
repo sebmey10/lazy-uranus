@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use state::{App, Out, Shared, State};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -46,18 +47,35 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        Some("--folders") => {
+            println!(
+                "Python environment made by the plugin\t{}",
+                env::managed_dir().display()
+            );
+            println!("pictures and HTML output\t{}", output_dir().display());
+            if let Some(dir) = recovery::dir() {
+                println!("copies of unsaved changes\t{}", dir.display());
+            }
+        }
         _ => serve().await,
     }
     Ok(())
 }
 
+/// Pictures, HTML and long texts from cells, for viewers outside Neovim.
+fn output_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lazy-uraynus")
+        .join("outputs")
+}
+
 async fn serve() {
     let (out, out_rx) = Out::new();
     let writer = tokio::spawn(write_lines(out.clone(), out_rx));
-    let image_dir = dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("lazy-uraynus")
-        .join("outputs");
+    let image_dir = output_dir();
+    // what cells print is nobody else's business; a failure shows when something is written
+    let _ = recovery::make_private_dir(&image_dir);
     let render = render::Opts {
         max_lines: 40,
         image_dir,

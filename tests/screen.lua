@@ -338,6 +338,18 @@ do
   c.stop()
 end
 
+-- ───────────── characters of two columns ─────────────
+do
+  local c = child.new({ columns = 60 })
+  -- the "b" leaves one column free at the end of the row
+  c.open({ { "a = 1" }, { "b" .. ("数据"):rep(20) }, { "b" .. ("数据"):rep(13) .. "据" }, { "b" .. ("数据"):rep(40) } })
+  boxes_closed(c, "the edge is there on rows of wide characters")
+  c.lua("vim.api.nvim_buf_set_lines(buf, nb.layout(buf)[2].row, nb.layout(buf)[2].row + 1, false, { '# %% " .. ("数据"):rep(30) .. "' })")
+  c.settle()
+  boxes_closed(c, "a title is cut to fit")
+  c.stop()
+end
+
 -- ───────────── the toolbar fits ─────────────
 do
   local c = child.new({ columns = 120 })

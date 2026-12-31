@@ -115,18 +115,20 @@ local function check_display()
   end
 end
 
-local function check_folders()
+local function check_folders(bin)
   vim.health.start("Folders")
-  for _, folder in ipairs({
-    { "engine", require("uraynus.install").root() },
-    { "Python environment made by the plugin", vim.fs.dirname(vim.fn.stdpath("data")) },
-    { "pictures and HTML output", vim.fs.dirname(vim.fn.stdpath("cache")) },
-  }) do
-    local what, dir = folder[1], folder[2]
-    if vim.uv.fs_access(vim.uv.fs_stat(dir) and dir or vim.fs.dirname(dir), "W") then
+  local folders = { "engine\t" .. require("uraynus.install").root() }
+  vim.list_extend(folders, vim.split(bin and output({ bin, "--folders" }) or "", "\n", { trimempty = true }))
+  for _, folder in ipairs(folders) do
+    local what, dir = folder:match("^(.-)\t(.+)$")
+    local there = dir -- or the folder it will be made in
+    while not vim.uv.fs_stat(there) and there ~= vim.fs.dirname(there) do
+      there = vim.fs.dirname(there)
+    end
+    if vim.uv.fs_access(there, "W") then
       ok(("%s: %s"):format(what, dir))
     else
-      err(("%s: no permission to write in %s"):format(what, dir), { "Give your user write access to it" })
+      err(("%s: no permission to write in %s"):format(what, there), { "Give your user write access to it" })
     end
   end
 end
@@ -162,7 +164,7 @@ function M.check()
     check_kernel(bin)
   end
   check_display()
-  check_folders()
+  check_folders(bin)
   check_other_plugins()
 end
 

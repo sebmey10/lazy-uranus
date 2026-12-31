@@ -144,6 +144,21 @@ c = open()
 c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = '/nonexistent/uraynus' require('uraynus.config').options.auto_install = false")
 try_all(c, "the engine is missing")
 c.stop()
+
+-- ───────────── :checkhealth ─────────────
+do
+  c = open()
+  c.lua("vim.cmd('checkhealth uraynus')")
+  local report
+  vim.wait(20000, function()
+    report = table.concat(c.api("buf_get_lines", 0, 0, -1, false), "\n")
+    return report:find("Other notebook plugins ~\n[^\n]+") ~= nil
+  end, 100)
+  check(report:find("pictures and HTML output: [^\n]*lazy%-uraynus") ~= nil, "health names the folders the engine writes to")
+  check(not report:find("ERROR"), "health finds no error here")
+  c.stop()
+end
+
 -- ───────────── a config from before the plugin was renamed ─────────────
 do
   c = child.new({ setup = [[

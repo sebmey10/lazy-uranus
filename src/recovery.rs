@@ -307,7 +307,7 @@ fn file_name(notebook: &Path, n: u32) -> String {
     format!("{stem}-{}{nth}.ipynb", &hash[..12])
 }
 
-fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut b = fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]

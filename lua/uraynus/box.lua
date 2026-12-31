@@ -5,6 +5,7 @@
 -- text area.
 local api = vim.api
 local config = require("uraynus.config")
+local vtext = require("uraynus.vtext")
 local cells = require("uraynus.cells")
 local output = require("uraynus.output")
 
@@ -85,32 +86,6 @@ function M.label(view, c)
   return out
 end
 
-function M.width_of(chunks)
-  local w = 0
-  for _, chunk in ipairs(chunks) do
-    w = w + api.nvim_strwidth(chunk[1])
-  end
-  return w
-end
-
---- Cut chunks to at most `width` columns.
-function M.cut(chunks, width)
-  if M.width_of(chunks) <= width then
-    return chunks
-  end
-  local out, room = {}, width - 1
-  for _, chunk in ipairs(chunks) do
-    local w = api.nvim_strwidth(chunk[1])
-    if w > room then
-      out[#out + 1] = { vim.fn.strcharpart(chunk[1], 0, math.max(room, 0)) .. (width > 0 and "…" or ""), chunk[2] }
-      break
-    end
-    out[#out + 1] = chunk
-    room = room - w
-  end
-  return out
-end
-
 local ACTIONS = {
   { name = "above", long = "↑ Run above", short = "↑" },
   { name = "below", long = "↓ Run below", short = "↓" },
@@ -163,7 +138,7 @@ end
 --- "Run above / Run below / Delete" on the selected cell's `# %%` row.
 function M.actions(view, c)
   local wanted = c == view.cell and config.cell_actions
-  local taken = c.kind == "code" and M.width_of(M.label(view, c)) + 3 or 0
+  local taken = c.kind == "code" and vtext.width(M.label(view, c)) + 3 or 0
   return buttons(view, c, wanted and ACTIONS or {}, taken)
 end
 

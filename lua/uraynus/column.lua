@@ -46,7 +46,7 @@ local function box_part(view, st, row, virtnum)
   elseif not c or c.kind ~= "code" then
     return BLANK
   end
-  if row == c.row and not virtual then
+  if row == c.row and virtnum == 0 then
     return format(box.top_left(view, c))
   elseif row == view:separator(c) then
     return virtual and BLANK or format(box.bottom_left(view, c))

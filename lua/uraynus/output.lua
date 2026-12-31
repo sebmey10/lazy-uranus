@@ -1,49 +1,30 @@
 -- A cell's output as virtual lines: wrapped to the window, or folded to one line.
 local ui = require("uraynus.ui")
 local config = require("uraynus.config")
+local vtext = require("uraynus.vtext")
 local images = require("uraynus.images")
 
 local M = {}
 
 local GUTTER = 6 -- as wide as the box's left column (column.lua), so output lines up with code
 
-local function width_of(text)
-  return vim.api.nvim_strwidth(text)
-end
-
 --- Split one line of {text, hl} chunks into lines of at most `width` columns.
 local function wrap(line, width)
-  local total = 0
-  for _, chunk in ipairs(line) do
-    total = total + width_of(chunk[1])
-  end
-  if total <= width then
+  if vtext.width(line) <= width then
     return { line }
   end
   local out, cur, used = {}, {}, 0
   for _, chunk in ipairs(line) do
     local text, hl = chunk[1], chunk[2]
     while text ~= "" do
-      local room = width - used
-      if width_of(text) <= room then
-        cur[#cur + 1] = { text, hl }
-        used = used + width_of(text)
-        break
-      end
-      -- as many characters as fit (wide ones take two columns)
-      local n = 0
-      local head = vim.fn.strcharpart(text, 0, room)
-      while width_of(head) > room do
-        n = n + 1
-        head = vim.fn.strcharpart(text, 0, room - n)
-      end
-      if head == "" and used == 0 then
-        head = vim.fn.strcharpart(text, 0, 1)
-      end
+      local head, rest = vtext.split(text, width - used, used == 0 and 1 or 0) -- never stand still
       cur[#cur + 1] = { head, hl }
-      text = text:sub(#head + 1)
-      out[#out + 1] = cur
-      cur, used = {}, 0
+      used = used + vim.api.nvim_strwidth(head)
+      text = rest
+      if rest ~= "" then
+        out[#out + 1] = cur
+        cur, used = {}, 0
+      end
     end
   end
   if #cur > 0 then

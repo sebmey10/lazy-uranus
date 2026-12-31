@@ -124,8 +124,6 @@ function M.setup_highlights()
     UraynusError = "UraynusPromptError",
     UraynusDim = "UraynusFaint",
     UraynusImage = "Special",
-    UraynusRule = "UraynusCellBorder",
-    UraynusAnsiBold = "Bold",
   }) do
     set(name, { link = link })
   end

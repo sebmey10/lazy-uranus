@@ -115,7 +115,8 @@ doesn't start and one that dies all end in `dead`, with a `message` that explain
 `gpu` is a label such as `NVIDIA GeForce RTX 4070 (12 GB)`, or null.
 
 The binary also answers `uraynus --kernels` (what discovery finds from the current
-directory) and `uraynus --gpu` (the detected GPU, or `none`).
+directory), `uraynus --gpu` (the detected GPU, or `none`)
+and `uraynus --folders` (what it writes where, separated by a tab).
 
 ## Running cells
 

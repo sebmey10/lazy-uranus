@@ -226,7 +226,8 @@ local function download(progress)
     uv.fs_unlink(part)
     return false, err, "Check your connection"
   end
-  if sha256(part) ~= sum:match("^%x+") then
+  local have = sha256(part)
+  if not have or have ~= sum:match("^%x+") then
     uv.fs_unlink(part)
     return false, "the downloaded file is damaged (wrong checksum)"
   end
