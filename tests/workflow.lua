@@ -367,13 +367,16 @@ local server = vim.env.JUPYTER_SERVER or vim.fn.exepath("jupyter-server")
 if server == "" then
   print("skip the Jupyter server (no jupyter-server)")
 else
-  local token, port = "s3cret", math.random(20000, 40000)
+  local token, socket = "s3cret", assert(vim.uv.new_tcp())
+  socket:bind("127.0.0.1", 0)
+  local port = socket:getsockname().port -- a free one
+  socket:close()
   local job = vim.fn.jobstart({ server, "--port=" .. port, "--no-browser", "--allow-root" }, {
-    env = { JUPYTER_TOKEN = token, PATH = vim.fs.dirname(server) .. ":" .. vim.env.PATH },
+    env = { JUPYTER_TOKEN = token, PATH = vim.fs.dirname(server) .. (vim.fn.has("win32") == 1 and ";" or ":") .. vim.env.PATH },
     cwd = vim.fn.fnamemodify(vim.fn.tempname(), ":h"),
   })
   local url = ("http://127.0.0.1:%d"):format(port)
-  vim.wait(30000, function()
+  vim.wait(60000, function()
     vim.fn.system({ "curl", "-sf", "--noproxy", "127.0.0.1", url .. "/api" })
     return vim.v.shell_error == 0
   end, 200)
