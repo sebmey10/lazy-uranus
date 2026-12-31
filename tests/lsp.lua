@@ -61,6 +61,10 @@ for _, case in ipairs({
   { "strings", { 's = """', "%magic", "!ls", '"""', "'%s?' # ok?" }, { 's = """', "%magic", "!ls", '"""', "'%s?' # ok?" } },
   { "a string with quotes and escapes", { [[a = 'it\'s (' + "#"]], "!ls" }, { [[a = 'it\'s (' + "#"]], "None" } },
   { "continued line", { "x = 1 \\", "  % 2" }, { "x = 1 \\", "  % 2" } },
+  { "a subscript with a string", { 'd["k"] = !pwd', "s = 'a=%d'" }, { 'd["k"] = get_ipython()', "s = 'a=%d'" } },
+  { "%time with a loop", { "%time for i in x: f(i)" }, { "None" } },
+  { "an indented cell", { "  %matplotlib inline" }, { "None" } },
+  { "automatic calls", { "/f 1 2", ",g a b" }, { "None", "None" } },
   { "not equal", { "a != b", "a %= 2" }, { "a != b", "a %= 2" } },
 }) do
   local seen = mask(case[2])

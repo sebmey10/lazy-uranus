@@ -23,6 +23,12 @@ do
   keywords[word] = true
 end
 
+--- Statements that can't follow `if 1:` on one line.
+local compound = {}
+for word in ("for while with if try def class async match @"):gmatch("%S+") do
+  compound[word] = true
+end
+
 --- Follow one line of Python. `open` is what earlier lines left open: a triple quote,
 --- a number of brackets, a trailing backslash.
 ---@return integer code_end byte length of the line without its comment and trailing blanks
@@ -142,14 +148,20 @@ function M.mask(lines, cells, formatter)
           at_top = false
         else
           at_top = false
-          local target = line:match("^%s*[%a_][%w_%s,.%[%]]*=%s*%f[!%%]")
-          if code:match("^%%time%s+%S") and not formatter then
+          -- `files = !ls`, also `d["files"] = !ls`
+          local plain = line:gsub("%b[]", function(index)
+            return ("i"):rep(#index)
+          end)
+          local target = plain:match("^%s*[%a_][%w_%s,.]*=%s*%f[!%%]")
+          local timed = code:match("^%%time%s+(%S+)")
+          if timed and not compound[timed] and not formatter then
             hide(row, indent .. "if 1: " .. code:sub(7) .. "  ") -- same width as "%time "
-          elseif code:match("^[%%!?]") then
-            hide(row, indent .. "None  ")
+          elseif code:match("^[%%!?,;/]") then
+            -- IPython takes the indentation off a cell that starts with it
+            hide(row, (statement and indent or "") .. "None  ", not statement)
             in_magic = code:sub(-1) == "\\"
           elseif target then
-            hide(row, target .. "get_ipython()  ")
+            hide(row, line:sub(1, #target) .. "get_ipython()  ")
             in_magic = code:sub(-1) == "\\"
           else
             local code_end = scan(line, open)
