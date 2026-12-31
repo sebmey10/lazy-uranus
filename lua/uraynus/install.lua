@@ -190,6 +190,15 @@ local function curl(args)
   return nil, vim.trim(res.stderr):match("curl: %(%d+%) ([^\n]+)") or vim.trim(res.stderr)
 end
 
+--- SHA-256 of a file (vim.fn.sha256 can't read binary data before Neovim 0.12).
+local function sha256(path)
+  local cmd = is_win and { "certutil", "-hashfile", path, "SHA256" }
+    or vim.fn.executable("sha256sum") == 1 and { "sha256sum", path }
+    or { "shasum", "-a", "256", path }
+  local res = run(cmd, { text = true })
+  return res.code == 0 and res.stdout:match("%f[%x]" .. ("%x"):rep(64) .. "%f[%X]") or nil
+end
+
 --- Download the prebuilt engine and put it in place once its checksum is right.
 ---@return boolean ok, string? reason, string? fix
 local function download(progress)
@@ -217,10 +226,7 @@ local function download(progress)
     uv.fs_unlink(part)
     return false, err, "Check your connection"
   end
-  local f = assert(io.open(part, "rb"))
-  local sha = vim.fn.sha256(f:read("*a"))
-  f:close()
-  if sha ~= sum:match("^%x+") then
+  if sha256(part) ~= sum:match("^%x+") then
     uv.fs_unlink(part)
     return false, "the downloaded file is damaged (wrong checksum)"
   end

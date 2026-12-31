@@ -46,11 +46,18 @@ for _, name in ipairs({ "pyright", "basedpyright", "ruff", "ty", "pyrefly", "pyl
   python_servers[name] = true
 end
 
+local function uri_of(buf)
+  return vim.lsp.util.make_text_document_params(buf).uri
+end
+
 ---@return integer? buf the notebook a request or notification is about
-local function notebook_of(params)
+function M.notebook_of(params)
   local uri = vim.tbl_get(params or {}, "textDocument", "uri")
-  local buf = uri and vim.endswith(uri, ".ipynb") and vim.uri_to_bufnr(uri)
-  return buf and cells_of(buf) and buf or nil
+  for buf in pairs(uri and require("uraynus.notebook").bufs or {}) do
+    if uri_of(buf) == uri then
+      return buf
+    end
+  end
 end
 
 local function is_import(text)
@@ -131,7 +138,7 @@ local function wrap(client)
   local notify, request = rpc.notify, rpc.request
 
   function rpc.notify(method, params)
-    local buf = notebook_of(params)
+    local buf = M.notebook_of(params)
     local mask = buf and masked(buf)
     if mask and method == "textDocument/didOpen" then
       params = vim.deepcopy(params)
@@ -146,7 +153,7 @@ local function wrap(client)
   end
 
   function rpc.request(method, params, callback, ...)
-    local buf = notebook_of(params)
+    local buf = M.notebook_of(params)
     if buf and format_methods[method] then
       -- e.g. vim.lsp.buf.format(): the server would format the masked text
       vim.schedule(function()
@@ -236,7 +243,7 @@ local function on_attach(buf, client)
       wrap(client)
       -- it was opened with the plain text just before
       client:notify("textDocument/didChange", {
-        textDocument = { uri = vim.uri_from_bufnr(buf), version = vim.lsp.util.buf_versions[buf] },
+        textDocument = { uri = uri_of(buf), version = vim.lsp.util.buf_versions[buf] },
         contentChanges = {},
       })
     end

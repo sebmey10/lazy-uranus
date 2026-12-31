@@ -33,7 +33,7 @@ local function type_line(text)
 end
 local function request(name, method, position)
   local client = vim.lsp.get_clients({ name = name, bufnr = buf })[1]
-  local res = client:request_sync(method, { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = position }, 5000, buf)
+  local res = client:request_sync(method, { textDocument = vim.lsp.util.make_text_document_params(buf), position = position }, 5000, buf)
   return res and res.result
 end
 --- Labels offered behind `text`, and what the line becomes with the first that fits.
@@ -151,7 +151,7 @@ else
     vim.wait(40000, function()
       local position = type_line(line)
       vim.wait(300)
-      local params = { textDocument = { uri = vim.uri_from_bufnr(buf) }, position = position }
+      local params = { textDocument = vim.lsp.util.make_text_document_params(buf), position = position }
       local res = vim.lsp.buf_request_sync(buf, "textDocument/completion", params, 10000) or {}
       seen = {}
       for id, r in pairs(res) do

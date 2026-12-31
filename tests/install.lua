@@ -56,6 +56,10 @@ write(copy .. "/lua/uraynus/install.lua", read(root .. "/lua/uraynus/install.lua
 local version = real.version()
 local engine = read(root .. "/target/release/" .. exe)
 
+write(copy .. "/engine", engine)
+local sha = vim.fn.system(is_win and { "certutil", "-hashfile", copy .. "/engine", "SHA256" } or { vim.fn.executable("sha256sum") == 1 and "sha256sum" or "shasum", vim.fn.executable("sha256sum") == 1 and "-b" or "-a256", copy .. "/engine" })
+sha = sha:match(("%x"):rep(64))
+
 local function fresh()
   return dofile(copy .. "/lua/uraynus/install.lua")
 end
@@ -106,8 +110,10 @@ local function install(url)
   return res, m, said
 end
 if not is_win then
-  for _, name in ipairs({ "curl", "git", "sh", "sleep", "cp", "mkdir", "cat" }) do
-    uv.fs_symlink(vim.fn.exepath(name), tools .. "/" .. name)
+  for _, name in ipairs({ "curl", "git", "sh", "sleep", "cp", "mkdir", "cat", "sha256sum", "shasum" }) do
+    if vim.fn.exepath(name) ~= "" then
+      uv.fs_symlink(vim.fn.exepath(name), tools .. "/" .. name)
+    end
   end
   vim.env.PATH = tools
   vim.env.CARGO_HOME = copy .. "/no-cargo"
@@ -126,7 +132,7 @@ if asset then
 
     -- 3. A download that isn't what was published is thrown away.
     files[asset] = engine:sub(1, 1000)
-    files[asset .. ".sha256"] = vim.fn.sha256(engine) .. "  " .. asset .. "\n"
+    files[asset .. ".sha256"] = sha .. "  " .. asset .. "\n"
     res, m = install()
     check(res.message:find("wrong checksum", 1, true) ~= nil and m.bin() == nil, "damaged download is refused")
     check(#vim.fn.readdir(copy .. "/bin") == 0, "and leaves nothing behind")
@@ -134,7 +140,7 @@ if asset then
 
   -- 4. A good one is used, also when two notebooks ask at the same time.
   files[asset] = engine
-  files[asset .. ".sha256"] = vim.fn.sha256(engine) .. "  " .. asset .. "\n"
+  files[asset .. ".sha256"] = sha .. "  " .. asset .. "\n"
   local m = fresh()
   m.release_url = function(v)
     return ("http://127.0.0.1:%d/v%s/"):format(port, v)

@@ -145,7 +145,7 @@ else
   local function request(name, method, row, col, extra)
     local client = vim.lsp.get_clients({ name = name, bufnr = buf })[1]
     local params = vim.tbl_extend("force", {
-      textDocument = { uri = vim.uri_from_bufnr(buf) },
+      textDocument = vim.lsp.util.make_text_document_params(buf),
       position = { line = row, character = col },
     }, extra or {})
     local res = client:request_sync(method, params, 10000, buf)

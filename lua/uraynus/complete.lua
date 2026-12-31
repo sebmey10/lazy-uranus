@@ -164,7 +164,7 @@ local function relevance(kind, line)
 end
 
 local function complete(params, reply)
-  local buf, position = vim.uri_to_bufnr(params.textDocument.uri), params.position
+  local buf, position = require("uraynus.lsp").notebook_of(params), params.position
   local cell, st = ready_cell(buf, position.line)
   if not cell then
     return reply({ isIncomplete = true, items = {} })
@@ -370,7 +370,7 @@ local function server()
     ["textDocument/completion"] = complete,
     ["completionItem/resolve"] = resolve,
     ["textDocument/hover"] = function(params, reply)
-      M.hover(vim.uri_to_bufnr(params.textDocument.uri), params.position, false, function(text)
+      M.hover(require("uraynus.lsp").notebook_of(params), params.position, false, function(text)
         reply(text and { contents = { kind = "markdown", value = text } })
       end)
     end,
