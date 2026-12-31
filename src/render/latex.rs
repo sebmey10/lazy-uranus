@@ -311,11 +311,19 @@ impl Parser {
             }
             "overset" | "stackrel" => {
                 let (above, base) = (self.argument(), self.argument());
-                out.push(Node::Script(Box::new(Node::Sum(flat(&base))), None, Some(above)));
+                out.push(Node::Script(
+                    Box::new(Node::Sum(flat(&base))),
+                    None,
+                    Some(above),
+                ));
             }
             "underset" => {
                 let (below, base) = (self.argument(), self.argument());
-                out.push(Node::Script(Box::new(Node::Sum(flat(&base))), Some(below), None));
+                out.push(Node::Script(
+                    Box::new(Node::Sum(flat(&base))),
+                    Some(below),
+                    None,
+                ));
             }
             "underbrace" | "overbrace" => {
                 let inner = self.argument();
@@ -488,7 +496,11 @@ fn write(node: &Node, out: &mut String) {
         Node::Function(t) => out.push_str(&format!("{SPACE}{t}{THIN}")),
         Node::Group(inner) => inner.iter().for_each(|n| write(n, out)),
         Node::Fraction(over, under) => {
-            out.push_str(&format!("{}/{}", grouped(&flat(over)), grouped(&flat(under))));
+            out.push_str(&format!(
+                "{}/{}",
+                grouped(&flat(over)),
+                grouped(&flat(under))
+            ));
         }
         Node::Root(degree, inner) => {
             out.push_str(&format!("{degree}√{}", grouped(&flat(inner))));
@@ -504,7 +516,10 @@ fn write(node: &Node, out: &mut String) {
         Node::Script(base, below, above) => {
             let mut text = String::new();
             write(base, &mut text);
-            let after = text.chars().next_back().filter(|c| [SPACE, THIN].contains(c));
+            let after = text
+                .chars()
+                .next_back()
+                .filter(|c| [SPACE, THIN].contains(c));
             out.push_str(text.trim_end_matches([SPACE, THIN]));
             if let Some(below) = below {
                 out.push_str(&script(&tight(below), '_', SUBSCRIPTS));
@@ -678,7 +693,13 @@ fn tall(node: &Node) -> Option<Block> {
                 .map(|r| r.iter().map(|c| flat(c)).collect())
                 .collect();
             let columns = cells.iter().map(Vec::len).max()?;
-            let width = |c: usize| cells.iter().filter_map(|r| r.get(c)).map(|s| s.width()).max();
+            let width = |c: usize| {
+                cells
+                    .iter()
+                    .filter_map(|r| r.get(c))
+                    .map(|s| s.width())
+                    .max()
+            };
             let widths: Vec<usize> = (0..columns).map(|c| width(c).unwrap_or(0)).collect();
             let line = |row: &Vec<String>| {
                 let cell = |c: usize| {
@@ -714,8 +735,16 @@ fn fenced(open: &str, inner: Block, close: &str) -> Block {
         };
         (0..height).map(|i| part(i).to_string()).collect()
     };
-    let gap = if height > 1 && !open.is_empty() { " " } else { "" };
-    let end = if height > 1 && !close.is_empty() { " " } else { "" };
+    let gap = if height > 1 && !open.is_empty() {
+        " "
+    } else {
+        ""
+    };
+    let end = if height > 1 && !close.is_empty() {
+        " "
+    } else {
+        ""
+    };
     let lines = inner.lines.iter().zip(side(open)).zip(side(close));
     Block {
         lines: lines
@@ -850,7 +879,10 @@ mod tests {
             ),
             (r"\log p \; \text{if} \ x", "log p if x"),
             (r"-\log(p)+\log\alpha", "- log(p)+ log α"),
-            (r"d_{model}, W_{out}^{(1)}, x^{2/3}", "d_model, Wₒᵤₜ⁽¹⁾, x^(2/3)"),
+            (
+                r"d_{model}, W_{out}^{(1)}, x^{2/3}",
+                "d_model, Wₒᵤₜ⁽¹⁾, x^(2/3)",
+            ),
             (r"P(x \mid y) = 50\%", "P(x | y) = 50%"),
             (r"\", ""),
             ("{", ""),

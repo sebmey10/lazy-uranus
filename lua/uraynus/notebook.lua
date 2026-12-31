@@ -15,6 +15,7 @@ local M = {}
 ---@field state? "queued"|"running"|"done"|"error"|"aborted"|"idle"
 ---@field count? integer
 ---@field rendered? {lines: table, images: table, files: table, truncated: integer, error?: table}
+---@field next? table the output to show soon in place of `rendered`
 ---@field started? number
 ---@field elapsed? number seconds
 ---@field ran? string source the output belongs to

@@ -336,9 +336,7 @@ fn draw(data: &Value, metadata: &Value, o: &Opts) -> Display {
         text::ansi_lines(s.trim_end_matches('\n'), OUTPUT)
     } else if let Some(tex) = source("text/latex") {
         let math = latex::display(&tex);
-        math.into_iter()
-            .map(|l| vec![(l, OUTPUT.into())])
-            .collect()
+        math.into_iter().map(|l| vec![(l, OUTPUT.into())]).collect()
     } else if let Some(v) = json_data(data) {
         text::ansi_lines(&pretty_json(v, 0, o.width), OUTPUT)
     } else if let Some(s) = plain {
@@ -447,7 +445,11 @@ fn picture(r: &mut Rendered, bytes: &[u8], mime: &str, metadata: &Value, o: &Opt
     };
     let shown = recolored.unwrap_or(img);
     // a sharper picture ("retina") says how large it is meant to be
-    let meant = |side: &str| metadata["image/png"][side].as_f64().or(metadata[side].as_f64());
+    let meant = |side: &str| {
+        metadata["image/png"][side]
+            .as_f64()
+            .or(metadata[side].as_f64())
+    };
     let (w, h) = (shown.width() as f64, shown.height() as f64);
     let scale = match (meant("width"), meant("height")) {
         (Some(width), _) if width >= 1.0 => width / w,
@@ -518,10 +520,7 @@ pub fn for_terminal(p: &Value) -> Option<Value> {
         };
         return Some(json!({"strips": sixel::encode(&img, w, h, bg, &cut)}));
     }
-    let canvas = (
-        size(&p["canvas"][0])? as u32,
-        size(&p["canvas"][1])? as u32,
-    );
+    let canvas = (size(&p["canvas"][0])? as u32, size(&p["canvas"][1])? as u32);
     let png = image::encode_png(&image::on_canvas(&img, w, h, canvas))?;
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     Some(json!({ "png": data }))
@@ -529,7 +528,9 @@ pub fn for_terminal(p: &Value) -> Option<Value> {
 
 /// Maths of a text cell, as lines to show: one, unless it stands on its own.
 pub fn maths(source: &str) -> Value {
-    let alone = ["$$", "\\[", "\\begin"].iter().any(|s| source.starts_with(s));
+    let alone = ["$$", "\\[", "\\begin"]
+        .iter()
+        .any(|s| source.starts_with(s));
     match alone {
         true => json!(latex::display(source)),
         false => json!([latex::inline(source)]),

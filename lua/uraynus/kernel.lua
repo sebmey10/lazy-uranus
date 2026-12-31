@@ -54,6 +54,24 @@ local function start_clock()
   end
 end
 
+--- An output that was cleared stays a moment: most often the next one follows at once (a plot
+--- that is drawn again and again), and what is below would jump up and down.
+local function show_output(buf, id, cs, rendered)
+  local empty = #rendered.lines == 0 and #rendered.images == 0
+  cs.next = nil
+  if empty and cs.rendered and cs.state == "running" then
+    cs.next = rendered
+    vim.defer_fn(function()
+      if cs.next == rendered then
+        cs.rendered, cs.next = rendered, nil
+        view.touch(buf, cells.by_id(buf, id))
+      end
+    end, 400)
+  else
+    cs.rendered = rendered
+  end
+end
+
 rpc.handlers.cell = function(p)
   local buf, st = notebook().by_path(p.nb)
   if not st then
@@ -82,7 +100,7 @@ rpc.handlers.cell = function(p)
     cs.count = p.count
   end
   if p.rendered then
-    cs.rendered = p.rendered
+    show_output(buf, p.cell, cs, p.rendered)
   end
   if finished then
     vim.bo[buf].modified = true -- new outputs are unsaved changes

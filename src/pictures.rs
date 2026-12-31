@@ -138,10 +138,7 @@ mod tests {
             b"<svg/>"
         );
         assert!(from_data_uri("image/png;base64").is_err());
-        assert_eq!(
-            from_bundle(&json!({"image/png": "aG\nk="})).unwrap(),
-            b"hi"
-        );
+        assert_eq!(from_bundle(&json!({"image/png": "aG\nk="})).unwrap(), b"hi");
         let dir = std::env::temp_dir().join(format!("uraynus-read-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a b.png"), "x").unwrap();
