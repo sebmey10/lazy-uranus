@@ -37,6 +37,7 @@ local M = {}
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
 ---@field room table<uraynus.Cell, integer> virtual lines a running cell had before
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
+---@field fold_end table<uraynus.Cell, integer> how far that fold reaches, from the cell's last line
 ---@field visual boolean text is being selected
 ---@field pictures table<uraynus.Cell, table<any, uraynus.Picture>> the pictures in its virtual lines
 ---@field below table<uraynus.Cell, integer> virtual lines of markdown under a text cell's last line
@@ -159,7 +160,10 @@ function View:draw_right(c, row)
   for from = 1, size, width do
     local to = from + width - 1
     if to > size or not taken(to) then
-      edge(vim.fn.virtcol2col(self.win, lnum, from) - 1, math.min(size - from + 1, width))
+      -- at the row's last character: at its first one, Neovim loses the edge with 'linebreak'
+      -- when only the line numbers are drawn again
+      local used = math.min(size - from + 1, width)
+      edge(vim.fn.virtcol2col(self.win, lnum, from + used - 1) - 1, used)
     end
   end
 end
@@ -369,7 +373,7 @@ function View:update(c)
       folded, last = self:fold(c)
     end)
   end
-  self.folded[c] = folded
+  self.folded[c], self.fold_end[c] = folded, last and last - c.last
   local row, above = self:separator(c) or c.last, false
   if folded and last >= row and last + 1 < api.nvim_buf_line_count(self.buf) then
     row, above = last + 1, true -- lines in a closed fold can't have virtual lines
@@ -753,6 +757,7 @@ function M.attach(win)
     parts = {},
     room = {},
     folded = {},
+    fold_end = {},
     pictures = {},
     below = {},
     lines_drawn = 0,
@@ -792,6 +797,24 @@ function M.reset_all()
   end
 end
 
+--- Was a fold opened or closed over the end of a cell? Then its lines have another place.
+--- Neovim tells it about the current window only.
+local function check_folds(v, top, bottom)
+  local layout = state(v.buf).layout
+  local _, first = cells.drawn_at(state(v.buf), top)
+  for i = math.max(first, 1), #layout do
+    local c = layout[i]
+    if c.start > bottom then
+      break
+    end
+    local folded, last = v:fold(c)
+    if folded ~= v.folded[c] or folded and last - c.last ~= v.fold_end[c] then
+      v.drawn[c] = nil
+      M.schedule(v.buf)
+    end
+  end
+end
+
 local function on_win(_, win, buf, top, bottom)
   local v = M.views[win]
   if not state(buf) then
@@ -814,19 +837,15 @@ local function on_win(_, win, buf, top, bottom)
   v.drawing, v.top, v.bottom_row, v.lines_drawn, v.drew_top = true, top, bottom, 0, false
   v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
   if win == api.nvim_get_current_win() then
-    -- was a fold opened or closed over the end of a cell?
-    local st = state(buf)
-    local _, first = cells.drawn_at(st, top)
-    for i = math.max(first, 1), #st.layout do
-      local c = st.layout[i]
-      if c.start > bottom then
-        break
+    check_folds(v, top, bottom)
+  else
+    vim.schedule(function()
+      if M.views[win] == v and state(buf) and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+        api.nvim_win_call(win, function()
+          check_folds(v, top, bottom)
+        end)
       end
-      if v:fold(c) ~= v.folded[c] then
-        v.drawn[c] = nil
-        M.schedule(buf)
-      end
-    end
+    end)
   end
   return true
 end
