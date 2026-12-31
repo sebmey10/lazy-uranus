@@ -73,16 +73,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v7
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+      - uses: actions/setup-python@v7 # after Homebrew, which has a Python too
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: .github/workflows/ci.yml
       - run: python -m pip install ipykernel ipywidgets tqdm matplotlib pandas jupyter-server basedpyright ruff
-      - uses: rhysd/action-setup-vim@v1
-        with:
-          neovim: true
-          version: ${{ matrix.nvim }}
+      - run: python -c "import matplotlib.pyplot, pandas" # takes up to a minute the first time
       - uses: astral-sh/setup-uv@v10.4.2
       - run: cargo build --release --locked
       # the engine doesn't care which Neovim it works for
