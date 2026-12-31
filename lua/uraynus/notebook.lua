@@ -240,7 +240,11 @@ local function fill(buf, res)
   local undolevels = vim.bo[buf].undolevels
   vim.bo[buf].undolevels = -1
   vim.bo[buf].modifiable = true
+  local marks = vim.fn.getmarklist(buf) -- and the last cursor position: they are about the text to come
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  for _, m in ipairs(marks) do
+    vim.fn.setpos(m.mark, m.pos)
+  end
   vim.bo[buf].undolevels = undolevels
   vim.bo[buf].modified = false
   for _, c in ipairs(res.cells) do

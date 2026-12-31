@@ -127,4 +127,22 @@ do
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
+
+-- opened in a new session: Neovim knows marks and the last position in it before the text is
+-- there, and snacks.nvim takes a file with long lines (a plot) for one without highlighting
+do
+  local c = child.new({ setup = [[
+    vim.cmd("filetype on")
+    vim.filetype.add({ pattern = { [".*"] = function() return "bigfile" end } })
+    vim.api.nvim_create_autocmd("BufReadPre", { command = [=[call setpos("'\"", [0, 5, 2, 0]) | call setpos("'a", [0, 4, 1, 0])]=] })
+    vim.api.nvim_create_autocmd("BufReadPost", { command = [=[normal! g`"]=] })
+    _G.types = {}
+    vim.api.nvim_create_autocmd("FileType", { callback = function(ev) table.insert(types, ev.match) end })
+  ]] })
+  c.open({ { "a = 1" }, { "b = 2\nccc = 3" } })
+  check(vim.deep_equal(c.lua("return vim.fn.getpos([['\"]])"), { 0, 5, 2, 0 }), "the last position is where it was")
+  check(c.lua("return vim.fn.line([['a]])") == 4, "and so are marks")
+  check(c.lua("return table.concat(types, ' ')") == "python", "a notebook is never a big file: " .. c.lua("return table.concat(types, ' ')"))
+  c.stop()
+end
 finish()
