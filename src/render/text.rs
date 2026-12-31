@@ -35,21 +35,22 @@ impl<'a> Iterator for Tokens<'a> {
                 return Some(Token::Text(&text[..end]));
             };
             if let Some(csi) = rest.strip_prefix('[') {
-                let Some(end) = csi.find(|c: char| ('\u{40}'..='\u{7e}').contains(&c)) else {
-                    self.0 = "";
-                    return None;
-                };
-                self.0 = &csi[end + 1..];
-                return Some(Token::Csi(&csi[..end], csi.as_bytes()[end] as char));
-            }
-            if rest.starts_with([']', 'P', '_', '^', 'X']) {
-                // a string, up to BEL or ESC \
-                let end = rest.find(['\x07', '\x1b']).unwrap_or(rest.len());
+                let end = csi.find(|c: char| !(' '..='?').contains(&c));
+                let end = end.unwrap_or(csi.len());
+                self.0 = &csi[end..];
+                if let Some(code) = self.0.chars().next().filter(|c| ('@'..='~').contains(c)) {
+                    self.0 = &self.0[1..];
+                    return Some(Token::Csi(&csi[..end], code));
+                }
+            } else if rest.starts_with([']', 'P', '_', '^', 'X']) {
+                // a string, up to BEL or ESC \. Without one it isn't: losing the rest of an
+                // output because of a stray character would be worse than showing too much
+                let end = rest.find(['\x07', '\x1b', '\n']).unwrap_or(rest.len());
                 let tail = &rest[end..];
                 self.0 = tail
                     .strip_prefix("\x1b\\")
                     .or(tail.strip_prefix('\x07'))
-                    .unwrap_or(tail);
+                    .unwrap_or(&rest[1..]);
             } else {
                 // two characters, or three like "\x1b(B"
                 let start = rest.trim_start_matches(|c| (' '..='/').contains(&c));
@@ -240,6 +241,20 @@ fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
             | '\u{2028}'..='\u{2029}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Source text (markdown, HTML, LaTeX) without characters that can't be drawn.
+pub fn clean_source(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\t' => out.push_str("    "),
+            '\n' => out.push('\n'),
+            c if invisible(c) => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Add `s` as it looks at column `col`: tabs become spaces, control characters go.
@@ -596,6 +611,10 @@ mod tests {
         assert_eq!(plain("a\0b\x07c\u{202e}d\u{200b}e"), "abcde");
         assert_eq!(plain("tail   \nx  "), "tail\nx");
         assert_eq!(plain("cut\x1b["), "cut");
+        // broken codes don't swallow what follows
+        assert_eq!(plain("a\x1b[3\nhello"), "a\nhello");
+        assert_eq!(plain("a\x1b] text\nb"), "a text\nb");
+        assert_eq!(plain("a\x1b\nb\x1bé\x1b"), "a\nbé");
         assert_eq!(plain("你\tx"), "你      x");
         // a visible blank stays
         assert_eq!(plain("\x1b[41m  \x1b[0m"), "  ");

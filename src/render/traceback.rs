@@ -1,7 +1,7 @@
 //! Short tracebacks: the message first, then the lines the user wrote. Also makes
 //! warnings and exception groups on stderr readable.
 
-use super::text::{Row, ansi_lines, dim, line_text, plain, thousands};
+use super::text::{Row, ansi_lines, dim, ellipsize, line_text, plain, thousands};
 use super::{DIM, ErrorAt, Line, OUTPUT};
 use serde_json::Value;
 
@@ -10,7 +10,16 @@ const ERROR_TITLE: &str = "UraynusErrorTitle";
 const WARNING: &str = "UraynusWarning";
 
 /// The lines of an "error" output, and where in the notebook the cell failed.
-pub fn error_lines(out: &Value) -> (Vec<Line>, Option<ErrorAt>) {
+pub fn error_lines(out: &Value, width: usize) -> (Vec<Line>, Option<ErrorAt>) {
+    let (mut lines, at) = lines_and_place(out);
+    // the code is a reminder of where it was: one row will do
+    for line in lines.iter_mut().filter(|l| l.len() == 2 && l[0].1 == DIM) {
+        *line = ellipsize(line, width);
+    }
+    (lines, at)
+}
+
+fn lines_and_place(out: &Value) -> (Vec<Line>, Option<ErrorAt>) {
     let ename = out["ename"].as_str().unwrap_or("Error");
     let evalue = out["evalue"].as_str().unwrap_or("");
     let tb: Vec<&str> = out["traceback"]
@@ -394,7 +403,10 @@ mod tests {
     use serde_json::json;
 
     fn error(ename: &str, evalue: &str, tb: &[&str]) -> (Vec<String>, Option<ErrorAt>) {
-        let (lines, at) = error_lines(&json!({"ename": ename, "evalue": evalue, "traceback": tb}));
+        let (lines, at) = error_lines(
+            &json!({"ename": ename, "evalue": evalue, "traceback": tb}),
+            60,
+        );
         (lines.iter().map(line_text).collect(), at)
     }
 

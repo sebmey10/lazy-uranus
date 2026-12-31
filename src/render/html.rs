@@ -666,7 +666,7 @@ fn entity(name: &str) -> Option<char> {
             Some(hex) => u32::from_str_radix(hex, 16).ok()?,
             None => n.parse().ok()?,
         };
-        return char::from_u32(code);
+        return char::from_u32(code).filter(|c| !c.is_control());
     }
     Some(match name {
         "amp" => '&',

@@ -78,8 +78,9 @@ if has_mpl then
   check(px ~= nil, "plot is drawn with colored blocks when the terminal has no image support")
   if px then
     nb.render(buf)
-    local hl = api.nvim_get_hl(0, { name = px })
-    check(hl.fg ~= nil, "block highlight has a colour (" .. px .. ")")
+    local fg, bg = unpack(require("uraynus.ui").resolve_hl(px))
+    local colour = api.nvim_get_hl(0, { name = fg }).fg or api.nvim_get_hl(0, { name = bg }).bg
+    check(colour ~= nil, "block highlight has a colour (" .. px .. ")")
   end
 else
   print("skip plot checks (matplotlib not installed)")

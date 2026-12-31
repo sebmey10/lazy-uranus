@@ -176,7 +176,7 @@ pub fn render(outputs: &[Value], o: &Opts) -> Rendered {
             "stream" => text.extend(stream(out, o)),
             "error" => {
                 r.push_text(&mut text, o);
-                let (lines, at) = traceback::error_lines(out);
+                let (lines, at) = traceback::error_lines(out, o.width);
                 r.push_text(&mut lines.into_iter().map(Row::Line).collect(), o);
                 r.error = at;
             }
@@ -282,6 +282,7 @@ fn display(data: &Value, metadata: &Value, o: &Opts) -> Display {
 /// Pick the best of the forms an object offers.
 fn draw(data: &Value, metadata: &Value, o: &Opts) -> Display {
     let get = |mime: &str| data.get(mime).map(data_text);
+    let source = |mime: &str| get(mime).map(|s| text::clean_source(&s));
     let mut r = Rendered::default();
     for mime in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
         if let Some(s) = get(mime) {
@@ -324,15 +325,15 @@ fn draw(data: &Value, metadata: &Value, o: &Opts) -> Display {
         let is_table = html.contains("class=\"dataframe\"")
             && !plain_says.is_some_and(|s| s.starts_with("Empty DataFrame"));
         if plain_says.is_none() || is_table {
-            draw_html(&mut r, &html, metadata, o);
+            draw_html(&mut r, &text::clean_source(&html), metadata, o);
             return Display::Blocks(r);
         }
     }
-    let lines = if let Some(md) = get("text/markdown") {
+    let lines = if let Some(md) = source("text/markdown") {
         markdown::lines(&md, o.width)
     } else if let Some(s) = plain_says {
         text::ansi_lines(s.trim_end_matches('\n'), OUTPUT)
-    } else if let Some(tex) = get("text/latex") {
+    } else if let Some(tex) = source("text/latex") {
         let math = latex::to_unicode(&tex);
         math.lines()
             .map(|l| vec![(l.into(), OUTPUT.into())])
@@ -364,9 +365,21 @@ fn json_data(data: &Value) -> Option<&Value> {
         .map(|(_, v)| v)
 }
 
+fn short_json(v: &Value) -> String {
+    let join = |items: Vec<String>| items.join(", ");
+    match v {
+        Value::Array(a) => format!("[{}]", join(a.iter().map(short_json).collect())),
+        Value::Object(o) => {
+            let entry = |(k, v): (&String, &Value)| format!("{}: {}", json!(k), short_json(v));
+            format!("{{{}}}", join(o.iter().map(entry).collect()))
+        }
+        _ => v.to_string(),
+    }
+}
+
 /// Indented, but what fits on a line stays on one: a list of numbers isn't a column.
 fn pretty_json(v: &Value, indent: usize, width: usize) -> String {
-    let short = v.to_string();
+    let short = short_json(v);
     if indent + short.len() <= width.min(80) {
         return short;
     }
@@ -588,7 +601,7 @@ mod tests {
             (json!({"text/plain": "<M>", "text/markdown": "**b**"}), "b"),
             (
                 json!({"text/plain": "<J>", "application/json": {"a": [1, 2]}}),
-                r#"{"a":[1,2]}"#,
+                r#"{"a": [1, 2]}"#,
             ),
             (
                 json!({"text/plain": "bar", "application/vnd.jupyter.widget-view+json": {}}),
@@ -663,6 +676,116 @@ mod tests {
         std::fs::remove_dir_all(&o.image_dir).unwrap();
     }
 
+    /// The engine must never go down because of an output.
+    #[test]
+    fn nothing_panics() {
+        const PIECES: &[&str] = &[
+            "\x1b[",
+            "\x1b]",
+            "\x1b",
+            "31",
+            ";",
+            "m",
+            "A",
+            "K",
+            "9999999999",
+            "\r",
+            "\n",
+            "\x08",
+            "\t",
+            "é",
+            "日",
+            "👩\u{200d}💻",
+            "\u{301}",
+            "\0",
+            " ",
+            "x",
+            "<",
+            ">",
+            "</",
+            "table",
+            "tr",
+            "td",
+            " colspan=",
+            "'",
+            "\"",
+            "=",
+            "style",
+            "{",
+            "}",
+            "#",
+            "&",
+            "&#x",
+            "p",
+            "pre",
+            "!--",
+            "\\frac",
+            "\\",
+            "^",
+            "_",
+            "$",
+            "$$",
+            "[",
+            "](",
+            ")",
+            "*",
+            "**",
+            "`",
+            "```",
+            "|",
+            "|--|",
+            "- ",
+            "1. ",
+            ":",
+            "-",
+            "---> 5",
+            "Cell In[",
+            "], line ",
+            "File ",
+            "Traceback (most recent call last)",
+            "Error: ",
+            "Warning: ",
+            "/a.py:3: ",
+            "  + Exception Group Traceback",
+            "  | ",
+            "...",
+        ];
+        let o = Opts {
+            max_lines: 10,
+            width: 20,
+            ..opts("fuzz")
+        };
+        let mut seed = 1u64;
+        let mut random = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..3000 {
+            let text: String = (0..random(60))
+                .map(|_| PIECES[random(PIECES.len())])
+                .collect();
+            let outs = [
+                print("stdout", &text),
+                print("stderr", &text),
+                json!({"output_type": "error", "ename": "E", "evalue": text, "traceback": [text, text]}),
+                display_data(json!({"text/plain": "<x>", "text/markdown": text})),
+                display_data(json!({"text/plain": "<x>", "text/latex": text})),
+                display_data(json!({"text/plain": "<x>", "text/html": text})),
+                display_data(json!({"image/svg+xml": text, "image/png": text})),
+            ];
+            for line in render(&outs, &o).lines {
+                assert!(
+                    line.iter().all(|c| !c.0.contains(char::is_control)),
+                    "{text:?}"
+                );
+            }
+            everything(&outs, &o);
+        }
+        std::fs::remove_dir_all(&o.image_dir).unwrap();
+    }
+
     #[test]
     fn options_change_one_by_one() {
         let mut o = Opts::default();
@@ -680,7 +803,7 @@ mod tests {
         let v = json!({"betas": [0.9, 0.95], "ids": (0..40).collect::<Vec<_>>()});
         let text = pretty_json(&v, 0, 100);
         assert!(
-            text.starts_with("{\n  \"betas\": [0.9,0.95],\n  \"ids\": [\n    0,\n"),
+            text.starts_with("{\n  \"betas\": [0.9, 0.95],\n  \"ids\": [\n    0,\n"),
             "{text}"
         );
     }

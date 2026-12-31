@@ -96,3 +96,24 @@ date, decision, why, what it rules out.
     (`require("uraynus")`), command (`:Uraynus`), engine binary (`uraynus`), highlight
     groups (`Uraynus*`) and help file all follow. The managed Python env moves to
     `<data dir>/lazy-uraynus`, so it is rebuilt once on first use.
+28. **DataFrames are drawn from their HTML, not their text** (2026-12): the text form is
+    wrapped at 80 columns with `\` line ends, the HTML has the real cells. Tables have one
+    thin rule, numbers right, text left; what doesn't fit is left out of the middle, columns
+    after long text has been shortened. Objects whose HTML is only decoration (scikit-learn,
+    rich) keep their text form.
+29. **Stream text is stored as the terminal would show it** (`render/screen.rs`). When the
+    cursor isn't at the end, the codes that put it back stay as a suffix, so the next chunk
+    needs only the last lines. Replaces the `\r`-only collapse, which mixed up coloured and
+    nested bars.
+30. **Only the first and last ~140 lines of a long stream are looked at** on every render;
+    display outputs are rendered once and remembered. A cell that prints 20 MB costs about
+    5 ms per update.
+31. **Charts are recoloured by un-mixing white paper into transparency**, for real pictures
+    and for blocks alike (extends 24). Rectangles full of ink are pictures (imshow, heat
+    maps, digits) and keep their colours: inverting data would be a lie.
+32. **Stopping a cell is not an error**: `KeyboardInterrupt` becomes one quiet line. Warnings
+    lead with their message instead of a path; other stderr text is quiet, since most of it
+    is progress bars and logging.
+33. **Sextants (2×3) are the default blocks**: foot, Ghostty, kitty, WezTerm and Alacritty
+    (≥ 0.13.2) draw them without a font. Octants (2×4) look better but need foot ≥ 1.20 or
+    Ghostty. SVG is drawn by `resvg` (3 MB more in the binary) so that it shows everywhere.
