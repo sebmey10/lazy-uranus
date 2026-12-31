@@ -204,10 +204,11 @@ local function fill(buf, res)
   vim.bo[buf].undolevels = undolevels
   vim.bo[buf].modified = false
   for _, c in ipairs(res.cells) do
+    local busy = c.state == "running" or c.state == "queued"
     st.cells[c.cell] = {
       count = c.count,
       rendered = c.rendered,
-      state = c.count and "done" or nil,
+      state = busy and c.state or c.count and "done" or nil,
       earlier = st.kernel.state == "off", -- made by a kernel that is gone
       folded = res.folds[c.cell] == "output",
     }
@@ -289,7 +290,7 @@ function M.read(buf, path, recover)
     vim.bo[buf].filetype = res.filetype
   end
   vim.bo[buf].readonly = vim.uv.fs_stat(path) ~= nil and not vim.uv.fs_access(path, "W")
-  vim.bo[buf].modified = recover or false
+  vim.bo[buf].modified = recover or require("uraynus.kernel").is_waiting(M.bufs[buf])
   recovery.attach(buf, function()
     return vim.tbl_extend("error", { nb = M.bufs[buf].nb }, text_and_ids(buf))
   end)
