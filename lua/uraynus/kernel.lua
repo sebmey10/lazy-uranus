@@ -286,7 +286,7 @@ function M.select()
       ui.notify("No Jupyter kernels found. Run :Uraynus install-kernel", "WARN")
     end
     specs[#specs + 1] = { display_name = "On a Jupyter server…" }
-    vim.ui.select(specs, { prompt = "Select kernel", format_item = describe(specs) }, function(choice)
+    vim.ui.select(specs, { prompt = "Change kernel", format_item = describe(specs) }, function(choice)
       if not choice or not notebook().bufs[buf] then
         return
       elseif not choice.name then

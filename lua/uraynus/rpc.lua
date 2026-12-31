@@ -17,8 +17,8 @@ M.version = nil
 
 local leaving = false -- Neovim is quitting: don't start another engine
 
-local function notify(msg, level)
-  vim.notify("lazy-uraynus: " .. msg, level, { title = "lazy-uraynus" })
+local function notify(...)
+  require("uraynus.ui").notify(...)
 end
 
 local function handle(msg)
@@ -43,7 +43,7 @@ local function handle_inbox()
     first = first + 1
     local ok, err = xpcall(handle, debug.traceback, msg)
     if not ok then
-      notify(tostring(err), vim.log.levels.ERROR)
+      notify(tostring(err), "ERROR")
     end
   end
 end
@@ -125,15 +125,15 @@ function M.start()
     fail_all()
     vim.schedule(function()
       local how = done.signal ~= 0 and ("signal %d"):format(done.signal) or ("exit code %d"):format(done.code)
-      local msg = "the notebook engine stopped (%s), and the kernels with it. Your text is safe.\n%s"
-      notify(vim.trim(msg:format(how, stderr)), vim.log.levels.ERROR)
+      local msg = "The notebook engine stopped (%s), and the kernels with it. Your text is safe.\n%s"
+      notify(vim.trim(msg:format(how, stderr)), "ERROR")
       if M.handlers._exit then
         M.handlers._exit()
       end
     end)
   end)
   if not ok then
-    notify(("could not start %s: %s"):format(bin, err), vim.log.levels.ERROR)
+    notify(("Could not start the notebook engine (%s): %s"):format(bin, err), "ERROR")
     return false
   end
   this = err --[[@as vim.SystemObj]]
@@ -145,11 +145,11 @@ function M.start()
     if M.version and want and M.version ~= want and not M._warned then
       M._warned = true
       notify(
-        ("engine v%s does not match the plugin (v%s). Run :Uraynus build (or :Lazy build lazy-uraynus)."):format(
+        ("The notebook engine is v%s, the plugin v%s. Run :Uraynus build"):format(
           M.version,
           want
         ),
-        vim.log.levels.WARN
+        "WARN"
       )
     end
   end)

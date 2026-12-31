@@ -2,6 +2,7 @@
 -- when Neovim crashes (swap files know nothing about outputs, so notebooks have none).
 -- Also what happens with a file that can't be opened as a notebook.
 local rpc = require("uraynus.rpc")
+local ui = require("uraynus.ui")
 
 local M = {}
 
@@ -20,10 +21,6 @@ local MAX_WAIT = 5000 -- ms of typing without a pause
 
 ---@type table<integer, uraynus.Recovery>
 local watched = {}
-
-local function notify(msg, level)
-  vim.notify("lazy-uraynus: " .. msg, level or vim.log.levels.WARN)
-end
 
 local function send(buf)
   local w = watched[buf]
@@ -164,7 +161,7 @@ local function ask(buf, nb, found, restore)
     elseif choice == "Discard" then
       rpc.request("discard_recovery", { nb = nb })
     else
-      notify("the unsaved changes are kept; you will be asked again next time", vim.log.levels.INFO)
+      ui.notify("The unsaved changes are kept. You will be asked again next time.")
     end
   end)
 end
@@ -176,15 +173,16 @@ end
 function M.opened(buf, res, restore)
   local name = name_of(buf)
   if res.notice then
-    notify(name .. ": " .. res.notice, vim.log.levels.INFO)
+    ui.notify(name .. ": " .. res.notice)
   end
   if res.in_use and not watched[buf].told then
     watched[buf].told = true -- not again each time the other one saves
-    notify(
+    ui.notify(
       ("%s is also open in another Neovim%s. Saving warns you if the other one saved first."):format(
         name,
         res.in_use > 0 and (" (pid %d)"):format(res.in_use) or ""
-      )
+      ),
+      "WARN"
     )
   end
   if res.recovery then
@@ -219,14 +217,14 @@ function M.open_raw(buf, path, err)
   end)
   -- last, and on its own: an error message inside an autocommand can end the autocommand
   vim.schedule(function()
-    notify(("cannot open %s: %s"):format(vim.fn.fnamemodify(path, ":t"), err), vim.log.levels.ERROR)
+    ui.notify(("Could not open %s: %s"):format(vim.fn.fnamemodify(path, ":t"), err), "ERROR")
   end)
 end
 
 --- Write such a buffer, or any other that holds no notebook, the way Vim writes a text file.
 function M.write_raw(buf, path)
   if vim.b[buf].uraynus_unread then
-    return notify("not written: this buffer doesn't hold the notebook", vim.log.levels.ERROR)
+    return ui.notify("Not written: this buffer doesn't hold the notebook", "ERROR")
   end
   api.nvim_buf_call(buf, function()
     vim.cmd("noautocmd write! " .. vim.fn.fnameescape(path))

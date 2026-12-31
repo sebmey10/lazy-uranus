@@ -142,7 +142,7 @@ function M.reattach(buf)
   st.detached = nil
   cells.set_markers(buf, res.markers)
   if lost > 0 then
-    ui.notify(("The engine died before it had a copy of %d output(s) on screen: run those cells again before you save."):format(lost), "WARN")
+    ui.notify(("The notebook engine stopped before it had a copy of %d output(s) on screen. Run those cells again before you save."):format(lost), "WARN")
   end
   return true
 end

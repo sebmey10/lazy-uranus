@@ -510,11 +510,11 @@ M.commands = {
   { name = "run-above", key = "u", desc = "Run all above", fn = with(M.run, "above") },
   { name = "run-below", key = "e", desc = "Run cell and everything below", fn = with(M.run, "below") },
 
-  { name = "interrupt", key = "i", desc = "Interrupt kernel", fn = kernel.interrupt },
+  { name = "interrupt", key = "i", desc = "Stop the running cell (interrupt)", fn = kernel.interrupt },
   { name = "restart", key = "0", desc = "Restart kernel", fn = with(kernel.restart) },
   { name = "restart-run-all", key = "X", desc = "Restart kernel and run all", fn = with(M.restart_and_run, "all") },
   { name = "restart-run-here", key = "U", desc = "Restart kernel and run up to here", fn = with(M.restart_and_run, "here") },
-  { name = "kernel", key = "k", desc = "Select kernel", fn = with(kernel.select) },
+  { name = "kernel", key = "k", desc = "Change kernel", fn = with(kernel.select) },
   { name = "connect", desc = "Use a kernel on a Jupyter server", fn = function(url) require("uraynus.remote").connect(url) end },
   { name = "disconnect", desc = "Leave the Jupyter server", fn = function() require("uraynus.remote").disconnect() end },
 
