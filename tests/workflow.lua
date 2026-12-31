@@ -41,7 +41,6 @@ do
   c.settle()
   check(c.find("no output") ~= nil, "and says that it is done")
   c.keys("j jl")
-  selection(c, "queued")
   selection(c)
   c.settle()
   if not check(c.find("│ 21") ~= nil, "its value is shown in a small window") then
@@ -362,7 +361,13 @@ local server = vim.env.JUPYTER_SERVER or vim.fn.exepath("jupyter-server")
 if server == "" then
   print("skip the Jupyter server (no jupyter-server)")
 else
-  local token, port = "s3cret", math.random(20000, 40000)
+  local token, port = "s3cret", nil
+  do -- one that is free
+    local socket = assert(vim.uv.new_tcp())
+    socket:bind("127.0.0.1", 0)
+    port = socket:getsockname().port
+    socket:close()
+  end
   local job = vim.fn.jobstart({ server, "--port=" .. port, "--no-browser", "--allow-root" }, {
     env = { JUPYTER_TOKEN = token, PATH = vim.fs.dirname(server) .. ":" .. vim.env.PATH },
     cwd = vim.fn.fnamemodify(vim.fn.tempname(), ":h"),

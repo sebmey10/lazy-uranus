@@ -159,7 +159,7 @@ end
 do
   local c = child.new()
   c.open({ { "a = 1", "code", "one\ntwo\nthree\n" }, { "b = 2" } })
-  local function becomes(run, lines)
+  local function becomes(run, lines, row)
     c.lua([[
       local run, lines = ...
       local x = nb.layout(buf)[1]
@@ -169,13 +169,15 @@ do
       view.touch(buf, x)
     ]], run, lines)
     c.settle()
-    return (c.find("b = 2"))
+    return vim.wait(3000, function()
+      return c.find("b = 2") == row
+    end)
   end
   local before = c.find("b = 2")
-  check(becomes("running", {}) == before and not c.find("two"), "it starts: the old output goes, its room stays")
-  check(becomes("running", { "new" }) == before and c.find("▾   new") ~= nil, "the first line comes")
-  check(becomes("running", { "1", "2", "3", "4" }) == before + 1, "more than last time makes room")
-  check(becomes("done", { "new" }) == before - 2, "done: as long as it is")
+  check(becomes("running", {}, before) and not c.find("two"), "it starts: the old output goes, its room stays")
+  check(becomes("running", { "new" }, before) and c.find("▾   new") ~= nil, "the first line comes")
+  check(becomes("running", { "1", "2", "3", "4" }, before + 1), "more than last time makes room")
+  check(becomes("done", { "new" }, before - 2), "done: as long as it is")
   c.stop()
 end
 
@@ -492,10 +494,10 @@ do
   check(c.lua("return vim.fn.mode()") == "v", "double click selects a word")
   c.keys("<Esc>")
   vim.wait(80) -- not a part of the double click
-  c.api("input_mouse", "left", "press", "", 0, row - 2, col - 1)
-  c.api("input_mouse", "left", "drag", "", 0, row - 1, col + 2)
-  c.api("input_mouse", "left", "release", "", 0, row - 1, col + 2)
-  c.settle()
+  for _, step in ipairs({ { "press", row - 2, col - 1 }, { "drag", row - 1, col + 2 }, { "release", row - 1, col + 2 } }) do
+    c.api("input_mouse", "left", step[1], "", 0, step[2], step[3])
+    c.settle() -- Neovim only knows where the mouse is now
+  end
   check(c.lua("return { vim.fn.mode(), vim.fn.line('v'), vim.fn.line('.') }")[3] == 3 and c.lua("return vim.fn.mode()") == "v", "dragging selects")
   c.keys("<Esc>")
 

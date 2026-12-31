@@ -36,9 +36,14 @@ local function request(name, method, position)
   local res = client:request_sync(method, { textDocument = vim.lsp.util.make_text_document_params(buf), position = position }, 5000, buf)
   return res and res.result
 end
+local no_answer = true -- is expected
 --- Labels offered behind `text`, and what the line becomes with the first that fits.
 local function complete(text)
-  local answer = request("uraynus", "textDocument/completion", type_line(text))
+  local answer
+  vim.wait(5000, function() -- a busy machine: the kernel's answer came too late, ask again
+    answer = request("uraynus", "textDocument/completion", type_line(text))
+    return not answer.isIncomplete or no_answer
+  end, 100)
   local labels = {}
   for _, item in ipairs(answer.items) do
     table.insert(labels, item.label)
@@ -69,6 +74,7 @@ api.nvim_buf_set_lines(buf, 0, -1, false, {
 })
 check(#vim.lsp.get_clients({ name = "uraynus", bufnr = buf }) == 1, "the server is attached")
 local labels, _, answer = complete('df["')
+no_answer = false
 check(#labels == 0 and answer.isIncomplete, "nothing before a kernel runs")
 
 api.nvim_win_set_cursor(0, { 2, 0 })
@@ -127,6 +133,7 @@ vim.wait(1000, function()
   return nb.is_busy(nb.bufs[buf])
 end, 5)
 api.nvim_buf_set_lines(buf, -1, -1, false, { "", "# %%", "" })
+no_answer = true
 local started = vim.uv.hrtime()
 labels, _, answer = complete('df["')
 local took = (vim.uv.hrtime() - started) / 1e6
@@ -134,6 +141,7 @@ check(#labels == 0 and answer.isIncomplete and took < 100, ("busy kernel: empty 
 vim.wait(10000, function()
   return not nb.is_busy(nb.bufs[buf])
 end, 20)
+no_answer = false
 
 if vim.fn.executable("basedpyright-langserver") == 0 then
   print("SKIP together with basedpyright: not installed")

@@ -238,6 +238,7 @@ check(filetype() == "uraynus-variables" and c.find("Variables"), "a smaller scre
 c.keys("q")
 c.keys(" jv")
 check(c.lua("return vim.api.nvim_win_get_config(0).relative") == "editor", "the panel floats when there is little room")
+wait_for("5,000 × 43")
 c.keys("/df<CR><CR>")
 shows("row 1 of 5,000", "<CR> opens a table")
 c.lua("vim.o.columns, vim.o.lines = 60, 16")

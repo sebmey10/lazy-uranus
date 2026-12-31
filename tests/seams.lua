@@ -1,4 +1,4 @@
--- Things that go wrong only where two parts meet: found by tests/stress.lua, kept small here.
+-- Things that go wrong only where two parts meet: found by tests/roundtrip.lua, kept small here.
 -- nvim --headless -u NONE -c "luafile tests/seams.lua"
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 package.path = root .. "/tests/lib/?.lua;" .. package.path

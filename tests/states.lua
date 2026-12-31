@@ -13,6 +13,8 @@ local setup = [[
   vim.ui.open = function() end
   vim.fn.inputsecret = function() return "" end
   vim.fn.input = function() return "" end
+  -- in the messages, but not as an error: Neovim would wait a second after each one
+  vim.notify = function(message) vim.api.nvim_echo({ { message } }, true, {}) end
 ]]
 local cells = {
   { "# Title\n\ntext", "markdown" }, { "x = 1\nprint(x)", "code", "one\n" }, { "import time; time.sleep(0.01)\n1/0" },
