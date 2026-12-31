@@ -132,7 +132,6 @@ do
 
   to(c, 3)
   c.keys(" jr")
-  cell_is(c, 3, "running")
   c.keys(" jo")
   wait(c, "vim.fn.getline('$'):find('tick 3') ~= nil", 8000)
   local early = c.lua("return { vim.fn.line('.'), vim.fn.line('$') }")

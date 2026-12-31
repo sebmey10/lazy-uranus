@@ -125,7 +125,7 @@ function View:label(c)
     end
     if failed then
       add(cs.elapsed and "failed after " .. seconds(cs.elapsed) or "failed", "UraynusPromptError")
-    elseif cs.elapsed and cs.state == "done" then
+    elseif cs.elapsed and cs.state == "done" and not cs.earlier then
       add(seconds(cs.elapsed), "UraynusFaint")
     end
     if cells.is_stale(c, cs) then

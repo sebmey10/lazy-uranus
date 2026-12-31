@@ -214,7 +214,8 @@ end
 local function show_full(float, res)
   float.images, float.files = res.images, res.files
   local at_end = api.nvim_win_get_cursor(float.win)[1] == api.nvim_buf_line_count(float.buf)
-  fill(float.buf, res.lines)
+  local lines = #res.lines > 0 and res.lines or { { { "no output yet", "UraynusFaint" } } }
+  fill(float.buf, lines)
   local cs = (notebook.bufs[float.notebook] or { cells = {} }).cells[float.id] or {}
   local footer = {}
   if #res.images + #res.files > 0 then
@@ -228,7 +229,7 @@ local function show_full(float, res)
     footer_pos = "right",
   })
   if at_end then
-    api.nvim_win_set_cursor(float.win, { #res.lines, 0 })
+    api.nvim_win_set_cursor(float.win, { #lines, 0 })
   end
 end
 
@@ -239,7 +240,9 @@ function M.open(buf, id)
   if not res then
     return
   end
-  if not has_text(res) then
+  local state = notebook.bufs[buf].cells[id].state
+  local running = state == "running" or state == "queued"
+  if not running and not has_text(res) then
     if #res.images + #res.files > 0 then
       return open_attachments(res, "Output")
     end
@@ -249,7 +252,8 @@ function M.open(buf, id)
   close(peek)
   local float = { buf = scratch("uraynus_output"), notebook = buf, id = id, images = {}, files = {} }
   local width = math.max(math.floor(vim.o.columns * 0.85), math.min(40, vim.o.columns - 4))
-  local height = math.max(math.min(#res.lines, math.floor(vim.o.lines * 0.8)), 3)
+  local most = math.floor(vim.o.lines * 0.8)
+  local height = running and most or math.max(math.min(#res.lines, most), 3)
   float.win = open_window(float.buf, true, {
     relative = "editor",
     width = width,
@@ -259,7 +263,6 @@ function M.open(buf, id)
     title = " Output ",
   })
   full = float
-  local running = notebook.bufs[buf].cells[id].state == "running"
   if not running then
     -- a cursor on the last line follows: start at the top instead
     api.nvim_buf_set_lines(float.buf, 0, -1, false, { "", "" })
