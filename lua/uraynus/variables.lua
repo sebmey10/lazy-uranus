@@ -108,7 +108,7 @@ end
 
 local function draw()
   local p = panel
-  if not p or not api.nvim_win_is_valid(p.win) then
+  if not p or not notebook.bufs[p.nb] or not api.nvim_win_is_valid(p.win) then
     return
   end
   local width = api.nvim_win_get_width(p.win)

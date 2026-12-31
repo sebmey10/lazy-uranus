@@ -222,9 +222,9 @@ end
 ---@return table[] chunks
 function M.summary(buf, c)
   local st = state(buf)
-  local layout = cells.layout(buf)
+  local layout = st.layout -- as it was: this is asked while the screen is drawn
   local section = sections(st)[c]
-  local _, first = cells.cell_at(buf, c.start)
+  local _, first = cells.drawn_at(st, c.start)
   local last = first
   local title, count
   if section.heading then
