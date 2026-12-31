@@ -67,14 +67,12 @@ function M.update(buf, cs, width, redraw)
   end
 end
 
---- Rows of a cell's images, in the order of its outputs.
-function M.lines(cs)
-  local out = {}
-  for _, img in ipairs(cs.rendered.images or {}) do
-    local image = (cs.images or {})[img.path]
-    vim.list_extend(out, image and image.rows or {})
-  end
-  return out
+--- The rows of one image of a cell's output, or nil while the terminal doesn't have it yet.
+---@param image {path: string}
+---@return table[]? virtual lines
+function M.rows(cs, image)
+  local shown = (cs.images or {})[image.path]
+  return shown and #shown.rows > 0 and shown.rows or nil
 end
 
 function M.close(cs)

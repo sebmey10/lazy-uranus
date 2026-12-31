@@ -70,7 +70,12 @@ end
 -- ───────────────────────────── the engine ─────────────────────────────
 
 local function is_lost(err)
-  return err ~= nil and (err:find("notebook is not open", 1, true) ~= nil or err == "engine exited")
+  for _, text in ipairs({ "notebook is not open", "engine exited", "engine is not running" }) do
+    if err and err:find(text, 1, true) then
+      return true
+    end
+  end
+  return false
 end
 
 local function text_and_ids(buf)
@@ -82,7 +87,7 @@ end
 ---@return boolean ok, string? err
 function M.reattach(buf)
   local st = M.bufs[buf]
-  local params = vim.tbl_extend("error", { path = st.nb, nb = st.nb }, text_and_ids(buf))
+  local params = vim.tbl_extend("error", { path = st.nb, nb = st.nb, recover = true }, text_and_ids(buf))
   local res, err = rpc.request_sync("open", params)
   if res then
     res, err = rpc.request_sync("sync", params)

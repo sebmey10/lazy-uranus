@@ -1,6 +1,7 @@
 -- A cell's output as virtual lines: wrapped to the window, or folded to one line.
 local ui = require("uraynus.ui")
 local config = require("uraynus.config")
+local images = require("uraynus.images")
 
 local M = {}
 
@@ -84,20 +85,31 @@ function M.lines(cs, width, pad)
   local function add(line)
     out[#out + 1] = { #out == 0 and arrow or blank, unpack(line) }
   end
-  for _, line in ipairs(r.lines) do
-    for _, chunk in ipairs(line) do
-      ui.ensure_hl(chunk[2])
-    end
-    if config.wrap_output and not is_picture(line) then
-      for _, piece in ipairs(wrap(line, math.max(width - 1, 10))) do
-        add(piece)
-      end
-    else
-      add(line)
-    end
+  local pictures = {} -- drawn by the terminal, in place of the line that announces them
+  for _, image in ipairs(r.images or {}) do
+    local n = (image.line or #r.lines) + 1
+    local rows = images.rows(cs, image)
+    pictures[n] = rows and vim.list_extend(pictures[n] or {}, rows) or pictures[n]
   end
-  for _, line in ipairs(require("uraynus.images").lines(cs)) do
-    add(line)
+  for n = 1, #r.lines + 1 do
+    local line = r.lines[n]
+    if pictures[n] then
+      for _, row in ipairs(pictures[n]) do
+        add(row)
+      end
+    elseif line then
+      local picture = is_picture(line)
+      line = vim.tbl_map(function(chunk)
+        return { chunk[1], chunk[2] and ui.resolve_hl(chunk[2]) }
+      end, line)
+      if config.wrap_output and not picture then
+        for _, piece in ipairs(wrap(line, math.max(width - 1, 10))) do
+          add(piece)
+        end
+      else
+        add(line)
+      end
+    end
   end
   return out
 end

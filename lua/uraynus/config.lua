@@ -15,8 +15,13 @@ M.defaults = {
   images = true,
   image_max_height = 20,
   image_max_width = 80,
-  -- Terminals without image support draw plots with colored half blocks
+  -- Terminals without image support draw plots with block characters
   image_blocks = true,
+  -- How fine those are: "quadrant" (any terminal), "sextant" or "octant" (foot 1.20+,
+  -- Ghostty). nil = the finest this terminal is known to draw
+  image_dots = nil,
+  -- Show plots on white paper in the colorscheme's colours (never changes the notebook)
+  recolor_plots = true,
   -- "+ Code  + Text" buttons under the selected cell
   insert_buttons = true,
   -- "Run above / Run below / Delete" buttons on the selected cell's top edge

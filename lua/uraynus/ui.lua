@@ -48,7 +48,7 @@ function M.setup_highlights()
   local accent = get_hl("Function").fg or get_hl("Title").fg or fg
   local red = get_hl("DiagnosticError").fg or get_hl("ErrorMsg").fg
   local green = get_hl("DiagnosticOk").fg or get_hl("String").fg
-  M.page = dark and { bg = ("#%06x"):format(bg), fg = ("#%06x"):format(fg) } or nil
+  M.page = { bg = ("#%06x"):format(bg), fg = ("#%06x"):format(fg) }
 
   -- labels and buttons: there, but quieter than code and results
   set("UraynusQuiet", { fg = M.blend(bg, fg, 0.62) })
@@ -76,7 +76,8 @@ function M.setup_highlights()
     UraynusButtonStop = "DiagnosticError",
     -- output (the engine names these)
     UraynusOutput = "Normal",
-    UraynusStderr = "DiagnosticWarn",
+    UraynusStderr = "UraynusQuiet",
+    UraynusWarning = "DiagnosticWarn",
     UraynusError = "DiagnosticError",
     UraynusDim = "Comment",
     UraynusImage = "Special",
@@ -117,26 +118,47 @@ end
 
 M.defined = {}
 
---- Make sure a colour the engine named by its value (UraynusAnsi_rrggbb) exists.
----@param name? string
-function M.ensure_hl(name)
-  if not name or M.defined[name] then
-    return
+--- A colour in a group name: "ff8700", "none", or the text colour of `Uraynus<name>`.
+local function named_colour(name)
+  if name == "none" then
+    return nil
   end
-  M.defined[name] = true
-  local hex = name:match("^UraynusAnsi_(%x%x%x%x%x%x)$")
-  if hex then
-    vim.api.nvim_set_hl(0, name, { fg = "#" .. hex })
-    return
+  return name:match("^%x%x%x%x%x%x$") and "#" .. name or get_hl("Uraynus" .. name).fg
+end
+
+local ATTRIBUTES = { b = "bold", i = "italic", u = "underline", r = "reverse", s = "strikethrough" }
+
+--- The highlight for a chunk from the engine. Groups whose name describes them (see
+--- docs/PROTOCOL.md) are defined on first use. Pixels have a group per colour, not per
+--- pair of colours: Neovim has room for 20 000 groups.
+function M.resolve_hl(name)
+  local known = M.defined[name]
+  if known then
+    return known
   end
+  local hl = name
   local fg, bg = name:match("^UraynusPx_(%w+)_(%w+)$")
   if fg then
-    -- "none" = the page itself: leave the editor's background alone
-    vim.api.nvim_set_hl(0, name, {
-      fg = fg ~= "none" and "#" .. fg or nil,
-      bg = bg ~= "none" and "#" .. bg or nil,
-    })
+    hl = { "UraynusFg_" .. fg, "UraynusBg_" .. bg }
+    vim.api.nvim_set_hl(0, hl[1], { fg = named_colour(fg) })
+    vim.api.nvim_set_hl(0, hl[2], { bg = named_colour(bg) })
   end
+  local tfg, tbg, attributes = name:match("^UraynusSgr_(%w+)_(%w+)_(%a*)$")
+  if tfg then
+    local spec = { fg = named_colour(tfg), bg = named_colour(tbg) }
+    for a in attributes:gmatch(".") do
+      if a == "d" then
+        local text = tonumber((M.page.fg:gsub("#", "")), 16)
+        local from = type(spec.fg) == "string" and tonumber(spec.fg:sub(2), 16) or spec.fg or text
+        spec.fg = M.blend(tonumber((M.page.bg:gsub("#", "")), 16), from, 0.6)
+      else
+        spec[ATTRIBUTES[a]] = true
+      end
+    end
+    vim.api.nvim_set_hl(0, name, spec)
+  end
+  M.defined[name] = hl
+  return hl
 end
 
 --- Can snacks.nvim draw real images (kitty graphics protocol) here?
@@ -161,8 +183,9 @@ function M.blocks_option()
   if not config.images or config.image_blocks == false or M.images_supported() then
     return false
   end
-  local page = M.page or {}
-  return { cols = config.image_max_width, rows = config.image_max_height, bg = page.bg, fg = page.fg }
+  local fine = vim.startswith(vim.env.TERM or "", "foot") or vim.env.TERM_PROGRAM == "ghostty"
+  local dots = config.image_dots or (fine and "octant" or "sextant")
+  return { cols = config.image_max_width, rows = config.image_max_height, dots = dots }
 end
 
 ---@param level? "INFO"|"WARN"|"ERROR"

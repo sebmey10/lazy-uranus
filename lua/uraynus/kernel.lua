@@ -154,7 +154,7 @@ rpc.handlers.input_request = function(p)
 end
 
 rpc.handlers.log = function(p)
-  ui.notify(p.message or "", p.level == "error" and "ERROR" or "INFO")
+  ui.notify(p.message, p.level:upper())
 end
 
 --- The engine stopped. The notebooks stay open and are handed to a new one when needed.
