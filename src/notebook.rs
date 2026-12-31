@@ -528,13 +528,14 @@ impl Notebook {
             .map(String::from)
     }
 
-    /// A cell by id, also one that was just removed: it may be running, and it comes back
-    /// on undo.
+    /// The notebook's cells, then those that were removed: undo can bring them back.
+    pub fn known_cells(&self) -> impl Iterator<Item = &Cell> {
+        self.cells.iter().chain(self.removed.iter().rev())
+    }
+
+    /// A cell by id, also one that was just removed: it may be running.
     pub fn cell(&self, id: &str) -> Option<&Cell> {
-        self.cells
-            .iter()
-            .chain(self.removed.iter().rev())
-            .find(|c| c.id == id)
+        self.known_cells().find(|c| c.id == id)
     }
     pub fn cell_mut(&mut self, id: &str) -> Option<&mut Cell> {
         self.revision += 1;

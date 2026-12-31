@@ -245,8 +245,7 @@ fn open(st: &mut State, p: &Value) -> Result<Value> {
     };
     let cells: Vec<Value> = doc
         .nb
-        .cells
-        .iter()
+        .known_cells()
         .filter(|c| {
             !c.outputs.is_empty() || c.execution_count.is_some() || doc.cell_state(&c.id) != "idle"
         })

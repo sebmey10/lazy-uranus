@@ -93,6 +93,12 @@ local function text_and_ids(buf)
   return { lines = api.nvim_buf_get_lines(buf, 0, -1, false), markers = cells.markers(buf) }
 end
 
+--- A cell as `open` describes it.
+---@return uraynus.CellState
+local function state_of(c)
+  return { count = c.count, rendered = c.rendered, state = c.count and "done" or nil }
+end
+
 --- Hand an open buffer to an engine that doesn't know it (the last one crashed). Unsaved
 --- edits, cell ids and the outputs on screen stay.
 ---@return boolean ok, string? err
@@ -100,7 +106,26 @@ function M.reattach(buf)
   local st = M.bufs[buf]
   local params = vim.tbl_extend("error", { path = file_of(buf), recover = true }, text_and_ids(buf))
   local res, err = rpc.request_sync("open", params)
+  local lost = 0
   if res then
+    -- what is on screen stays, also when the engine's copy was a moment older
+    local known, live = {}, {}
+    for _, c in ipairs(cells.layout(buf)) do
+      live[c.id or c] = true
+    end
+    for _, c in ipairs(res.cells) do
+      known[c.cell] = c
+      if not live[c.cell] then
+        st.cells[c.cell] = state_of(c)
+      end
+    end
+    for id, cs in pairs(st.cells) do
+      if live[id] and cs.rendered and cs.count ~= (known[id] or {}).count then
+        lost = lost + 1
+      elseif not live[id] and not known[id] then
+        st.cells[id] = nil -- undo brings the cell back, but not its output
+      end
+    end
     st.nb, params.nb = res.nb, res.nb
     res, err = rpc.request_sync("sync", params)
   end
@@ -109,6 +134,9 @@ function M.reattach(buf)
   end
   st.detached = nil
   cells.set_markers(buf, res.markers)
+  if lost > 0 then
+    ui.notify(("The engine died before it had a copy of %d output(s) on screen: run those cells again before you save."):format(lost), "WARN")
+  end
   return true
 end
 
@@ -202,7 +230,7 @@ local function fill(buf, res)
   vim.bo[buf].undolevels = undolevels
   vim.bo[buf].modified = false
   for _, c in ipairs(res.cells) do
-    st.cells[c.cell] = { count = c.count, rendered = c.rendered, state = c.count and "done" or nil }
+    st.cells[c.cell] = state_of(c)
   end
   cells.reset(buf, res.markers)
   for _, c in ipairs(cells.layout(buf)) do

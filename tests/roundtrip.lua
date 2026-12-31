@@ -19,7 +19,21 @@ local calls = {
   "actions.insert('below')", "actions.insert('above', 'markdown')", "actions.delete()", "actions.split()", "actions.merge_below()",
   "actions.move(1)", "actions.move(-1)", "actions.toggle_text()", "actions.clear(false)", "kernel.interrupt()", "nb.sync(buf)",
   "actions.run('cell')", "actions.run('cell')", "actions.run('cell')", "actions.run('all')", "actions.run('above')",
+  "kernel.restart(false)", "KILL",
 }
+if vim.fn.executable("pgrep") == 0 then
+  table.remove(calls)
+end
+
+--- The engine dies; what it had no copy of yet would be a fair loss, so give it the time.
+local function kill_engine(c)
+  local pid = vim.fn.system({ "pgrep", "-P", c.lua("return vim.fn.getpid()"), "uraynus" })
+  if tonumber(pid) then
+    vim.wait(2600)
+    vim.uv.kill(tonumber(pid), "sigkill")
+    vim.wait(100)
+  end
+end
 
 --- Every cell as the user sees it.
 local function on_screen(c)
@@ -73,6 +87,8 @@ local function run(c, path)
       c.api("input", edit)
       c.api("eval", "1")
       c.api("eval", "1")
+    elseif edit == "KILL" then
+      kill_engine(c)
     else
       c.lua("local actions, kernel = require('uraynus.actions'), require('uraynus.kernel') " .. edit)
     end

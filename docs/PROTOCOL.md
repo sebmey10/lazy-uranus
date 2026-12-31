@@ -63,7 +63,8 @@ What isn't given stays as it was; it applies to what is rendered from then on.
   is given to a new engine after the old one was killed. Outputs are those of the file, or
   with `recover` those of the recovery copy, which is newer.
 - `cells` holds the cells that have something to show, as in `cell` events; `state` is
-  `idle`, `running` or `queued`.
+  `idle`, `running` or `queued`. With `lines`, also those of the file that aren't in the
+  buffer: undo can bring them back.
 - `python` is the interpreter that running a cell would use, or null.
 
 ## Events (engine → Neovim)
