@@ -165,6 +165,8 @@ function M.configure()
   M.request("configure", {
     max_lines = cfg.max_output_lines,
     blocks = require("uraynus.ui").blocks_option(),
+    page = cfg.recolor_plots and require("uraynus.ui").page or false,
+    width = vim.o.columns - 14,
     auto_kernel = cfg.auto_kernel,
   })
 end

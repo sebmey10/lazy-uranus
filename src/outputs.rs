@@ -1,7 +1,7 @@
 //! A cell's outputs as a notebook stores them.
 
 use crate::notebook::join_source;
-use crate::render::collapse_cr;
+use crate::render::append_stream;
 use serde_json::{Value, json};
 
 /// A cell that prints for ever must not fill the memory: past this size the middle of
@@ -11,7 +11,7 @@ const KEEP_START: usize = 8 << 20;
 const KEEP_END: usize = 16 << 20;
 
 /// Append an output following the nbformat conventions: text that continues the last
-/// stream is merged into it, and `\r` overwrites the line as in a terminal.
+/// stream is merged into it, and cursor codes do what they do in a terminal.
 pub fn push(outputs: &mut Vec<Value>, mut output: Value) {
     if output["output_type"] != "stream" {
         outputs.push(output);
@@ -33,20 +33,14 @@ pub fn push(outputs: &mut Vec<Value>, mut output: Value) {
         last["text"] = Value::String(text);
         return;
     }
-    output["text"] = Value::String(collapse_cr(&new));
+    let mut text = String::new();
+    append(&mut text, &new);
+    output["text"] = Value::String(text);
     outputs.push(output);
 }
 
-/// Append to a stream. Only its last line can still change, so the work doesn't grow
-/// with what is already there.
 fn append(text: &mut String, new: &str) {
-    let last_line = text.rfind('\n').map_or(0, |i| i + 1);
-    if new.contains('\r') || text[last_line..].contains('\r') {
-        let tail = text.split_off(last_line);
-        text.push_str(&collapse_cr(&(tail + new)));
-    } else {
-        text.push_str(new);
-    }
+    append_stream(text, new);
     if text.len() > MAX_STREAM {
         let note = "lazy-uraynus dropped the middle of this very long output";
         drop_middle(text, KEEP_START, KEEP_END, note);

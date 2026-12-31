@@ -18,7 +18,7 @@ order, except `inspect`, `complete` and `connect`, which wait for somebody else.
 | method | params | result |
 |---|---|---|
 | `hello` | – | `{version}` (Cargo version; Lua warns when it differs from the plugin) |
-| `configure` | `max_lines?`, `image_dir?`, `blocks?: {cols, rows, bg?, fg?} \| false` (`"#rrggbb"`; given for dark themes), `auto_kernel?` | `true` |
+| `configure` | `max_lines?`, `width?`, `page?: {bg, fg} \| false`, `blocks?: {cols?, rows?, dots?} \| false`, `image_dir?`, `auto_kernel?` (see below) | `true` |
 | `open` | `path`, `reload?`, `lines?`, `markers?` | `{nb, lines, markers, cells, filetype, comment, kernel, kernel_state, python…}` (buffer text in percent format) |
 | `sync` | `nb`, `lines`, `markers` | `{markers}`: buffer → notebook model; cell ids follow the extmark `markers` |
 | `save` | `nb`, `lines`, `markers`, `path?` | `{markers}`: sync, then atomic Jupyter-style write |
@@ -34,7 +34,21 @@ order, except `inspect`, `complete` and `connect`, which wait for somebody else.
 | `inspect` | `nb`, `code`, `cursor_pos` | `{found, text}` |
 | `complete` | `nb`, `code`, `cursor_pos` | the kernel's `complete_reply` content |
 | `output_text` | `nb`, `cell` | `{text, images, files}`: full output for `<leader>jo`. Text over 4 MB loses its middle; a line in it names the file that has all of it |
+| `sixel` | `path`, `width`, `height` (pixels), `bg?` (`"#rrggbb"`) | `{data}`: the picture file as sixel, ready to write to the terminal |
 | `export` | `nb`, `path` | `true`: write a percent-format script |
+
+### `configure`
+
+What isn't given stays as it was; it applies to what is rendered from then on.
+- `max_lines`: about how many screen rows of text an output may take (0 = no limit).
+- `width`: screen columns there are for outputs. Tables are fitted to it, and wrapped lines
+  counted with it. Default 100.
+- `page`: the editor's `Normal` colours (`"#rrggbb"`). Charts on white paper are shown with
+  see-through paper and black ink in `fg`, both as pictures and as blocks. `false` = as they
+  come.
+- `blocks`: draw pictures with block characters, at most `cols`×`rows` cells (100×28).
+  `dots`: `"quadrant"` (2×2 per cell, any terminal), `"sextant"` (2×3, default) or
+  `"octant"` (2×4: foot ≥ 1.20, Ghostty). `false` = the editor shows the files in `images`.
 
 ### `open`
 
@@ -62,9 +76,18 @@ order, except `inspect`, `complete` and `connect`, which wait for somebody else.
 | `log` | `level` (`info` `warn` `error`), `message`: for the user to read |
 
 `rendered.lines` is a list of virtual lines; each line is a list of `[text, hl_group]`
-chunks. Dynamic groups: `UraynusAnsi_rrggbb` (truecolor ANSI) and
-`UraynusPx_<fg>_<bg>` (image quadrant blocks; each colour is `rrggbb`, or `none` for the
-editor's own background); the Lua side defines them on first use (`ui.ensure_hl`).
+chunks. Some groups are described by their name and defined on first use
+(`ui.resolve_hl`):
+- `UraynusSgr_<fg>_<bg>_<attributes>`: coloured text. A colour is `rrggbb`, `none`, or the
+  name of a group without `Uraynus` whose text colour is meant (`AnsiRed`, `Output`,
+  `Stderr`). Attributes are letters: `b`old, `d`im, `i`talic, `u`nderline, `r`everse,
+  `s`trikethrough.
+- `UraynusPx_<fg>_<bg>`: picture cells (`none` = the editor's own background). Such lines
+  must not be wrapped. Define a group per colour (`Fg_x`, `Bg_y`) and use both, not one per
+  pair: the engine sends less than 8000 different colours, Neovim has room for 20 000 groups.
+
+`rendered.images` is a list of `{path, mime, line, width, height}`: the file to show (already
+recoloured for `page`), the index of its placeholder in `lines`, its size in pixels.
 
 `rendered.error` is null or `{count, line, message}`: the 1-based line that failed in the
 cell with that execution count.

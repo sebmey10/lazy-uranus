@@ -78,7 +78,8 @@ Agents forget everything between sessions; the repository must not. Every sessio
 - `src/main.rs` — engine entry: JSON-lines RPC with Neovim, notebook/kernel state, iopub handling.
 - `src/kernel/` — `wire.rs` (Jupyter wire protocol + HMAC), `spec.rs` (kernelspec / venv discovery), `mod.rs` (launch, ZeroMQ channels, interrupt, shutdown).
 - `src/notebook.rs` — lossless `.ipynb` load/save and the percent-format buffer conversion.
-- `src/render.rs` — outputs → styled virtual lines (ANSI, `\r`, images as half-blocks, markdown, plotly/vega/HTML pages).
+- `src/render/` — outputs → styled virtual lines. `mod.rs` picks the best form of an output; `screen.rs` (cursor movement, `\r`), `text.rs` (ANSI, folding), `traceback.rs`, `table.rs`, `html.rs`, `markdown.rs`, `latex.rs`, `chart.rs` (plotly/vega pages), `image.rs` (cache, recolouring), `cells.rs` (block characters), `sixel.rs`.
+- `tests/notebooks/` — every kind of output, to look at after a change to the renderer.
 - `lua/uraynus/` — Neovim side: `notebook.lua` (buffer, cells, rendering, actions, disk reload), `markdown.lua` (rendered markdown cells), `toolbar.lua` (winbar buttons, mouse, lualine), `lsp.lua` (IPython diagnostics filter, format on save), `rpc.lua`, `install.lua`, `keys.lua`, `ui.lua` (highlights, image support), `health.lua`, `config.lua`.
 - `plugin/uraynus.lua` — autocmds (`BufReadCmd`/`BufWriteCmd *.ipynb`) and `:Uraynus`.
 - `lazy.lua`, `build.lua` — lazy.nvim spec and install hook.
