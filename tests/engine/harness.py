@@ -21,12 +21,12 @@ ENGINE = os.environ.get("URAYNUS_BIN") or str(ROOT / f"target/release/uraynus{EX
 SLEEPER = "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)']).pid"
 
 
-def own_folder(*unix):
+def own_folder(*unix, home=None):
     """Where the engine keeps files of its own; `unix` are the candidates on Linux."""
     if WINDOWS:
         base = os.environ["LOCALAPPDATA"]
     elif sys.platform == "darwin":
-        base = Path.home() / "Library/Application Support"
+        base = Path(home or Path.home()) / "Library/Application Support"
     else:
         base = next(filter(None, unix))
     return Path(base, "lazy-uraynus")

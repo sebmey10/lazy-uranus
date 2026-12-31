@@ -11,7 +11,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from harness import WINDOWS, Engine, Notebook, alive, wait_dead
+from harness import WINDOWS, Engine, Notebook, alive, own_folder, wait_dead
 
 SITE = "Lib/site-packages" if WINDOWS else "lib/python3*/site-packages"
 
@@ -38,14 +38,19 @@ def link(path, folder):
 
 
 def venv(prefix, ipykernel=True):
-    """A real venv. It borrows ipykernel from this Python instead of installing it."""
+    """A real venv."""
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(prefix)], check=True)
     if ipykernel:
-        site = next(prefix.glob(SITE))
-        ours = next(p for p in sys.path if p.endswith("site-packages"))
-        (site / "borrowed.pth").write_text(ours + "\n")
-        link(site / "ipykernel", Path(ours, "ipykernel"))
+        lend_ipykernel(prefix)
     return prefix
+
+
+def lend_ipykernel(prefix):
+    """Instead of installing it: use the one of this Python."""
+    site = next(prefix.glob(SITE))
+    ours = next(p for p in sys.path if p.endswith("site-packages"))
+    (site / "borrowed.pth").write_text(ours + "\n")
+    link(site / "ipykernel", Path(ours, "ipykernel"))
 
 
 def fake_uv(script):
@@ -178,6 +183,44 @@ def test_stop_and_close_while_preparing():
         third = started()
         e.proc.kill()
         wait_dead(third, timeout=2)
+
+
+def test_an_environment_of_our_own():
+    """For a machine without a Python kernel. Two Neovims need it at the same time."""
+    if WINDOWS:
+        return "the folder for it can't be moved, tests/auto_env.lua makes a real one"
+    script = f"""
+import pathlib, sys, time
+sys.path.insert(0, {os.path.dirname(__file__)!r})
+from test_environments import lend_ipykernel, venv
+if sys.argv[1] == "venv":
+    if pathlib.Path(sys.argv[-1]).exists():
+        sys.exit("A virtual environment already exists")
+    venv(pathlib.Path(sys.argv[-1]), ipykernel=False)
+elif sys.argv[1] == "pip":
+    prefix = pathlib.Path(sys.argv[4]).parent.parent
+    lend_ipykernel(prefix)
+    (prefix / "installed").open("a").write("x")
+time.sleep(0.5)
+"""
+    home = folder("home")
+    env = {**fake_uv(script), "HOME": str(home), "XDG_DATA_HOME": str(home)}
+    with Engine(env) as one, Engine(env) as two:
+        nbs = [Notebook(e, WHO, dir=folder()) for e in (one, two)]
+        for nb in nbs:
+            nb.run()
+        for nb in nbs:
+            nb.wait_state(0, "done")
+        prefix = Path(nbs[0].output(0).splitlines()[0])
+        assert prefix == own_folder(home, home=home).resolve() / "python", prefix
+        assert nbs[0].output(0) == nbs[1].output(0)
+        assert (prefix / "installed").read_text() == "x", "installed once"
+    for python in (prefix / "bin").glob("python*"):
+        python.unlink()  # an upgrade of the system takes it away
+    with Engine(env) as e:
+        nb = Notebook(e, WHO, dir=folder())
+        nb.finish()
+        assert nb.output(0).startswith(str(prefix)), nb.kernel()
 
 
 def test_a_failed_installation_is_explained():

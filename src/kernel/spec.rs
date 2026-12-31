@@ -220,10 +220,7 @@ pub fn discover(cwd: &Path) -> Vec<KernelSpec> {
         ));
     }
     // The environment lazy-uraynus prepared itself (see env.rs).
-    let managed = super::env::managed_dir();
-    if let Some(python) = pyenv::python_in(&managed)
-        && pyenv::has_ipykernel(&managed)
-    {
+    if let Some(python) = super::env::managed_python() {
         let label = "Python (lazy-uraynus)".into();
         specs.push(KernelSpec::for_python(
             "lazy-uraynus".into(),

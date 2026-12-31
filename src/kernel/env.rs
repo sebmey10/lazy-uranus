@@ -10,6 +10,7 @@
 use super::spec::{self, KernelSpec};
 use super::{process, pyenv};
 use anyhow::{Result, anyhow, bail};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -63,6 +64,31 @@ pub fn managed_dir() -> PathBuf {
         .join("python")
 }
 
+/// Written when everything is installed. Without it another Neovim is still busy with the
+/// environment, or was closed half-way.
+fn ready_file() -> PathBuf {
+    managed_dir().join("lazy-uraynus.ready")
+}
+
+/// The Python of our own environment, once it can be used.
+pub fn managed_python() -> Option<PathBuf> {
+    pyenv::python_in(&managed_dir()).filter(|_| ready_file().is_file())
+}
+
+/// Another Neovim may be preparing the same environment: wait until it is done. The lock
+/// lasts as long as the file is open.
+async fn wait_for_other_engines() -> Option<File> {
+    let path = managed_dir().with_file_name("setup.lock");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let mut options = File::options();
+    options.write(true).create(true).truncate(false);
+    let file = options.open(path).ok()?;
+    while let Err(TryLockError::WouldBlock) = file.try_lock() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Some(file)
+}
+
 /// The nearest directory at or above `cwd` that holds `uv.lock` and `pyproject.toml`.
 fn uv_project(cwd: &Path) -> Option<PathBuf> {
     cwd.ancestors()
@@ -96,6 +122,7 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
     // One preparation at a time: two notebooks must not install into the same env at once.
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = LOCK.lock().await;
+    let _alone = wait_for_other_engines().await;
 
     let uv = spec::which("uv");
     match plan {
@@ -107,11 +134,14 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
             }
             install(uv.as_deref(), &py, &["ipykernel"]).await
         }
+        // by now somebody else did it (and syncing again would take ipykernel away)
+        Plan::UvSync(dir) if pyenv::python_in(&dir.join(".venv")).is_some() => Ok(()),
         Plan::UvSync(dir) => run(uv.as_deref().unwrap_or(Path::new("uv")), &["sync"], dir).await,
+        Plan::Managed if managed_python().is_some() => Ok(()),
         Plan::Managed => {
             let dir = managed_dir();
             if pyenv::python_in(&dir).is_none() {
-                std::fs::create_dir_all(dir.parent().unwrap_or(&dir))?;
+                let _ = std::fs::remove_dir_all(&dir); // its Python was removed or upgraded away
                 let d = dir.to_string_lossy().into_owned();
                 let here = std::env::temp_dir();
                 // else a pyenv shim; on Windows, else nothing but a program that opens the Store
@@ -128,7 +158,8 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
             }
             let py = pyenv::python_in(&dir)
                 .ok_or_else(|| anyhow!("could not create {}", dir.display()))?;
-            install(uv.as_deref(), &py, MANAGED_PACKAGES).await
+            install(uv.as_deref(), &py, MANAGED_PACKAGES).await?;
+            Ok(std::fs::write(ready_file(), "")?)
         }
     }
 }
