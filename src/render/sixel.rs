@@ -21,7 +21,8 @@ pub fn encode(img: &RgbaImage, w: u32, h: u32, ground: super::Rgb) -> String {
             (a >= 16).then(|| [mix(0) as u8, mix(1) as u8, mix(2) as u8])
         })
         .collect();
-    let (palette, indexes) = quantize(&px);
+    let palette = median_cut(&px);
+    let indexes = dither(&px, &palette, w as usize);
 
     // P2 = 1: pixels that aren't drawn stay as they are
     let mut out = format!("\x1bP0;1;0q\"1;1;{w};{h}");
@@ -60,7 +61,6 @@ pub fn encode(img: &RgbaImage, w: u32, h: u32, ground: super::Rgb) -> String {
 /// Colours that fall in the same small cube, added up.
 #[derive(Clone, Copy, Default)]
 struct Bin {
-    key: usize,
     count: u64,
     sum: [u64; 3],
 }
@@ -71,13 +71,16 @@ impl Bin {
     }
 }
 
+/// The small cube a colour falls in: 5 bits per channel.
+fn key(c: super::Rgb) -> usize {
+    c.iter().fold(0, |k, v| k << 5 | (*v >> 3) as usize)
+}
+
 /// Median cut: split the box of colours with the widest spread until there are enough.
-fn quantize(px: &[Option<super::Rgb>]) -> (Vec<super::Rgb>, Vec<Option<u8>>) {
-    let key = |c: super::Rgb| c.iter().fold(0, |k, v| k << 5 | (*v >> 3) as usize);
+fn median_cut(px: &[Option<super::Rgb>]) -> Vec<super::Rgb> {
     let mut bins = vec![Bin::default(); 1 << 15];
     for c in px.iter().flatten() {
         let bin = &mut bins[key(*c)];
-        bin.key = key(*c);
         bin.count += 1;
         for i in 0..3 {
             bin.sum[i] += c[i] as u64;
@@ -115,14 +118,11 @@ fn quantize(px: &[Option<super::Rgb>]) -> (Vec<super::Rgb>, Vec<Option<u8>>) {
         boxes.push(bins);
         boxes.push(upper);
     }
-    let mut index = vec![0u8; 1 << 15];
-    let palette = boxes
+    boxes
         .iter()
-        .enumerate()
-        .map(|(i, bins)| {
+        .map(|bins| {
             let mut all = Bin::default();
             for b in bins {
-                index[b.key] = i as u8;
                 all.count += b.count;
                 for (s, v) in all.sum.iter_mut().zip(b.sum) {
                     *s += v;
@@ -130,9 +130,36 @@ fn quantize(px: &[Option<super::Rgb>]) -> (Vec<super::Rgb>, Vec<Option<u8>>) {
             }
             all.average()
         })
-        .collect();
-    let indexes = px.iter().map(|c| c.map(|c| index[key(c)])).collect();
-    (palette, indexes)
+        .collect()
+}
+
+/// The palette colour for each pixel. What a pixel is off by is passed on to the ones
+/// after it (Floyd-Steinberg), so photos don't fall apart into patches.
+fn dither(px: &[Option<super::Rgb>], palette: &[super::Rgb], w: usize) -> Vec<Option<u8>> {
+    let mut nearest: Vec<Option<u8>> = vec![None; 1 << 15];
+    let mut error = vec![[0i32; 3]; px.len() + w + 1];
+    let mut out = vec![None; px.len()];
+    for (at, c) in px.iter().enumerate() {
+        let Some(c) = c else { continue };
+        let wanted = [0, 1, 2].map(|i| (c[i] as i32 + error[at][i] / 16).clamp(0, 255));
+        let index = *nearest[key(wanted.map(|v| v as u8))].get_or_insert_with(|| {
+            let off =
+                |p: &super::Rgb| -> i32 { (0..3).map(|i| (p[i] as i32 - wanted[i]).pow(2)).sum() };
+            let best = (0..palette.len()).min_by_key(|i| off(&palette[*i]));
+            best.unwrap_or(0) as u8
+        });
+        out[at] = Some(index);
+        let last = at % w == w - 1;
+        for (next, share) in [(at + 1, 7), (at + w - 1, 3), (at + w, 5), (at + w + 1, 1)] {
+            if last && (share == 7 || share == 1) || at % w == 0 && share == 3 {
+                continue;
+            }
+            for i in 0..3 {
+                error[next][i] += (wanted[i] - palette[index as usize][i] as i32) * share;
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -200,6 +227,7 @@ mod tests {
             Rgba([(x * 2) as u8, (y * 6) as u8, 200, a])
         });
         let back = decode(&encode(&img, 90, 40, [0; 3]));
+        let mut sum = 0i32;
         for (x, y, p) in img.enumerate_pixels() {
             let seen = back[y as usize][x as usize];
             if p.0[3] == 0 {
@@ -208,8 +236,10 @@ mod tests {
             }
             let seen = seen.expect("drawn");
             let off = (0..3).map(|i| seen[i].abs_diff(p.0[i])).max().unwrap();
-            assert!(off < 20, "{x},{y}: {seen:?} for {:?}", p.0);
+            assert!(off < 40, "{x},{y}: {seen:?} for {:?}", p.0);
+            sum += seen[0] as i32 - p.0[0] as i32;
         }
+        assert!(sum.abs() < 90 * 40 * 2, "right on average: {sum}");
     }
 
     #[test]
