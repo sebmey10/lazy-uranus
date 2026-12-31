@@ -18,6 +18,7 @@ end
 
 local function start(cells)
   c.open(cells)
+  c.keys("G")
   c.keys("gg")
 end
 start({ { "a = 1" } })
@@ -31,8 +32,9 @@ start({ { "Text", "markdown" } })
 type_keys({ "o", "x", "<Esc>" })
 check(lines() == "# %% [markdown]|# x|# Text", "text cells stay text: " .. lines())
 c.keys(":e!<CR>")
+start({ { "a = 1" } })
 c.keys("G")
-check(c.lua("return vim.bo.formatoptions") == "jcroqlnt", "the option is put back")
+check(c.lua("return vim.bo.formatoptions") == "jcroqlnt", "code has the option as the user set it")
 
 -- on the last row of the window a new cell needs room for its box
 local many = {}

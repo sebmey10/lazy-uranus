@@ -135,7 +135,7 @@ end
 rpc.handlers.redrawn = function(p)
   local buf, st = notebook().by_path(p.nb)
   local cs = st and st.cells[p.cell]
-  if cs then
+  if cs and not vim.deep_equal(cs.rendered, p.rendered) then
     cs.rendered = p.rendered
     view.touch(buf, cells.by_id(buf, p.cell))
   end

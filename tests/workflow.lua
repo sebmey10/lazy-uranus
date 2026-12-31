@@ -329,10 +329,10 @@ do
   c.keys(":Uraynus new deep/er.ipynb<CR>")
   check(c.lua("return vim.fn.expand('%:t') .. vim.api.nvim_get_mode().mode") == "er.ipynbn", "new: a file that exists is opened")
   c.lua("vim.o.hidden = false")
-  c.keys("Ax<Esc>:Uraynus new other<CR>")
-  check(told(c):find("^E37") ~= nil, "new: unsaved changes are said to be in the way")
-  c.keys(":w<CR>")
+  c.keys("Ax<Esc>:Uraynus new other<CR><Esc>")
   c.lua("vim.o.hidden = true")
+  check(c.lua("return vim.fn.expand('%:t') .. vim.fn.getbufinfo(...)[1].changed", dir .. "/deep/er.ipynb") == "other.ipynb1", "new: a notebook with changes stays in the background, also with 'nohidden'")
+  c.keys(":b deep/er.ipynb<CR>:w<CR>")
 
   -- moved by a file explorer, the way snacks.nvim does it
   c.keys("cckept = 7<Esc> jr:w<CR>")

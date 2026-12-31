@@ -101,7 +101,7 @@ if vim.api.nvim_ui_send then
   for i = 1, 10 do
     rows[i] = top + i
   end
-  check(vim.deep_equal(paint, rows), "every row of the picture is painted once")
+  check(vim.deep_equal(paint, rows), "every row of the picture is painted once: " .. table.concat(paint, " "))
   c.keys("<C-e>")
   local wiped
   paint, wiped = painted(c.sent())

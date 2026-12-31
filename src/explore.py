@@ -734,7 +734,10 @@ def find(target):
             return names["_oh"][target["out"]]
         except KeyError:
             raise Refused("The result of this cell isn't there any more. Run it again.") from None
-    return eval(target["name"], shell().user_global_ns, names)
+    try:
+        return eval(target["name"], shell().user_global_ns, names)
+    except NameError as e:
+        raise Refused(f"{e}. Run the cell that makes it first.") from None
 
 
 def table(target, rows, cols, small=0, reload=False, index=None, filter=None, sort=None):

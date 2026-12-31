@@ -33,7 +33,6 @@ local M = {}
 ---@field kernel {state: string, display_name?: string, python?: string, gpu?: string}
 ---@field path string the file as it was last read or written
 ---@field disk? string stamp of the file when it was last read or written
----@field formatoptions? string the user's, while the cursor is on a code cell's `# %%` line
 ---@field detached? boolean the engine that knew this notebook is gone
 ---@field folds? table<string, string> what Jupyter had folded, until a window shows it
 ---@field layout uraynus.Cell[] see cells.lua, like everything below
@@ -275,6 +274,7 @@ function M.read(buf, path, recover)
   if not rpc.start() then
     return require("uraynus.install").read_when_ready(buf)
   end
+  require("uraynus.prose").set_options(buf, "code")
   -- LazyVim loads nvim-lspconfig on BufReadPre; a BufReadCmd suppresses it
   fire("BufReadPre", buf)
   follow_move(path)
@@ -292,7 +292,6 @@ function M.read(buf, path, recover)
     path = path,
     disk = stamp(path),
     attached = old and old.attached,
-    formatoptions = old and old.formatoptions,
     folds = res.folds,
   }
   cells.init(M.bufs[buf]) -- language servers ask for the cells while the text is put in
@@ -321,6 +320,7 @@ function M.read(buf, path, recover)
   if api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= res.filetype then
     vim.bo[buf].filetype = res.filetype
   end
+  require("uraynus.prose").set_options(buf)
   vim.bo[buf].readonly = vim.uv.fs_stat(path) ~= nil and not vim.uv.fs_access(path, "W")
   vim.bo[buf].modified = recover or require("uraynus.kernel").is_waiting(M.bufs[buf])
   recovery.attach(buf, function()
@@ -415,21 +415,6 @@ end
 
 -- ───────────────────────────── the buffer ─────────────────────────────
 
---- A `# %%` line is a comment, and with `r` and `o` in 'formatoptions' (LazyVim's default)
---- the line after it would start as one too. In a code cell that comments out the code.
-local function keep_code_uncommented(buf)
-  local st, row = M.bufs[buf], api.nvim_win_get_cursor(0)[1] - 1
-  local c = cells.cell_at(buf, row)
-  local on_edge = c ~= nil and c.kind == "code" and c.row == row
-  if on_edge and not st.formatoptions then
-    st.formatoptions = vim.bo[buf].formatoptions
-    vim.bo[buf].formatoptions = st.formatoptions:gsub("[ro]", "")
-  elseif not on_edge and st.formatoptions then
-    vim.bo[buf].formatoptions = st.formatoptions
-    st.formatoptions = nil
-  end
-end
-
 --- Follow a buffer: its text, the cursor, the mode. Loading it again keeps all this.
 function M.attach(buf)
   local st = M.bufs[buf]
@@ -470,9 +455,6 @@ function M.attach(buf)
     end)
     on({ "CursorMoved", "CursorMovedI" }, function()
       view.cursor_moved(api.nvim_get_current_win())
-    end)
-    on({ "CursorMoved", "CursorMovedI", "BufEnter" }, function()
-      keep_code_uncommented(buf)
     end)
     on("ModeChanged", function()
       view.mode_changed(api.nvim_get_current_win(), vim.v.event.new_mode:find("^[iR]") ~= nil)

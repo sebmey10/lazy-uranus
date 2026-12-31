@@ -117,23 +117,52 @@ local function add_signs(st, buf, first, last)
   end
 end
 
-local code_options = {} ---@type table<integer, string[]> by buffer whose cursor is in text
+local own_options = {} ---@type table<integer, {formatoptions: string, comments: string, place: string, set: string}>
 
---- Options that differ between text and code. Vim has them by buffer.
-local function use_options(st, buf, in_text)
-  if in_text == (code_options[buf] ~= nil) then
+--- New lines are comments in a text cell, and must not be after a code cell's `# %%` line,
+--- which is a comment itself (LazyVim has `r` and `o` in 'formatoptions'). Vim only has these
+--- options by buffer, so they follow the cursor.
+---@param place "text"|"edge"|"code" what the cursor is in
+local function use_options(st, buf, place)
+  local bo, own = vim.bo[buf], own_options[buf]
+  if own and bo.formatoptions ~= own.set then
+    own, own_options[buf] = nil, nil -- somebody else set them meanwhile: these are the user's
+  end
+  if place == (own and own.place or "code") then
     return
   end
-  if in_text then
-    code_options[buf] = { vim.bo[buf].formatoptions, vim.bo[buf].comments }
-    -- new lines are comments too, gw knows lists; text isn't broken while it is typed
-    vim.opt_local.formatoptions:append("ronq")
-    vim.opt_local.formatoptions:remove("t")
-    vim.opt_local.formatoptions:remove("c")
-    vim.bo[buf].comments = ("n:%s,n:>"):format(st.comment)
+  if own then
+    bo.formatoptions, bo.comments = own.formatoptions, own.comments
+    own_options[buf] = nil
+  end
+  if place == "code" then
+    return
+  end
+  own_options[buf] = { formatoptions = bo.formatoptions, comments = bo.comments, place = place }
+  if place == "edge" then
+    bo.formatoptions = bo.formatoptions:gsub("[ro]", "")
   else
-    vim.bo[buf].formatoptions, vim.bo[buf].comments = unpack(code_options[buf])
-    code_options[buf] = nil
+    -- gw knows lists; text isn't broken while it is typed
+    bo.formatoptions = bo.formatoptions:gsub("[ronqtc]", "") .. "ronq"
+    bo.comments = ("n:%s,n:>"):format(st.comment)
+  end
+  own_options[buf].set = bo.formatoptions
+end
+
+local function place_of(buf, row)
+  local c = cells.cell_at(buf, row)
+  if c and c.kind == "code" and c.row == row then
+    return "edge"
+  end
+  return text_cell(buf, row) and "text" or "code"
+end
+
+--- Set the options for where the cursor is.
+---@param place? "code" before the buffer is read again: filetype plugins see the user's own
+function M.set_options(buf, place)
+  local st = state(buf)
+  if st and api.nvim_get_current_buf() == buf then
+    use_options(st, buf, place or place_of(buf, api.nvim_win_get_cursor(0)[1] - 1))
   end
 end
 
@@ -167,7 +196,7 @@ function M.setup(buf)
     if api.nvim_get_current_buf() ~= buf then
       return
     end
-    use_options(st, buf, text_cell(buf, api.nvim_win_get_cursor(0)[1] - 1) ~= nil)
+    M.set_options(buf)
     if not api.nvim_get_mode().mode:find("^[vV\22no]") or api.nvim_get_mode().mode == "n" then
       push_cursor(st, buf)
     end
