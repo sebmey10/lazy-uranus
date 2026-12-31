@@ -117,6 +117,14 @@ local function mark(buf, st, c, id)
   st.ids[api.nvim_buf_set_extmark(buf, ns, c.row, 0, { invalidate = true })] = id
 end
 
+--- Forget which cell a `# %%` line belonged to.
+local function unmark(buf, st, row)
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, 0 }, {})) do
+    api.nvim_buf_del_extmark(buf, ns, m[1])
+    st.ids[m[1]] = nil
+  end
+end
+
 local parsed = { "kind", "title", "row", "start", "first", "last", "anchor", "text" }
 
 --- The layout after lines [first, last) became [first, new_last).
@@ -164,6 +172,9 @@ local function update(buf, st, first, last, new_last)
     end
   end
 
+  if cells[j + 1] and cells[j + 1].start == last then
+    cells[j + 1].rev = cells[j + 1].rev + 1 -- what hangs on its first line may have stayed behind
+  end
   local out = {}
   for k = 1, i - 1 do
     out[k] = cells[k]
@@ -174,9 +185,6 @@ local function update(buf, st, first, last, new_last)
     c.row = c.row and c.row + delta
     c.start, c.first, c.last, c.anchor = c.start + delta, c.first + delta, c.last + delta, c.anchor + delta
     out[#out + 1] = c
-  end
-  if cells[j + 1] and delta ~= 0 then
-    cells[j + 1].rev = cells[j + 1].rev + 1 -- what hangs on its first line may have stayed behind
   end
   return out
 end
@@ -277,7 +285,8 @@ function M.settle(buf)
   for _, c in ipairs(cells) do
     local id = c.row and (ids[c.row] or c.id)
     if id and live[id] then
-      id = nil
+      id = nil -- pasted, and then the cut was undone
+      unmark(buf, st, c.row)
     elseif id and not ids[c.row] then
       mark(buf, st, c, id)
     end
@@ -365,10 +374,7 @@ end
 ---@param c uraynus.Cell
 function M.set_id(buf, c, id)
   local st = state(buf)
-  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, { c.row, 0 }, { c.row, 0 }, {})) do
-    api.nvim_buf_del_extmark(buf, ns, m[1])
-    st.ids[m[1]] = nil
-  end
+  unmark(buf, st, c.row)
   mark(buf, st, c, id)
 end
 

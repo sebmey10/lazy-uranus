@@ -1,22 +1,9 @@
 -- The incremental cell layout against a full parse, under random edits:
--- nvim --headless -u NONE -c "luafile tests/layout.lua"   (LU_SEED=<n> repeats a run)
+-- nvim --headless -u NONE -c "luafile tests/layout.lua"   (LU_SEED=<n> does only that run)
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 package.path = root .. "/tests/lib/?.lua;" .. package.path
 local child = require("child")
 local check, finish = child.report()
-
-local seed = tonumber(vim.env.LU_SEED) or os.time()
-math.randomseed(seed)
-print("seed " .. seed)
-
-local c = child.new({ columns = 80, lines = 40 })
-local list = {}
-for i = 1, 12 do
-  local kind = i % 4 == 0 and "markdown" or "code"
-  list[i] = { ("line %d a\nif b:\n    line %d c\n\nlast %d"):format(i, i, i), kind, kind == "code" and i % 2 == 0 and "out " .. i .. "\n" or nil }
-end
-c.open(list)
-c.lua("vim.fn.setreg(\"\\\"\", \"first\\n\")")
 
 --- Everything that has to hold after any edit. Returns what doesn't.
 local verify = [[
@@ -51,6 +38,11 @@ local verify = [[
   -- the same as parsing everything again
   nb.bufs[buf].tick = -1
   local full = copy()
+  seen = {}
+  for _, x in ipairs(full) do -- a cut that was undone after the paste: only one keeps the id
+    if x.id and seen[x.id] then x.id = nil end
+    if x.id then seen[x.id] = true end
+  end
   for i = 1, math.max(#kept, #full) do
     if not vim.deep_equal(kept[i], full[i]) then
       return "cell " .. i .. ": " .. vim.inspect({ kept = kept[i], full = full[i] })
@@ -74,29 +66,46 @@ local calls = {
   "nb.sync(buf)", "require('uraynus.actions').go(1)", "vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.api.nvim_buf_get_lines(buf, 0, -1, false))",
 }
 
-local broken
-for step = 1, 400 do
-  c.lua("vim.fn.cursor(math.random(vim.fn.line('$')), 1)")
-  local edit = math.random() < 0.75 and any(edits) or nil
-  if edit then
-    c.api("input", edit)
-    c.api("eval", "1")
-    c.api("eval", "1")
-  else
-    edit = any(calls)
-    c.lua(edit)
-  end
-  c.lua("view.sync(buf)")
-  local problem = c.lua(verify)
-  if problem ~= "" then
-    broken = ("step %d, after %s: %s"):format(step, edit, problem)
-    break
-  end
-  if c.lua("return vim.fn.line('$')") < 8 then
-    c.lua("vim.cmd('edit!')")
+local list = {}
+for i = 1, 12 do
+  local kind = i % 4 == 0 and "markdown" or "code"
+  list[i] = { ("line %d a\nif b:\n    line %d c\n\nlast %d"):format(i, i, i), kind, kind == "code" and i % 2 == 0 and "out " .. i .. "\n" or nil }
+end
+
+--- 400 edits. Returns the first problem.
+local function run(c)
+  for step = 1, 400 do
+    local edit = math.random() < 0.75 and any(edits) or any(calls)
+    local ok, problem = pcall(function()
+      c.lua("vim.fn.cursor(math.random(vim.fn.line('$')), 1)")
+      if vim.list_contains(edits, edit) then
+        c.api("input", edit)
+        c.api("eval", "1")
+        c.api("eval", "1")
+      else
+        c.lua(edit)
+      end
+      c.lua("view.sync(buf)")
+      return c.lua(verify)
+    end)
+    if problem ~= "" then
+      return ("step %d, after %s: %s"):format(step, edit, problem)
+    end
+    if c.lua("return vim.fn.line('$')") < 8 then
+      c.lua("vim.cmd('edit!')")
+    end
   end
 end
-check(not broken, "400 random edits: " .. (broken or "layout, ids and virtual lines all right"))
-check(c.errors() == "", "no errors " .. c.errors())
-c.stop()
+
+local first = os.time()
+for seed = tonumber(vim.env.LU_SEED) or first, tonumber(vim.env.LU_SEED) or first + 7 do
+  math.randomseed(seed)
+  local c = child.new({ columns = 80, lines = 40 })
+  c.open(list)
+  c.lua("vim.fn.setreg('\"', 'first\\n') math.randomseed(...)", seed)
+  local problem = run(c)
+  check(not problem, ("400 random edits, seed %d: %s"):format(seed, problem or "layout, ids and virtual lines all right"))
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
 finish()

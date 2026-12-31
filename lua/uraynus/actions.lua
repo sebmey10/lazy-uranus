@@ -101,7 +101,7 @@ function M.insert(where, kind)
     if row < api.nvim_buf_line_count(buf) then
       new[3] = ""
     end
-    if (api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""):find("%S") or c.anchor == c.last then
+    if (api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""):find("%S") or c and c.anchor == c.last then
       table.insert(new, 1, "")
     end
   end
@@ -188,14 +188,14 @@ function M.move(direction)
   local down = api.nvim_buf_get_lines(buf, upper.row, upper.anchor + 1, false)
   local below = first + #up + 1 -- where the upper cell goes
   local up_id, down_id = lower.id, upper.id
-  local line = cursor_row() - c.row
+  local line = math.min(math.max(cursor_row(), c.row), c.anchor) - c.row -- the cursor goes along
   local blank = { "" }
   set_lines(buf, first, last + 1, vim.list_extend(vim.list_extend(up, blank), down))
   for row, id in pairs({ [first] = up_id, [below] = down_id }) do
     cells.set_id(buf, cells.cell_at(buf, row), id)
   end
   local start = direction < 0 and first or below
-  api.nvim_win_set_cursor(0, { math.min(start + line, start + (direction < 0 and #up or #down)) + 1, 0 })
+  api.nvim_win_set_cursor(0, { start + line + 1, 0 })
 end
 
 -- ───────────────────────────── moving around ─────────────────────────────
