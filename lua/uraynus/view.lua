@@ -40,7 +40,7 @@ View.__index = View
 M.views = {}
 
 local ns = api.nvim_create_namespace("uraynus.view")
-local PRIORITY = 1000 -- edges go over text and other plugins' virtual text
+local PRIORITY = 65535 -- the highest: edges go over other plugins' virtual text
 
 local function state(buf)
   return require("uraynus.notebook").bufs[buf]
@@ -219,6 +219,7 @@ function View:insert_bar()
     s.s, s.e = s.s + left, s.e + left
   end
   table.insert(chunks, 1, { (" "):rep(left) })
+  chunks[#chunks + 1] = { (" "):rep(self.width - left - w) }
   return chunks, spots
 end
 
@@ -280,19 +281,21 @@ end
 --- code goes through the edge instead of losing a character to it.
 function View:draw_right(c, row)
   local b, border = self:box(c)
-  local function edge(col)
-    put(self.buf, row, col, { virt_text = { { b.v, border } }, virt_text_win_col = self.width - 1 })
+  local function edge(col, gap)
+    put(self.buf, row, col, { virt_text = { { gap .. b.v, border } }, virt_text_win_col = self.width - #gap - 1 })
   end
   local lnum, width = row + 1, self.width
-  local size = self.wrap and vim.fn.virtcol({ lnum, "$" }, false, self.win) - 1 or 0
-  if size < width then
-    return edge(0)
+  local size = vim.fn.virtcol({ lnum, "$" }, false, self.win) - 1
+  if size < width - 1 then
+    return edge(0, " ") -- keep some air after a diagnostic that is cut off here
+  elseif not self.wrap or size < width then
+    return edge(0, "")
   end
   local text = text_at(self.buf, row)
   for from = 1, size, width do
     local to = from + width - 1
     if to > size or text:sub(vim.fn.virtcol2col(self.win, lnum, to)):find("^%s") then
-      edge(vim.fn.virtcol2col(self.win, lnum, from) - 1)
+      edge(vim.fn.virtcol2col(self.win, lnum, from) - 1, "")
     end
   end
 end
