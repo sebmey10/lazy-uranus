@@ -37,7 +37,7 @@ end
 --- The cells a command is about: those touched by the selection, a closed fold (so a folded
 --- section is one thing), or `count` cells from the cursor on. Leaves visual mode.
 ---@param count? integer default 1
----@return integer? buf, integer first, integer last indices in the layout
+---@return integer? buf, integer first, integer last indices in the layout (1, 0: no cells)
 ---@return boolean? visual it was a selection
 function M.targets(count)
   local buf = notebook.current()
@@ -54,6 +54,9 @@ function M.targets(count)
   from = vim.fn.foldclosed(from) > 0 and vim.fn.foldclosed(from) or from
   to = math.max(to, vim.fn.foldclosedend(to))
   local layout = cells.layout(buf)
+  if #layout == 0 then
+    return buf, 1, 0, visual
+  end
   local _, first = cells.cell_at(buf, from - 1)
   local _, last = cells.cell_at(buf, to - 1)
   if first == last then
@@ -112,7 +115,7 @@ function M.delete(count)
     return
   end
   local layout = cells.layout(buf)
-  if #layout == 0 then
+  if last < first then
     return
   end
   local from, to = layout[first].start, layout[last].last
@@ -285,7 +288,7 @@ function M.move(direction, count)
   local layout = cells.layout(buf)
   local other = math.max(1, math.min(#layout, (direction < 0 and first or last) + direction * (count or 1)))
   local steps = direction < 0 and first - other or other - last
-  if steps <= 0 then
+  if last < first or steps <= 0 then
     return
   end
   -- two blocks change places

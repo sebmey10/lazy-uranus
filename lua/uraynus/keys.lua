@@ -10,7 +10,9 @@ local cells = require("uraynus.cells")
 function M.guard(fn, ...)
   local ok, err = pcall(fn, ...)
   if not ok then
-    require("uraynus.ui").notify("That didn't work: " .. tostring(err), "ERROR")
+    vim.schedule(function() -- not from inside a :normal, which would fail in its turn
+      require("uraynus.ui").notify("That didn't work: " .. tostring(err), "ERROR")
+    end)
   end
 end
 

@@ -18,6 +18,7 @@ local M = {}
 ---@field prompt string
 ---@field password boolean
 ---@field open? boolean on the screen
+---@field prompt_win? {close?: fun(self)} with snacks.nvim
 
 local questions = {} ---@type table<integer, uraynus.Question> by notebook buffer: a kernel waits for one at a time
 local group = api.nvim_create_augroup("uraynus.input", {})
@@ -66,7 +67,7 @@ local function ask(buf, q)
   if q.password then
     return answer(buf, q, ask_secret(name))
   end
-  vim.ui.input({ prompt = name }, function(value)
+  q.prompt_win = vim.ui.input({ prompt = name }, function(value)
     answer(buf, q, value)
   end)
 end
@@ -105,6 +106,9 @@ function M.cancel(buf)
   questions[buf] = nil
   if q then
     mark(buf, q.cell, nil)
+    if type(q.prompt_win) == "table" and q.prompt_win.close then
+      q.prompt_win:close()
+    end
   end
 end
 

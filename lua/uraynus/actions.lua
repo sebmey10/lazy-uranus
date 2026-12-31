@@ -80,7 +80,9 @@ function M.run(which, opts)
     if next_one then
       edit.go_to(buf, next_one)
     else
-      edit.go_to(buf, cells.layout(buf)[last])
+      if last > 0 then
+        edit.go_to(buf, cells.layout(buf)[last])
+      end
       edit.insert("below")
     end
   end
@@ -308,6 +310,9 @@ function M.clear(all)
     return
   end
   local c = cells.cell_at(buf, cursor_row())
+  if not c then
+    return
+  end
   local res, err = notebook.call(buf, "clear", { cells = not all and { c.id } or nil })
   if not res then
     ui.notify(tostring(err), "ERROR")
@@ -402,7 +407,7 @@ end
 --- Documentation of the object under the cursor, from the running kernel.
 function M.inspect()
   local buf, _, c = here()
-  if not c then
+  if not c or cursor_row() < c.first then
     return
   end
   local cursor = api.nvim_win_get_cursor(0)

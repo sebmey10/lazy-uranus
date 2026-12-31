@@ -228,7 +228,7 @@ function M.show_text(title, text, ft)
       height = 0.8,
       border = "rounded",
       wo = { wrap = false },
-      keys = { q = "close" },
+      keys = { q = "close", ["<esc>"] = "close" },
     })
     return
   end
@@ -249,6 +249,7 @@ function M.show_text(title, text, ft)
     style = "minimal",
   })
   vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf })
+  vim.keymap.set("n", "<Esc>", "<cmd>close<cr>", { buffer = buf })
 end
 
 return M
