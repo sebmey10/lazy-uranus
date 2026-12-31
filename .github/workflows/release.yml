@@ -1,38 +1,65 @@
 name: Release
 
-# Push a tag matching the version in Cargo.toml (e.g. v0.1.0) to publish prebuilt
-# engines. The plugin downloads `uraynus-<os>-<arch>` from the release on install.
+# Pushing a tag equal to the version in Cargo.toml (v0.1.0) publishes the prebuilt engines.
+# The plugin downloads `uraynus-<os>-<arch>` and its `.sha256` from that release, so the
+# asset names here must match `targets` in lua/uraynus/install.lua (tests/install.lua checks).
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: uraynus-linux-x86_64, musl: true }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: uraynus-linux-aarch64, musl: true }
-          - { os: macos-latest, target: aarch64-apple-darwin, asset: uraynus-macos-aarch64 }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: uraynus-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: uraynus-linux-aarch64 }
           - { os: macos-latest, target: x86_64-apple-darwin, asset: uraynus-macos-x86_64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: uraynus-windows-x86_64.exe, exe: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: uraynus-macos-aarch64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: uraynus-windows-x86_64.exe }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - name: The tag must be the version in Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - if: matrix.musl
+      - if: contains(matrix.target, 'musl') # static: runs on any distribution
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: cargo build --release --target ${{ matrix.target }}
-      - shell: bash
-        run: |
-          src=target/${{ matrix.target }}/release/uraynus${{ matrix.exe && '.exe' || '' }}
-          cp "$src" "${{ matrix.asset }}"
-      - uses: softprops/action-gh-release@v2
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: |
+          cp target/${{ matrix.target }}/release/uraynus${{ runner.os == 'Windows' && '.exe' || '' }} ${{ matrix.asset }}
+          case ${{ matrix.target }} in
+            x86_64-apple-darwin) ;; # built on an arm64 machine
+            *) ./${{ matrix.asset }} --version ;;
+          esac
+      - uses: actions/upload-artifact@v7
         with:
-          files: ${{ matrix.asset }}
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  # All platforms or none, and only this job may write to the repository.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - working-directory: dist
+        run: for f in uraynus-*; do sha256sum "$f" > "$f.sha256"; done
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}
