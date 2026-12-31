@@ -9,10 +9,19 @@ export logs
 run() {
   local log="$logs/$(basename "$1")" start=$SECONDS
   case $1 in
-    *.py) python tests/engine/run.py "$(basename "$1" .py)." ;;
+    *.py) python tests/engine/run.py "$(basename "$1" .py)." >"$log" 2>&1 & ;;
     # a suite quits Neovim itself; `cq` (exit code 1) is only reached when it crashed
-    *) nvim --headless -u NONE -c "luafile $1" -c cq ;;
-  esac >"$log" 2>&1 && echo "ok   $1 ($((SECONDS - start))s)" && return
+    *) nvim --headless -u NONE -c "luafile $1" -c cq >"$log" 2>&1 & ;;
+  esac
+  local suite=$!
+  while kill -0 $suite 2>/dev/null; do
+    if [ $((SECONDS - start)) -gt 400 ]; then
+      echo "FAIL it hangs" >>"$log"
+      kill -9 $suite
+    fi
+    sleep 0.2
+  done
+  wait $suite 2>/dev/null && echo "ok   $1 ($((SECONDS - start))s)" && return
   echo "FAIL $1 ($((SECONDS - start))s)"
   touch "$log.failed"
 }

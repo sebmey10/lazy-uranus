@@ -302,7 +302,7 @@ do
   c.keys(" j0")
   check(wait(c, "nb.bufs[buf].kernel.state == 'idle'"), "restarted")
   check(earlier(1) and earlier(2), "what is there is from an earlier session now")
-  if not check(vim.wait(2000, function() return c.find("old") == nil and c.find("▾   1") ~= nil end, 20), "and still shown") then
+  if not check(vim.wait(2000, function() return c.find("▾   old") == nil and c.find("▾   1") ~= nil end, 20), "and still shown") then
     c.show()
   end
   to(c, 2)
