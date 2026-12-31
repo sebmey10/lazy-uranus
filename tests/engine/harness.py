@@ -27,11 +27,12 @@ class Engine:
     def __init__(self, env=None):
         # kernels run in this Python
         path = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
+        state = {"XDG_STATE_HOME": tempfile.mkdtemp(prefix="uraynus-test-")}
         self.proc = subprocess.Popen(
             [ENGINE],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            env={**os.environ, "PATH": path, **(env or {})},
+            env={**os.environ, "PATH": path, **state, **(env or {})},
         )
         self.next_id = 0
         self.replies = {}

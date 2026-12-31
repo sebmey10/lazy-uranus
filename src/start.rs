@@ -148,12 +148,19 @@ impl Start {
                 let dir = dir.clone();
                 tokio::task::spawn_blocking(move || spec::discover(&dir)).await?
             };
-            let by_hand = picked.as_ref().map(|p| found.iter().find(|s| s.name == *p));
-            let plan = match by_hand {
+            let by_hand = spec::by_name(&found, picked.as_deref());
+            if by_hand.is_none() && picked.is_some() {
+                let gone = "The kernel picked for this notebook is gone: using the default one.";
+                self.app.out.log("warn", gone);
+                self.with(|doc, _| doc.kernel.picked = None);
+            }
+            let plan = match &by_hand {
                 _ if !auto => None,
+                // picking an environment without ipykernel is asking for it
                 Some(spec) => spec
-                    .filter(|s| s.needs_ipykernel)
-                    .and_then(|s| s.prefix.clone())
+                    .prefix
+                    .clone()
+                    .filter(|_| spec.needs_ipykernel)
                     .map(env::Plan::InstallInto),
                 None if language == "python" => env::plan(&dir, &found, wanted.as_deref()),
                 None => None,
@@ -163,14 +170,11 @@ impl Start {
                 env::prepare(&plan).await?;
                 continue;
             }
-            let chosen = match by_hand {
-                Some(spec) => spec.cloned(),
-                None => spec::choose(&found, wanted.as_deref(), &language, false),
-            };
+            let picked = by_hand.is_some();
+            let chosen =
+                by_hand.or_else(|| spec::choose(&found, wanted.as_deref(), &language, false));
             if let Some(chosen) = chosen {
-                if picked.is_none()
-                    && let Some(note) = passed_over(&dir, &found, &chosen)
-                {
+                if !picked && let Some(note) = passed_over(&dir, &found, &chosen) {
                     self.app.out.log("warn", note);
                 }
                 return Ok(Some(chosen));
@@ -179,12 +183,9 @@ impl Start {
         }
         self.with(|doc, _| {
             let language = doc.nb.language();
-            let message = match doc.kernel.picked.take() {
-                Some(_) => "The kernel picked for this notebook is not there any more. Pick another one, or run the cell again to use the default.".into(),
-                None => format!(
-                    "No Jupyter kernel found for {language}. Install one (for Python: :Uraynus install-kernel), then run the cell again."
-                ),
-            };
+            let message = format!(
+                "No Jupyter kernel found for {language}. Install one (for Python: :Uraynus install-kernel), then run the cell again."
+            );
             self.event("missing", &message);
             doc.kernel.state = KState::Off;
             doc.kernel.starting = None;

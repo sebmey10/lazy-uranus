@@ -1,7 +1,7 @@
 //! What the engine knows: open notebooks, their kernels, what runs and what waits.
 
 use crate::kernel::spec::KernelSpec;
-use crate::kernel::{KernelConn, KernelEvent, env};
+use crate::kernel::{KernelConn, KernelEvent, env, picks};
 use crate::notebook::{self, Notebook};
 use crate::render;
 use crate::widgets::Widgets;
@@ -190,17 +190,17 @@ impl Doc {
     pub fn new(nb: Notebook) -> Self {
         Doc {
             comment: notebook::comment_for(&nb.language()).to_string(),
-            nb,
             kernel: Kernel {
                 state: KState::Off,
                 generation: 0,
                 conn: None,
                 spec: None,
-                picked: None,
+                picked: picks::get(&nb.path),
                 starting: None,
                 replies: HashMap::new(),
                 input: None,
             },
+            nb,
             queue: VecDeque::new(),
             current: None,
             runs: HashMap::new(),

@@ -233,6 +233,14 @@ pub fn discover(cwd: &Path) -> Vec<KernelSpec> {
     specs
 }
 
+/// The kernel picked by hand, if it is still there.
+pub fn by_name(specs: &[KernelSpec], name: Option<&str>) -> Option<KernelSpec> {
+    specs
+        .iter()
+        .find(|s| Some(s.name.as_str()) == name)
+        .cloned()
+}
+
 /// Pick a kernel for a notebook that asks for `wanted` (its kernelspec name) in `language`.
 ///
 /// A notebook names the kernel of the machine it was made on. That name counts when it is

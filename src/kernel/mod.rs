@@ -2,6 +2,7 @@
 
 pub mod env;
 mod local;
+pub mod picks;
 mod process;
 pub mod pyenv;
 pub mod spec;

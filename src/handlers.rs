@@ -1,5 +1,6 @@
 //! Requests from Neovim (see docs/PROTOCOL.md).
 
+use crate::kernel::picks;
 use crate::kernel::spec::{self, KernelSpec};
 use crate::notebook::{self, Cell, CellKind, Marker, Notebook};
 use crate::outputs::drop_middle;
@@ -96,7 +97,9 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             let nb_id = p_str(p, "nb")?;
             let doc = st.doc(nb_id)?;
             if req.method == "set_kernel" {
-                doc.kernel.picked = Some(p_str(p, "name")?.to_string());
+                let name = p_str(p, "name")?;
+                doc.kernel.picked = Some(name.to_string());
+                picks::set(&doc.nb.path, name);
             }
             if req.method != "start" || doc.kernel.state == KState::Off {
                 start_kernel(app, st, nb_id);
@@ -200,7 +203,9 @@ fn open(st: &mut State, p: &Value) -> Result<Value> {
         _ => {
             let specs = spec::discover(&doc.dir());
             let wanted = doc.nb.kernel_name();
-            spec::choose(&specs, wanted.as_deref(), &language, st.auto_kernel)
+            let by_hand = doc.kernel.picked.as_deref();
+            spec::by_name(&specs, by_hand)
+                .or_else(|| spec::choose(&specs, wanted.as_deref(), &language, st.auto_kernel))
                 .and_then(|s| s.python())
         }
     };

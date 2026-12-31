@@ -193,8 +193,8 @@ def test_change_kernel_while_running():
         nb.finish(1)
         assert nb.output(1) == "new"
         nb.call("set_kernel", name="no-such-kernel")
-        nb.wait_kernel("missing")
         nb.finish(1)
+        assert any(k == "log" and "is gone" in p["message"] for _, k, p in e.log)
 
 
 def test_kernel_dies_while_cells_wait():

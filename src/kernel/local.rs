@@ -3,7 +3,7 @@
 use super::process::{self, Group};
 use super::spec::KernelSpec;
 use super::wire::{self, Message, Signer};
-use super::{Channel, Events, KernelEventKind, env};
+use super::{Channel, Events, KernelEventKind, env, pyenv};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -356,10 +356,13 @@ fn command(spec: &KernelSpec, cwd: &Path, connection_file: &Path) -> Result<Comm
     cmd.args(argv)
         .current_dir(cwd)
         .envs(env::kernel_env())
-        .envs(&spec.env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    if let Some(prefix) = &spec.prefix {
+        activate(&mut cmd, prefix);
+    }
+    cmd.envs(&spec.env);
     // ipykernel watches its parent and exits with it.
     #[cfg(unix)]
     cmd.env("JPY_PARENT_PID", std::process::id().to_string());
@@ -368,6 +371,31 @@ fn command(spec: &KernelSpec, cwd: &Path, connection_file: &Path) -> Result<Comm
         cmd.env("JPY_PARENT_PID", handle);
     }
     Ok(cmd)
+}
+
+/// What an environment's activate script does: `!pip`, `!python` and the programs that
+/// packages install are then those of the kernel's own environment.
+fn activate(cmd: &mut Command, prefix: &Path) {
+    let bin: &[&str] = if cfg!(windows) {
+        &["Scripts", "", "Library/bin"]
+    } else {
+        &["bin"]
+    };
+    let mut path: Vec<PathBuf> = bin.iter().map(|b| prefix.join(b)).collect();
+    if let Some(rest) = std::env::var_os("PATH") {
+        path.extend(std::env::split_paths(&rest));
+    }
+    if let Ok(path) = std::env::join_paths(path) {
+        cmd.env("PATH", path);
+    }
+    let (set, unset) = if pyenv::is_venv(prefix) {
+        ("VIRTUAL_ENV", "CONDA_PREFIX")
+    } else {
+        ("CONDA_PREFIX", "VIRTUAL_ENV")
+    };
+    cmd.env(set, prefix)
+        .env_remove(unset)
+        .env_remove("PYTHONHOME");
 }
 
 /// Wait for a `kernel_info_reply` *and* a first iopub message: only then is the
