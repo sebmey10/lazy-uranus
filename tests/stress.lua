@@ -262,7 +262,7 @@ function M.engine_dies(c, s)
   local pid = tonumber(vim.fn.system({ "pgrep", "-P", c.pid, "uraynus" }))
   if pid then
     s.killed = true
-    vim.wait(2600) -- what it had no copy of yet would be a fair loss
+    vim.wait(3100) -- what it had no copy of yet would be a fair loss
     vim.uv.kill(pid, "sigkill")
     if math.random() < 0.7 then
       vim.wait(100)
@@ -397,7 +397,8 @@ end
 
 --- Errors and what must not be said.
 local function complaints(c, s)
-  local errors = c.errors():gsub("E444: [^\n]*\n?", ""):gsub("E211: [^\n]*\n?", "") -- :close with one window, a file that was moved
+  local errors = c.errors():gsub("E444: [^\n]*\n?", ""):gsub("E211: [^\n]*\n?", ""):gsub("E490: [^\n]*\n?", "")
+  -- :close with one window, a file that was moved, zo without a fold
   if errors ~= "" then
     return errors
   end

@@ -128,7 +128,8 @@ function M.reattach(buf)
       end
     end
     for id, cs in pairs(st.cells) do
-      if live[id] and cs.rendered and cs.count ~= (known[id] or {}).count then
+      local copy = known[id] or {}
+      if live[id] and cs.rendered and not (cs.count == copy.count and vim.deep_equal(cs.rendered, copy.rendered)) then
         lost = lost + 1
       elseif not live[id] and not known[id] then
         st.cells[id] = nil -- undo brings the cell back, but not its output
@@ -290,7 +291,11 @@ function M.read(buf, path, recover)
   -- LazyVim loads nvim-lspconfig on BufReadPre; a BufReadCmd suppresses it
   fire("BufReadPre", buf)
   local moved = follow_move(path)
-  local res, err = rpc.request_sync("open", { path = path, reload = true, recover = recover }, 30000)
+  local params = { path = path, reload = true, recover = recover }
+  local res, err = rpc.request_sync("open", params, 30000)
+  if is_lost(err) then -- it died a moment ago: that says nothing about the file
+    res, err = rpc.request_sync("open", params, 30000)
+  end
   if not res then
     M.detach(buf)
     return recovery.open_raw(buf, path, err)

@@ -57,6 +57,10 @@ do
   wait(c, "nb.bufs[buf].detached == true")
   c.lua("told = {} vim.cmd('silent write')")
   check(c.lua("return #told") == 0, "after :saveas and a crash of the engine :w works " .. c.lua("return table.concat(told, '\\n')"))
+
+  pid = vim.fn.system({ "pgrep", "-P", c.lua("return vim.fn.getpid()"), "uraynus" })
+  c.lua("vim.uv.kill(..., 'sigkill') vim.cmd('silent edit!')", tonumber(pid))
+  check(c.lua("return nb.bufs[buf] ~= nil and vim.fn.getline(1)") == "# %%", ":edit in the moment the engine dies still shows a notebook")
   stop(c)
 end
 
