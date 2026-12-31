@@ -12,7 +12,7 @@ do
   local function inside(what)
     local row, col = c.cursor()
     local line = c.screen()[row]
-    local column = line:match("^%s*%d+ ┃   ┃ ") or line:match("^%s*%d+ ┃ ▶ ┃ ")
+    local column = line:match("^%s*%d+ ┃     ") or line:match("^%s*%d+ ┃ ▶   ") or line:match("^%s*%d+ ┗━━━━━")
     local code = vim.api.nvim_strwidth(column or "") + 1 -- where code starts
     local at = c.lua("return vim.fn.getline('.') == '' and 1 or vim.fn.virtcol('.')")
     if not check(column ~= nil and col == code + at - 1, "the cursor stays in the box: " .. what) then
@@ -75,13 +75,13 @@ local function boxes_closed(c, what)
   local screen = c.screen()
   for r = 1, #screen - 2 do -- without the status line and the command line
     local line = screen[r]
-    if line:find("┏━━━┳", 1, true) or line:find("╭───┬", 1, true) then
+    if line:find("┏━━━━", 1, true) or line:find("╭────", 1, true) then
       width = vim.api.nvim_strwidth(line)
       boxes = boxes + 1
       bad = bad or not (vim.endswith(line, "┓") or vim.endswith(line, "╮")) and r
     elseif width then
       bad = bad or vim.api.nvim_strwidth(line) ~= width and r
-      if line:find("┗━━━┻", 1, true) or line:find("╰───┴", 1, true) then
+      if line:find("┗━━━━", 1, true) or line:find("╰────", 1, true) then
         width = nil
       end
     end
@@ -108,12 +108,74 @@ do
   c.open(list)
   local rows = {}
   for r, line in ipairs(c.screen()) do
-    rows[r] = line:gsub("^.-┃ . ┃ ", ""):gsub("┃$", "")
+    rows[r] = line:gsub("^.-┃ .   ", ""):gsub("┃$", "")
   end
   check(table.concat(rows):gsub("%s+", ""):find(long:gsub("%s+", ""), 1, true) ~= nil, "a wrapped line shows every character")
   c.lua("vim.api.nvim_win_set_width(0, 60) vim.o.columns = 90")
   c.settle()
   boxes_closed(c, "boxes follow the new size")
+  c.stop()
+end
+
+-- ───────────── moving the cursor moves nothing else ─────────────
+do
+  local c = child.new({ lines = 50 })
+  c.open({
+    { "a1 = 1\n\na2 = 2", "code", "out1\n" },
+    { "b1 = 1" },
+    { "# Head1\n\n|cc1|cc2|\n|-|-|\n|cc3|cc4|", "markdown" },
+    { "Text1", "markdown" },
+    { "" },
+    { "d1 = 1", "code", "out2\nout3\n" },
+    { "e1 = 1" },
+  })
+  --- The screen row of every word that has a number in it.
+  local function where()
+    local at = {}
+    for r, line in ipairs(c.screen()) do
+      for word in line:sub(5):gmatch("%a+%d+") do
+        at[#at + 1] = word .. " " .. r
+      end
+    end
+    return table.concat(at, ", ")
+  end
+  local before, moved = where(), nil
+  for key in ("jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"):gmatch(".") do
+    c.keys(key)
+    if where() ~= before and not moved then
+      moved = c.lua("return vim.fn.line('.')")
+      c.show()
+    end
+  end
+  check(not moved, "nothing moves when the cursor does" .. (moved and ": it did at line " .. moved or ""))
+  c.keys("gg3jo")
+  check(where() ~= before, "a new line does make room")
+  c.keys("<Esc>u")
+  check(where() == before, "and undo takes it back")
+  c.stop()
+end
+
+-- ───────────── running a cell again doesn't make the rest jump ─────────────
+do
+  local c = child.new()
+  c.open({ { "a = 1", "code", "one\ntwo\nthree\n" }, { "b = 2" } })
+  local function becomes(run, lines)
+    c.lua([[
+      local run, lines = ...
+      local x = nb.layout(buf)[1]
+      local cs = nb.bufs[buf].cells[x.id]
+      cs.state, cs.count = run, 1
+      cs.rendered = { lines = vim.tbl_map(function(l) return { { l } } end, lines), images = {}, files = {}, truncated = 0 }
+      view.touch(buf, x)
+    ]], run, lines)
+    c.settle()
+    return (c.find("b = 2"))
+  end
+  local before = c.find("b = 2")
+  check(becomes("running", {}) == before and not c.find("two"), "it starts: the old output goes, its room stays")
+  check(becomes("running", { "new" }) == before and c.find("▾   new") ~= nil, "the first line comes")
+  check(becomes("running", { "1", "2", "3", "4" }) == before + 1, "more than last time makes room")
+  check(becomes("done", { "new" }) == before - 2, "done: as long as it is")
   c.stop()
 end
 
@@ -125,7 +187,7 @@ do
   local function outputs()
     local out, code = {}, nil
     for _, line in ipairs(c.screen()) do
-      code = line:match("┃ (%a = %d)") or line:match("│ (%a = %d)") or code
+      code = line:match("%d [┃│].-  (%a = %d)") or code
       local text = line:match("▾   (%a+)")
       if text then
         out[#out + 1] = code:sub(1, 1) .. ":" .. text
@@ -217,12 +279,12 @@ do
   local before = c.lua(read, options)
   c.lua("_G.other = buf")
   c.open({ { "a = 1", "code", "out\n" }, { "b = 2" } })
-  check(c.find("MINE ┏━━━┳") ~= nil, "the user's own status column stays in front of the boxes")
+  check(c.find("MINE ┏━━━━") ~= nil, "the user's own status column stays in front of the boxes")
   c.lua("vim.cmd.buffer(_G.other)")
   check(vim.deep_equal(before, c.lua(read, options)), "the window is as it was when another buffer is shown")
   c.lua("vim.cmd.buffer('#')")
   c.settle()
-  check(c.find("MINE ┏━━━┳") ~= nil, "and has boxes again with the notebook")
+  check(c.find("MINE ┏━━━━") ~= nil, "and has boxes again with the notebook")
   c.lua("vim.cmd('split') vim.cmd.buffer(_G.other)")
   check(vim.deep_equal(before, c.lua(read, options)), "a split that shows another buffer")
   c.lua("vim.cmd.close()")
@@ -230,7 +292,7 @@ do
   c.lua("vim.cmd('vsplit') vim.cmd('vertical resize 40')")
   c.settle()
   local line = c.screen()[2]
-  local _, tops = line:gsub("┏━━━┳", "")
+  local _, tops = line:gsub("┏━━━━", "")
   local ends = vim.api.nvim_strwidth(line:match("^.-┓"))
   if not check(tops == 2 and ends == 40 and vim.api.nvim_strwidth(line) == 120, "two windows of different widths, both boxes closed") then
     c.show()
@@ -244,13 +306,13 @@ do
   ]])
   c.settle()
   c.settle()
-  if not check(c.find("│┏━━━┳ 1") ~= nil or c.find("MINE ┏━━━┳ 1") ~= nil, "a floating window has boxes") then
+  if not check(c.find("│┏━━━━ 1") ~= nil or c.find("MINE ┏━━━━ 1") ~= nil, "a floating window has boxes") then
     c.show()
   end
   c.lua("vim.cmd.close()")
   c.settle()
   local rows = table.concat(c.screen(), "\n")
-  check(select(2, rows:gsub("┏━━━┳", "")) == 1, "nothing of it is left after closing it")
+  check(select(2, rows:gsub("┏━━━━", "")) == 1, "nothing of it is left after closing it")
 
   -- options changed while the notebook is shown
   c.keys(":set nonumber signcolumn=yes<CR>")
@@ -258,7 +320,7 @@ do
   boxes_closed(c, "boxes are closed after :set nonumber signcolumn=yes")
   c.keys(":set statuscolumn=%l\\ NEW\\ <CR>")
   c.settle()
-  check(c.find("NEW ┏━━━┳") ~= nil, "a new status column is taken over")
+  check(c.find("NEW ┏━━━━") ~= nil, "a new status column is taken over")
   c.lua("vim.fn.append(vim.fn.line('$'), vim.fn['repeat']({ 'x' }, 1200))")
   c.settle()
   boxes_closed(c, "boxes are closed after the line numbers got wider")
@@ -269,11 +331,37 @@ do
   c = child.new()
   c.open({ { "a = 1" } })
   c.lua("vim.fn.sign_define('T', { text = '>>' }) vim.fn.sign_place(1, '', 'T', buf, { lnum = 2 })")
-  if not check(c.find(">>  2 ┃ ▶ ┃ a = 1") ~= nil, "signs and numbers without a status column") then
+  if not check(c.find(">>  2 ┃ ▶   a = 1") ~= nil, "signs and numbers without a status column") then
     c.show()
   end
   c.keys(":set nonumber<CR>")
-  check(c.find(">>┃ ▶ ┃ a = 1") ~= nil, "signs only")
+  check(c.find(">>┃ ▶   a = 1") ~= nil, "signs only")
+  c.stop()
+end
+
+-- ───────────── wrapped lines ─────────────
+do
+  local c = child.new({ columns = 60 })
+  -- 47 of 50 columns, then a word that doesn't fit: the row ends in free columns
+  c.open({ { ("a"):rep(46) .. "," .. ("b"):rep(20) .. "\nb = 2" }, { ("a"):rep(46) .. ", " .. ("b"):rep(20) } })
+  boxes_closed(c, "the edge is there on a row that a word leaves early")
+  c.keys("jA<Esc>")
+  boxes_closed(c, "also with the cursor in it")
+  c.stop()
+end
+
+-- ───────────── the toolbar fits ─────────────
+do
+  local c = child.new({ columns = 120 })
+  c.open({ { "a = 1" } })
+  local bad
+  for width = 24, 120, 4 do
+    c.lua("vim.o.columns = ... nb.bufs[buf].kernel = { state = 'preparing', display_name = 'Python 3.12 · project', gpu = true }", width)
+    c.lua("vim.cmd.redrawstatus()")
+    local line = c.screen()[1]
+    bad = bad or not (vim.startswith(line, " ▶") and vim.endswith(line, "▾")) and width .. ": " .. line
+  end
+  check(not bad, "the toolbar fits in every width " .. (bad or ""))
   c.stop()
 end
 
@@ -296,14 +384,14 @@ do
   end
   local typed = c.lua("return vim.api.nvim_buf_get_lines(buf, -5, -1, false)")
   check(table.concat(typed, "|") == "x = f(1)|if x:|  y|  z", "scrolling doesn't disturb typing: " .. table.concat(typed, "|"))
-  check(c.find("┗━━━┻") ~= nil, "typing at the end keeps the bottom edge in view")
+  check(c.find("┗━━━━") ~= nil, "typing at the end keeps the bottom edge in view")
   c.keys("<Esc>u")
   c.keys("gg")
   local fits = true
   for _ = 1, 25 do
     c.keys("j")
     local row = c.lua("local v = view.views[vim.api.nvim_get_current_win()] return v.row == v.last")
-    fits = fits and (not row or c.find("┗━━━┻") ~= nil)
+    fits = fits and (not row or c.find("┗━━━━") ~= nil)
   end
   check(fits, "the bottom edge is in view when the cursor is on the last line of a cell")
   c.keys("gg13jzb")
@@ -342,13 +430,15 @@ do
   c.open({ { "a = 1\ndef f():\n    pass\n    return", "code", "out\n" }, { "# Title\n\nmore", "markdown" }, { "b = 2" } })
   c.keys(":3,5fold<CR>gg")
   boxes_closed(c, "the end of a cell folded away")
-  local edge, out = c.find("┗━━━┻"), c.find("▾   out")
+  local edge, out = c.find("┗━━━━"), c.find("▾   out")
   check(edge and out == edge + 1, "its bottom edge and output are still there")
   c.keys(":3foldopen<CR>")
   boxes_closed(c, "opened again")
   check(select(2, table.concat(c.screen(), "\n"):gsub("▾   out", "")) == 1, "the output is there once")
   c.keys("zE:1,5fold<CR>")
   check(c.find("▸   a = 1") ~= nil and not c.find("out"), "a whole cell folded: one line that says what it is")
+  c.keys("zE:1,6fold<CR>")
+  check(c.find("Title") - c.find("▸   a = 1") == 3, "with the blank line below it folded too, there is still a gap")
   c.keys("zE:7,10fold<CR>")
   if not check(c.find("▸   Title") ~= nil, "a folded text cell says what it is") then
     c.show()
@@ -376,8 +466,8 @@ do
       c.show()
     end
   end
-  local top = c.find("┏━━━┳")
-  local _, left = c.find("┏━━━┳")
+  local top = c.find("┏━━━━")
+  local _, left = c.find("┏━━━━")
   c.click(top + 1, left + 2)
   ran("cell0", "▶")
   c.click(top, left + 1)
@@ -400,7 +490,7 @@ do
   end
   row, col = c.find("▾   out")
   c.click(row, col)
-  check(c.find("▸   2 lines of output") ~= nil and not c.find("more"), "click on ▾ folds the output")
+  check(c.find("▸   2 lines hidden") ~= nil and not c.find("more"), "click on ▾ folds the output")
   c.click(row, col)
   check(c.find("more") ~= nil, "and again unfolds it")
   row, col = c.find("more")

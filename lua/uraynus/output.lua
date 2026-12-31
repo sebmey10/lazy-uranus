@@ -57,8 +57,37 @@ local function is_picture(line)
   return type(hl) == "string" and vim.startswith(hl, "UraynusPx_")
 end
 
-local function plural(n)
-  return ("%d line%s of output"):format(n, n == 1 and "" or "s")
+local function plural(n, what)
+  return ("%d %s%s"):format(n, what, n == 1 and "" or "s")
+end
+
+--- What is hidden while an output is folded: "12 lines, 1 picture".
+local function summary(r)
+  local pictures, lines, hidden = {}, 0, r.truncated or 0
+  for _, image in ipairs(r.images or {}) do
+    pictures[(image.line or #r.lines) + 1] = true
+  end
+  for n, line in ipairs(r.lines) do
+    lines = lines + (pictures[n] and 0 or is_picture(line) and 0 or 1)
+  end
+  lines = lines - (hidden > 0 and 1 or 0) + hidden -- one line says how many are left out
+  local parts = {}
+  if lines > 0 then
+    parts[1] = plural(lines, "line")
+  end
+  if #(r.images or {}) > 0 then
+    parts[#parts + 1] = plural(#r.images, "picture")
+  end
+  return #parts > 0 and table.concat(parts, ", ") .. " hidden" or "hidden"
+end
+
+--- Did the user stop the cell? The engine then ends its output with a line that says so
+--- (src/render/traceback.rs) in place of an error.
+---@param cs uraynus.CellState
+function M.was_stopped(cs)
+  local r = cs.rendered
+  local last = r and not r.error and r.lines[#r.lines]
+  return last and last[1] ~= nil and last[1][2] == "UraynusDim" and vim.startswith(last[1][1], "stopped")
 end
 
 --- Does the cell show an output?
@@ -76,9 +105,7 @@ function M.lines(cs, width, pad)
   local r = cs.rendered
   local arrow = { pad .. (cs.folded and "  ▸" or "  ▾") .. (" "):rep(GUTTER - 3), "UraynusFaint" }
   if cs.folded then
-    local n = #r.lines + (r.truncated or 0)
-    local what = n > 0 and plural(n) or "output hidden"
-    return { { arrow, { what, "UraynusFaint" } } }
+    return { { arrow, { summary(r), "UraynusFaint" } } }
   end
   local blank = { pad .. (" "):rep(GUTTER) }
   local out = {}

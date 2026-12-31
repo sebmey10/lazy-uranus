@@ -22,13 +22,13 @@ end
 
 -- Only what a reader reaches for all the time. Running one cell is the ▶ on the cell;
 -- restarting, clearing and changing the kernel are in the kernel menu on the right.
----@type {icon: string, label: string, hl: string, busy?: boolean, fn: fun()}[]
+---@type {long: string, short: string, hl: string, busy?: boolean, fn: fun()}[]
 M.buttons = {
-  { icon = "▶", label = "Run all", hl = "UraynusButtonRun", fn = function() require("uraynus.actions").run("all") end },
-  { icon = "+", label = "Code", hl = "UraynusButton", fn = add_cell("code") },
-  { icon = "¶", label = "Text", hl = "UraynusButton", fn = add_cell("markdown") },
-  { icon = "≡", label = "Outline", hl = "UraynusButton", fn = function() require("uraynus.sections").outline() end },
-  { icon = "■", label = "Stop", hl = "UraynusButtonStop", busy = true, fn = function() require("uraynus.kernel").interrupt() end },
+  { long = "▶ Run all", short = "▶", hl = "UraynusButtonRun", fn = function() require("uraynus.actions").run("all") end },
+  { long = "+ Code", short = "+", hl = "UraynusButton", fn = add_cell("code") },
+  { long = "+ Text", short = "¶", hl = "UraynusButton", fn = add_cell("markdown") },
+  { long = "≡ Outline", short = "≡", hl = "UraynusButton", fn = function() require("uraynus.sections").outline() end },
+  { long = "■ Stop", short = "■", hl = "UraynusButtonStop", busy = true, fn = function() require("uraynus.kernel").interrupt() end },
 }
 local KERNEL = 99 -- number of the kernel's click region
 
@@ -56,19 +56,19 @@ function M.render()
   local busy = require("uraynus.kernel").is_busy(st)
   local state = states[st.kernel.state] or { st.kernel.state, "UraynusFaint" }
   local name = " " .. (st.kernel.display_name or "no kernel") .. (st.kernel.gpu and "  GPU" or "") .. "  "
-  local what = (" %s ▾ "):format(state[1])
 
   ---@return string bar, integer width
-  local function build(labels, with_name)
+  local function build(labels, with_name, with_state)
     local parts, used = {}, 0
     for i, b in ipairs(M.buttons) do
       if busy or not b.busy then
-        local text = labels and (" %s %s "):format(b.icon, b.label) or (" %s "):format(b.icon)
+        local text = (" %s "):format(labels and b.long or b.short)
         used = used + api.nvim_strwidth(text) + 1
         parts[#parts + 1] = ("%%#%s#%%%d@UraynusClick@%s%%X"):format(b.hl, i, text)
       end
     end
     local left = with_name and name or " "
+    local what = with_state and (" %s ▾ "):format(state[1]) or " ▾ "
     used = used + api.nvim_strwidth(left .. "●" .. what)
     return ("%s%%#UraynusToolbar#%%=%%%d@UraynusClick@%%#UraynusButton#%s%%#%s#●%%#UraynusButton#%s%%X"):format(
       table.concat(parts, "%#UraynusToolbar# "),
@@ -80,13 +80,14 @@ function M.render()
   end
   -- the richest one that fits
   local width = api.nvim_win_get_width(win)
-  for _, try in ipairs({ { true, true }, { true, false }, { false, true } }) do
-    local bar, used = build(try[1], try[2])
+  local bar, used
+  for _, try in ipairs({ { true, true, true }, { true, false, true }, { false, true, true }, { false, false, true }, {} }) do
+    bar, used = build(unpack(try, 1, 3))
     if used <= width then
-      return bar
+      break
     end
   end
-  return (build(false, false))
+  return bar
 end
 
 function M.click(number)

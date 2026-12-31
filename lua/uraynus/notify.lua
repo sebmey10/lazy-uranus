@@ -88,7 +88,7 @@ function M.finished(buf, id, cs, more)
     return
   end
   local name = vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":t")
-  local time = require("uraynus.view").seconds(took)
+  local time = require("uraynus.box").seconds(took)
   local err = cs.state == "error" and cs.rendered and cs.rendered.error
   local what
   if cs.state == "error" then

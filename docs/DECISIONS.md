@@ -151,3 +151,20 @@ date, decision, why, what it rules out.
 44. **No smooth scrolling in notebooks** (`vim.b.snacks_scroll = false`). LazyVim's animation
     moves the cursor through the lines on the way for up to 0.3 s, and a key pressed meanwhile is
     about the cell it happens to be in: `<S-CR>` twice ran the wrong one.
+39. **A box is made of the cell's own lines** (2026-12-31). The top edge is drawn on the
+    `# %%` line, the bottom edge on the blank line in front of the next cell, and one virtual
+    line keeps the boxes apart. So the cursor is always in or on a box, moving it never moves
+    anything on the screen, and it costs no more rows than before. Typing on that blank line
+    makes it part of the box. "+ Code  + Text" sit on the bottom edge, under "Run above / Run
+    below / Delete": a bar that comes and goes between cells is what made the text jump.
+    Supersedes 12 and 18.
+40. **No line between the left column and the code** (changes 13): an empty compartment on
+    every cell was the loudest thing on the screen. The column is still there, as wide, and
+    still runs the cell where one clicks.
+41. **Colours are picked by contrast**, not by a fixed mix: small text at least 4.5:1, lines
+    and headings 3:1, thin borders about 2:1, in every colorscheme. Yellow is "running" (label,
+    ■, Stop, busy), red only "failed". Edited, skipped, stopped and queued are words in grey.
+42. **An error is told once**: the box says that and how long, an arrow where, the output
+    what. With the output folded, the message moves next to the arrow.
+43. **A running cell keeps the rows of its last output** until it is done, so running it again
+    doesn't make everything below jump up and down.

@@ -83,7 +83,7 @@ local function describe(cs)
   elseif cs.state == "aborted" then
     return "skipped"
   end
-  local time = cs.elapsed and require("uraynus.view").seconds(cs.elapsed)
+  local time = cs.elapsed and require("uraynus.box").seconds(cs.elapsed)
   return cs.state == "error" and "failed" .. (time and " after " .. time or "") or time or "done"
 end
 
