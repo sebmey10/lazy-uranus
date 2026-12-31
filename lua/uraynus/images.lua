@@ -333,9 +333,6 @@ function M.leave()
   for _, picture in pairs(pictures) do
     forget(picture)
   end
-  if M.protocol() == "sixel" then
-    terminal.send("\27[0m\0277") -- the shell gets the colours that were stored last
-  end
 end
 
 return M

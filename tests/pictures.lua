@@ -165,6 +165,8 @@ if vim.api.nvim_ui_send then
   check(#painted(c.sent()) == 10, "painted again after that")
   c.keys(":mode<CR>")
   check(#painted(c.sent()) == 10, "and when the screen is cleared")
+  c.lua("vim.api.nvim_exec_autocmds('VimSuspend', {})")
+  check(c.sent():find("\27[0m\0277", 1, true) ~= nil, "<C-z> leaves no colours to the shell")
   c.lua("require('uraynus.actions').toggle_output(nb.layout(buf)[1])")
   paint, wiped = painted(c.sent())
   check(#paint == 0 and #wiped == 10, "a folded output takes its picture along")

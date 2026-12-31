@@ -46,9 +46,12 @@ local function pixels(cells, size)
   return math.floor(cells * size + 0.5)
 end
 
+local stored = false -- the terminal has our colours stored
+
 --- Write without moving the cursor or changing the colours Neovim has set.
 local function send(parts)
   if #parts > 0 then
+    stored = true
     terminal.send("\0277" .. table.concat(parts) .. "\0278")
   end
 end
@@ -298,8 +301,9 @@ function M.after(places, narrow)
 end
 
 --- Messages and long command lines scroll the screen too, at the bottom and without a sign.
+local group = api.nvim_create_augroup("uraynus.sixel", {})
 api.nvim_create_autocmd({ "CmdlineLeave", "ModeChanged" }, {
-  group = api.nvim_create_augroup("uraynus.sixel", {}),
+  group = group,
   callback = function(ev)
     local scrolled = vim.startswith(ev.match, "r")
     if ev.event == "CmdlineLeave" then
@@ -307,6 +311,16 @@ api.nvim_create_autocmd({ "CmdlineLeave", "ModeChanged" }, {
     end
     if scrolled and next(painted) then
       vim.schedule(vim.cmd.mode) -- draw everything again
+    end
+  end,
+})
+
+--- Back to the shell, which gets the colours that were stored last.
+api.nvim_create_autocmd({ "VimSuspend", "VimLeavePre" }, {
+  group = group,
+  callback = function()
+    if stored then
+      terminal.send("\27[0m\0277")
     end
   end,
 })
