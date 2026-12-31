@@ -7,8 +7,8 @@ import tempfile
 import time
 from pathlib import Path
 
-import test_remote
 from harness import Engine, Notebook
+from test_remote import MISSING as NO_SERVER, Server
 
 HAS = {name: importlib.util.find_spec(name) is not None for name in ("numpy", "pandas", "torch", "polars")}
 
@@ -168,9 +168,9 @@ IPKernelApp.launch_instance(kernel_class=Other)
 
 
 def test_a_kernel_on_a_server():
-    if test_remote.MISSING:
-        return test_remote.MISSING
-    with test_remote.Server() as server, Engine() as e:
+    if NO_SERVER:
+        return NO_SERVER
+    with Server() as server, Engine() as e:
         nb = Notebook(e, "x = 5")
         nb.call("connect", url=server.url, name="python3")
         nb.finish()
