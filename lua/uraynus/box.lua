@@ -6,6 +6,7 @@
 local api = vim.api
 local config = require("uraynus.config")
 local cells = require("uraynus.cells")
+local output = require("uraynus.output")
 
 local M = {}
 
@@ -59,12 +60,14 @@ function M.label(view, c)
   elseif cs.state == "queued" then
     add("queued", "UraynusPromptQueued")
   elseif cs.state == "aborted" then
-    add("skipped, an earlier cell failed", "UraynusStale")
+    add("skipped, an earlier cell stopped", "UraynusStale")
   else
     if cs.count then
       add(tostring(cs.count), "UraynusQuiet")
     end
-    if cs.state == "error" then
+    if cs.state == "error" and output.was_stopped(cs) then
+      add("stopped", "UraynusQuiet")
+    elseif cs.state == "error" then
       add("failed", "UraynusPromptError")
     end
     if cs.elapsed and (cs.state == "done" or cs.state == "error") then
@@ -127,9 +130,8 @@ local ADD = {
 ---@return uraynus.Buttons
 local function buttons(view, c, list, taken)
   local b, border = M.border(view, c)
-  -- on a box they stay one step away from the corner; a text cell has no edge
-  local code = c.kind == "code"
-  local stop = view.width - (code and 2 or 0)
+  local code = c.kind == "code" -- a text cell has no edge, but the same places
+  local stop = view.width - 2
   for _, size in ipairs({ "long", "short" }) do
     local chunks, spots, width = {}, {}, 0
     for i, button in ipairs(list) do
@@ -192,8 +194,10 @@ function M.bottom_edge(view, c)
 end
 
 --- A text cell has no edges: its buttons on an empty row.
-function M.bare(right)
-  return vim.list_extend({ { (" "):rep(right.start) } }, right.chunks)
+function M.bare(view, right)
+  local chunks = vim.list_extend({ { (" "):rep(right.start) } }, right.chunks)
+  chunks[#chunks + 1] = { (" "):rep(view.width - right.stop) }
+  return chunks
 end
 
 --- The left column on a line of the box: `┃ ▶   `. As wide as column.WIDTH.

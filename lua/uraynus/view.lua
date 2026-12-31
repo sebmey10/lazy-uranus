@@ -105,41 +105,42 @@ function View:draw_top(c)
   if #label > 0 then
     label[#label + 1] = { " " }
   end
-  self:draw_edge(c.row, box.edge(self, c, label, box.width_of(label), actions, corner))
+  self:draw_over(c.row, box.edge(self, c, label, box.width_of(label), actions, corner))
   local line = text_at(self.buf, c.row)
   if #line > self.width then
     put(self.buf, c.row, 0, { end_col = #line, conceal = "" }) -- a long title would show on the next row
   end
 end
 
---- Draw over a whole line.
-function View:draw_edge(row, chunks)
-  put(self.buf, row, 0, {
-    virt_text = chunks,
-    virt_text_win_col = 0,
-    hl_mode = self.visual and "combine" or "replace", -- show that it is selected
-  })
+--- Draw over a whole line. What it hides is hidden with its colours (a search match), but
+--- one can see that the line is selected or that the cursor is there.
+function View:draw_over(row, chunks)
+  local combine = self.visual or row == self.row and cells.drawn_at(state(self.buf), row).kind ~= "code"
+  put(self.buf, row, 0, { virt_text = chunks, virt_text_win_col = 0, hl_mode = combine and "combine" or "replace" })
 end
 
 --- The right edge, on every screen row of a line that has room for it: a wrapped line of
 --- code goes through the edge instead of losing a character to it.
 function View:draw_right(c, row)
   local b, border = box.border(self, c)
-  local function edge(col, gap)
-    put(self.buf, row, col, { virt_text = { { gap .. b.v, border } }, virt_text_win_col = self.width - #gap - 1 })
-  end
   local lnum, width = row + 1, self.width
+  --- `used`: columns of text on that screen row. With room for it there is some air between
+  --- the edge and a diagnostic that is cut off there.
+  local function edge(col, used)
+    put(self.buf, row, col, { virt_text = { { b.v, border } }, virt_text_win_col = width - 1 })
+    if used < width - 1 then
+      put(self.buf, row, col, { virt_text = { { " " } }, virt_text_win_col = width - 2, hl_mode = "combine" })
+    end
+  end
   local size = vim.fn.virtcol({ lnum, "$" }, false, self.win) - 1
-  if size < width - 1 then
-    return edge(0, " ") -- keep some air after a diagnostic that is cut off here
-  elseif not self.wrap or size < width then
-    return edge(0, "")
+  if not self.wrap or size < width then
+    return edge(0, size)
   end
   local text = text_at(self.buf, row)
   for from = 1, size, width do
     local to = from + width - 1
     if to > size or text:sub(vim.fn.virtcol2col(self.win, lnum, to)):find("^%s") then
-      edge(vim.fn.virtcol2col(self.win, lnum, from) - 1, "")
+      edge(vim.fn.virtcol2col(self.win, lnum, from) - 1, math.min(size - from + 1, width))
     end
   end
 end
@@ -157,6 +158,7 @@ function View:draw_error(c, row)
     put(self.buf, row, 0, {
       virt_text = box.cut({ { text, "UraynusPromptError" } }, room),
       virt_text_pos = "eol",
+      hl_mode = "combine",
       priority = 90,
     })
   end
@@ -169,10 +171,10 @@ function View:draw_folded(c)
     first = first:gsub("^" .. vim.pesc(state(self.buf).comment) .. "[%s#]*", "")
   end
   local count = ("  %d lines"):format(c.last - c.start + 1)
-  local text = box.cut({ { "▸ " .. vim.trim(first), "UraynusQuiet" } }, self.width - #count - 1)
-  text[#text + 1] = { count, "UraynusFaint" }
-  text[#text + 1] = { (" "):rep(math.max(self.width - box.width_of(text), 0)) }
-  put(self.buf, c.row, 0, { virt_text = text, virt_text_win_col = 0, hl_mode = "combine" })
+  local text = box.cut({ { "▸ " .. vim.trim(first), { "Folded", "UraynusQuiet" } } }, self.width - #count - 1)
+  text[#text + 1] = { count, { "Folded", "UraynusFaint" } }
+  text[#text + 1] = { (" "):rep(math.max(self.width - box.width_of(text), 0)), "Folded" }
+  self:draw_over(c.row, text)
 end
 
 function View:draw_markdown(c, row)
@@ -180,14 +182,15 @@ function View:draw_markdown(c, row)
     if self.inserting and row == self.row then
       return
     end
-    return put(self.buf, row, 0, { virt_text = box.bare(box.actions(self, c)), virt_text_win_col = 0, hl_mode = "combine" })
+    return self:draw_over(row, box.bare(self, box.actions(self, c)))
   end
   local line = c.markdown and c.markdown[row - c.first + 1]
   if line then
     local show = row ~= self.row and "all" or self.inserting and "typing" or "source"
     markdown.draw(self.buf, ns, row, line, show, self.wrap and self.width or nil)
     if row == c.first and not c.text:find("%w") then
-      put(self.buf, row, 0, { virt_text = { { "Write text here", "UraynusPlaceholder" } }, virt_text_pos = "eol" })
+      local hint = { { "Write text here", "UraynusPlaceholder" } }
+      put(self.buf, row, 0, { virt_text = hint, virt_text_pos = "eol", hl_mode = "combine" })
     end
   end
 end
@@ -203,11 +206,7 @@ function View:draw_line(row)
       self:draw_folded(c)
     end
   elseif row == self:separator(c) then
-    if code then
-      self:draw_edge(row, box.bottom_edge(self, c))
-    elseif c == self.cell then
-      put(self.buf, row, 0, { virt_text = box.bare(box.adding(self, c)), virt_text_win_col = 0, hl_mode = "combine" })
-    end
+    self:draw_over(row, code and box.bottom_edge(self, c) or box.bare(self, box.adding(self, c)))
   elseif not code then
     self:draw_markdown(c, row)
   elseif row == c.row then
@@ -247,7 +246,7 @@ function View:lines_after(c)
   local separator = self:separator(c)
   if c.kind ~= "code" then
     if not separator and c == self.cell then
-      add("edge", { { (" "):rep(column.WIDTH) } }, box.bare(box.adding(self, c)))
+      add("edge", { { (" "):rep(column.WIDTH) } }, box.bare(self, box.adding(self, c)))
     end
     return lines, parts
   end

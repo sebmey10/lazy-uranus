@@ -56,10 +56,9 @@ function M.render()
   local busy = require("uraynus.kernel").is_busy(st)
   local state = states[st.kernel.state] or { st.kernel.state, "UraynusFaint" }
   local name = " " .. (st.kernel.display_name or "no kernel") .. (st.kernel.gpu and "  GPU" or "") .. "  "
-  local what = (" %s ▾ "):format(state[1])
 
   ---@return string bar, integer width
-  local function build(labels, with_name)
+  local function build(labels, with_name, with_state)
     local parts, used = {}, 0
     for i, b in ipairs(M.buttons) do
       if busy or not b.busy then
@@ -69,6 +68,7 @@ function M.render()
       end
     end
     local left = with_name and name or " "
+    local what = with_state and (" %s ▾ "):format(state[1]) or " ▾ "
     used = used + api.nvim_strwidth(left .. "●" .. what)
     return ("%s%%#UraynusToolbar#%%=%%%d@UraynusClick@%%#UraynusButton#%s%%#%s#●%%#UraynusButton#%s%%X"):format(
       table.concat(parts, "%#UraynusToolbar# "),
@@ -80,13 +80,14 @@ function M.render()
   end
   -- the richest one that fits
   local width = api.nvim_win_get_width(win)
-  for _, try in ipairs({ { true, true }, { true, false }, { false, true } }) do
-    local bar, used = build(try[1], try[2])
+  local bar, used
+  for _, try in ipairs({ { true, true, true }, { true, false, true }, { false, true, true }, { false, false, true }, {} }) do
+    bar, used = build(unpack(try, 1, 3))
     if used <= width then
-      return bar
+      break
     end
   end
-  return (build(false, false))
+  return bar
 end
 
 function M.click(number)

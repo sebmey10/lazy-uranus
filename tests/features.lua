@@ -222,7 +222,7 @@ do
   check(not screen():find("edited since run", 1, true), "undoing the edit clears the mark")
   actions.toggle_output(c)
   view.sync(buf)
-  check(cs.folded and screen():find("▸   1 line of output", 1, true) ~= nil, "folded output is one line")
+  check(cs.folded and screen():find("▸   1 line hidden", 1, true) ~= nil, "folded output is one line")
   actions.toggle_output(c)
   view.sync(buf)
   check(screen():find("▾   out", 1, true) ~= nil, "unfolded output is back")

@@ -74,9 +74,9 @@ function M.setup_highlights()
   M.page = { bg = ("#%06x"):format(bg), fg = ("#%06x"):format(fg) }
 
   --- A colour of the colorscheme, made lighter or darker until it can be read.
-  local function colour(ratio, ...)
+  local function colour(ratio, cterm, ...)
     local hl = get_hl(first(...) or "Normal")
-    return { fg = readable(hl.fg or fg, dark and 0xffffff or 0, bg, ratio), ctermfg = hl.ctermfg }
+    return { fg = readable(hl.fg or fg, dark and 0xffffff or 0, bg, ratio), ctermfg = hl.ctermfg or cterm }
   end
   --- Between background and text, but with a share of the text's own contrast at most: some
   --- colorschemes have pale text. The numbers are for 'notermguicolors', from the 24 greys
@@ -88,10 +88,10 @@ function M.setup_highlights()
   local function bold(hl)
     return vim.tbl_extend("force", hl, { bold = true })
   end
-  local accent = colour(3, "Function", "Title") -- lines and headings, not small text
-  local running = colour(4.5, "DiagnosticWarn", "WarningMsg")
-  local failed = colour(4.5, "DiagnosticError", "ErrorMsg")
-  local run = colour(4.5, "DiagnosticOk", "String")
+  local accent = colour(3, 4, "Function", "Title") -- lines and headings, not small text
+  local running = colour(4.5, 3, "DiagnosticWarn", "WarningMsg")
+  local failed = colour(4.5, 1, "DiagnosticError", "ErrorMsg")
+  local run = colour(4.5, 2, "DiagnosticOk", "String")
 
   -- labels and buttons: there, but quieter than code and results
   set("UraynusQuiet", grey(5.8, 0.9, 248, 240))

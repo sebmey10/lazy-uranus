@@ -438,7 +438,7 @@ do
   end
   row, col = c.find("▾   out")
   c.click(row, col)
-  check(c.find("▸   2 lines of output") ~= nil and not c.find("more"), "click on ▾ folds the output")
+  check(c.find("▸   2 lines hidden") ~= nil and not c.find("more"), "click on ▾ folds the output")
   c.click(row, col)
   check(c.find("more") ~= nil, "and again unfolds it")
   row, col = c.find("more")
