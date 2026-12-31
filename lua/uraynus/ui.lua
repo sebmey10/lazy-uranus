@@ -37,7 +37,8 @@ function M.setup_highlights()
     UraynusTime = "Comment",
     UraynusOutPrompt = "Constant",
     UraynusOutput = "Normal",
-    UraynusStderr = "DiagnosticWarn",
+    UraynusStderr = "UraynusQuiet",
+    UraynusWarning = "DiagnosticWarn",
     UraynusError = "DiagnosticError",
     UraynusDim = "Comment",
     UraynusImage = "Special",
@@ -69,7 +70,7 @@ function M.setup_highlights()
   local base_bg = normal.bg or (dark and 0x101010 or 0xf8f8f8)
   local base_fg = normal.fg or (dark and 0xe0e0e0 or 0x202020)
   local accent = get_hl("Function").fg or get_hl("Title").fg
-  M.page = dark and { bg = ("#%06x"):format(base_bg), fg = ("#%06x"):format(base_fg) } or nil
+  M.page = { bg = ("#%06x"):format(base_bg), fg = ("#%06x"):format(base_fg) }
   -- Labels and buttons: present, but quieter than code and results.
   local quiet = M.blend(base_bg, base_fg, 0.62)
   local faint = M.blend(base_bg, base_fg, 0.42)
@@ -84,7 +85,7 @@ function M.setup_highlights()
     vim.api.nvim_set_hl(0, "UraynusMdH" .. i, { fg = quiet, bold = true, italic = i > 3, default = true })
   end
   vim.api.nvim_set_hl(0, "UraynusMdUnderline", { underline = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusMdTable", { link = "WinSeparator", default = true })
+  vim.api.nvim_set_hl(0, "UraynusMdTable", { fg = M.blend(base_bg, base_fg, 0.3), default = true })
   local md = {
     UraynusMdCode = { "@markup.raw.markdown_inline", "@markup.raw", "@text.literal", "String" },
     UraynusMdLink = { "@markup.link.label.markdown_inline", "@markup.link", "@text.reference", "Underlined" },
@@ -155,25 +156,47 @@ end
 
 M.defined = {}
 
---- Make sure dynamic truecolor groups (UraynusAnsi_rrggbb) exist.
-function M.ensure_hl(name)
-  if M.defined[name] then
-    return
+--- A colour in a group name: "ff8700", "none", or the text colour of `Uraynus<name>`.
+local function named_colour(name)
+  if name == "none" then
+    return nil
   end
-  M.defined[name] = true
-  local hex = name:match("^UraynusAnsi_(%x%x%x%x%x%x)$")
-  if hex then
-    vim.api.nvim_set_hl(0, name, { fg = "#" .. hex })
-    return
+  return name:match("^%x%x%x%x%x%x$") and "#" .. name or get_hl("Uraynus" .. name).fg
+end
+
+local ATTRIBUTES = { b = "bold", i = "italic", u = "underline", r = "reverse", s = "strikethrough" }
+
+--- The highlight for a chunk from the engine. Groups whose name describes them (see
+--- docs/PROTOCOL.md) are defined on first use. Pixels have a group per colour, not per
+--- pair of colours: Neovim has room for 20 000 groups.
+function M.resolve_hl(name)
+  local known = M.defined[name]
+  if known then
+    return known
   end
+  local hl = name
   local fg, bg = name:match("^UraynusPx_(%w+)_(%w+)$")
   if fg then
-    -- "none" = the page itself: leave the editor's background alone
-    vim.api.nvim_set_hl(0, name, {
-      fg = fg ~= "none" and "#" .. fg or nil,
-      bg = bg ~= "none" and "#" .. bg or nil,
-    })
+    hl = { "UraynusFg_" .. fg, "UraynusBg_" .. bg }
+    vim.api.nvim_set_hl(0, hl[1], { fg = named_colour(fg) })
+    vim.api.nvim_set_hl(0, hl[2], { bg = named_colour(bg) })
   end
+  local tfg, tbg, attributes = name:match("^UraynusSgr_(%w+)_(%w+)_(%a*)$")
+  if tfg then
+    local spec = { fg = named_colour(tfg), bg = named_colour(tbg) }
+    for a in attributes:gmatch(".") do
+      if a == "d" then
+        local text = tonumber((M.page.fg:gsub("#", "")), 16)
+        local from = type(spec.fg) == "string" and tonumber(spec.fg:sub(2), 16) or spec.fg or text
+        spec.fg = M.blend(tonumber((M.page.bg:gsub("#", "")), 16), from, 0.6)
+      else
+        spec[ATTRIBUTES[a]] = true
+      end
+    end
+    vim.api.nvim_set_hl(0, name, spec)
+  end
+  M.defined[name] = hl
+  return hl
 end
 
 --- Can snacks.nvim draw real images (kitty graphics protocol) here?
@@ -196,8 +219,7 @@ function M.blocks_option()
   if not config.images or config.image_blocks == false or M.images_supported() then
     return false
   end
-  local page = M.page or {}
-  return { cols = config.image_max_width, rows = config.image_max_height, bg = page.bg, fg = page.fg }
+  return { cols = config.image_max_width, rows = config.image_max_height, dots = vim.env.LU_DOTS }
 end
 
 function M.open(path)

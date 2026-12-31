@@ -119,6 +119,8 @@ function M.configure()
   M.request("configure", {
     max_lines = cfg.max_output_lines,
     blocks = require("uraynus.ui").blocks_option(),
+    page = require("uraynus.ui").page,
+    width = vim.o.columns - 14,
     auto_kernel = cfg.auto_kernel,
   })
 end
