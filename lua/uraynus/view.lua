@@ -124,6 +124,9 @@ function View:draw_over(row, chunks)
   local c = cells.drawn_at(state(self.buf), row)
   local bare = c.kind ~= "code" and self.folded[c] ~= "all" -- a box or a fold shows the cursor well enough
   local combine = self.visual or bare and row == self.row
+  if bare and not self.visual then -- the cursor belongs at the left, not in text one can't see
+    put(self.buf, row, 0, { end_col = #text_at(self.buf, row), conceal = "" })
+  end
   put(self.buf, row, 0, { virt_text = chunks, virt_text_win_col = 0, hl_mode = combine and "combine" or "replace" })
 end
 
