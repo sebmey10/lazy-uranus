@@ -83,7 +83,7 @@ local function wait_kernel(c, state)
   end, 30)
 end
 
-local c = open({ setup = setup .. "require('uraynus.config').options.auto_kernel = false vim.env.PATH = '/usr/bin:/bin' vim.env.HOME = '/nonexistent'" })
+local c = open({ setup = setup .. "require('uraynus.config').options.auto_kernel = false vim.env.PATH = '/usr/bin:/bin' vim.env.HOME = vim.fn.tempname()" })
 try_all(c, "without a kernel to start")
 c.stop()
 
@@ -141,7 +141,20 @@ check(c.errors() == "", "every command outside a notebook " .. c.errors())
 c.stop()
 
 c = open()
-c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = '/nonexistent' require('uraynus.config').options.auto_install = false")
+c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = '/nonexistent/uraynus' require('uraynus.config').options.auto_install = false")
 try_all(c, "the engine is missing")
 c.stop()
+-- ───────────── a config from before the plugin was renamed ─────────────
+do
+  c = child.new({ setup = [[
+    _G.told = {}
+    vim.notify = function(m) told[#told + 1] = m end
+    require("uranus").setup({ boxed_cells = true, border = "heavy", binary = nil })
+  ]] })
+  local told = c.lua("return table.concat(told, '\\n')")
+  check(told:find('write require("uraynus")', 1, true) and told:find("no option `boxed_cells`", 1, true), "is told what to change: " .. told)
+  check(c.lua("return require('uraynus.config').border") == "heavy", "and goes on working")
+  c.stop()
+end
+
 finish()
