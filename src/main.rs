@@ -367,11 +367,18 @@ fn push_output(outputs: &mut Vec<Value>, mut out: Value) {
             && last["output_type"] == "stream"
             && last["name"] == out["name"]
         {
-            let merged = format!("{}{}", notebook::join_source(&last["text"]), text);
-            last["text"] = Value::String(render::collapse_cr(&merged));
+            // take the text out instead of copying it: it may be long
+            let mut shown = match last["text"].take() {
+                Value::String(s) => s,
+                other => notebook::join_source(&other),
+            };
+            render::append_stream(&mut shown, &text);
+            last["text"] = Value::String(shown);
             return;
         }
-        out["text"] = Value::String(render::collapse_cr(&text));
+        let mut shown = String::new();
+        render::append_stream(&mut shown, &text);
+        out["text"] = Value::String(shown);
     }
     outputs.push(out);
 }
@@ -585,24 +592,7 @@ async fn handle_request(
 
         "configure" => {
             let mut st = shared.lock().await;
-            if let Some(n) = p["max_lines"].as_u64() {
-                st.render.max_lines = n as usize;
-            }
-            if let Some(d) = p["image_dir"].as_str() {
-                st.render.image_dir = PathBuf::from(d);
-            }
-            if p["blocks"].is_object() {
-                let c = p["blocks"]["cols"].as_u64().unwrap_or(80) as u32;
-                let r = p["blocks"]["rows"].as_u64().unwrap_or(20) as u32;
-                let color = |k: &str| p["blocks"][k].as_str().and_then(render::parse_rgb);
-                st.render.blocks = Some(render::Blocks {
-                    cols: c,
-                    rows: r,
-                    page: color("bg").zip(color("fg")),
-                });
-            } else if p.get("blocks").is_some() {
-                st.render.blocks = None;
-            }
+            st.render.configure(p);
             if let Some(b) = p["auto_kernel"].as_bool() {
                 st.auto_kernel = b;
             }
@@ -911,11 +901,7 @@ async fn handle_request(
                 .context("kernel did not answer (is it busy?)")??;
             if req.method == "inspect" {
                 let text = content["data"]["text/plain"].as_str().unwrap_or("");
-                let lines: Vec<String> = render::ansi_lines(text, "")
-                    .into_iter()
-                    .map(|l| l.into_iter().map(|c| c.0).collect())
-                    .collect();
-                Ok(json!({ "found": content["found"], "text": lines.join("\n") }))
+                Ok(json!({ "found": content["found"], "text": render::plain(text) }))
             } else {
                 Ok(content)
             }
@@ -926,14 +912,12 @@ async fn handle_request(
             let st = shared.lock().await;
             let doc = st.docs.get(nb_id).context("notebook is not open")?;
             let c = doc.nb.cell(p_str(p, "cell")?).context("no such cell")?;
-            let opts = render::Opts {
-                max_lines: 0,
-                ..st.render.clone()
-            };
-            let r = render::render(&c.outputs, &opts);
-            Ok(
-                json!({ "text": render::plain_text(&c.outputs), "images": r.images, "files": r.files }),
-            )
+            Ok(render::everything(&c.outputs, &st.render))
+        }
+
+        "sixel" => {
+            let data = render::sixel(p).context("not a picture")?;
+            Ok(json!({ "data": data }))
         }
 
         "export" => {
@@ -996,15 +980,18 @@ async fn main() -> Result<()> {
         .unwrap_or_else(std::env::temp_dir)
         .join("lazy-uraynus")
         .join("outputs");
+    let render = render::Opts {
+        max_lines: 40,
+        image_dir,
+        ..render::Opts::default()
+    };
+    let cache = render.clone();
+    std::thread::spawn(move || cache.clean_cache());
     let shared: Shared = Arc::new(Mutex::new(State {
         docs: HashMap::new(),
         replies: HashMap::new(),
         generation: 0,
-        render: render::Opts {
-            max_lines: 40,
-            image_dir,
-            blocks: None,
-        },
+        render,
         specs_cache: HashMap::new(),
         auto_kernel: true,
         dirty: Vec::new(),
