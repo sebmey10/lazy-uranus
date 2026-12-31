@@ -118,6 +118,9 @@ do
   check(c.lua("return vim.ui._get_urls()[1]") == "https://a.b", "gx knows it")
   c.keys("gg")
   check(c.find("# T") == nil and c.find("https://a.b") == nil, "the comment sign is never shown")
+  c.keys(":set conceallevel=0<CR>")
+  c.keys("j")
+  check(c.find("# |1|<b>2</b>|") ~= nil and c.find("a   b") == nil, "without 'conceallevel' all lines show their source")
   c.stop()
 end
 

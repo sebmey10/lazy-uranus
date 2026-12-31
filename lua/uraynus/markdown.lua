@@ -653,11 +653,11 @@ end
 ---@param cursor_row integer that line shows its source
 ---@param selected? integer[] rows from … to that are selected
 ---@param width integer columns of the text area
+---@param hide boolean false: every line shows its source
 ---@param set fun(row: integer, col: integer, opts: table) set an extmark
 ---@param picture fun(line: uraynus.MarkdownLine, i: integer): table[] the pictures of a line, as rows
 ---@return integer below how many virtual lines there are under the last line
-function M.place(lines, first, cursor_row, selected, width, set, picture)
-  local hide = config.conceal_markdown
+function M.place(lines, first, cursor_row, selected, width, hide, set, picture)
   local function visible(chunks, row)
     if not selected or row < selected[1] or row > selected[2] then
       return chunks

@@ -32,6 +32,7 @@ local M = {}
 ---@field open boolean the selected cell has no separator to show its bottom edge on
 ---@field inserting boolean typing in this window
 ---@field wrap boolean
+---@field conceal boolean 'conceallevel' lets text be hidden
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
 ---@field drawn table<uraynus.Cell, integer> `rev` of the cell when those were made
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
@@ -356,7 +357,8 @@ function View:update(c)
         M.touch(self.buf, c)
       end)
     end
-    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, mark, function(line, i)
+    local hide = config.conceal_markdown and self.conceal
+    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, hide, mark, function(line, i)
       return self:text_pictures(c, line, i)
     end)
   end
@@ -752,6 +754,7 @@ function M.attach(win)
     ns = api.nvim_create_namespace("uraynus.view." .. slot),
     user_column = format,
     wrap = vim.wo[win].wrap,
+    conceal = vim.wo[win].conceallevel > 0,
     inserting = false,
     marks = {},
     drawn = {},
@@ -811,8 +814,9 @@ local function on_win(_, win, buf, top, bottom)
     end)
     return false
   end
-  if v.wrap ~= vim.wo[win].wrap then
-    v.wrap = not v.wrap
+  local wrap, conceal = vim.wo[win].wrap, vim.wo[win].conceallevel > 0
+  if v.wrap ~= wrap or v.conceal ~= conceal then
+    v.wrap, v.conceal = wrap, conceal
     v.drawn = {}
     M.schedule(buf)
   end
