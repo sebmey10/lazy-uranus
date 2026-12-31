@@ -73,8 +73,10 @@ local function restore_answer(value, buf, mask)
     -- the masked text has one extra line at the end (names used in hidden lines)
     local count = api.nvim_buf_line_count(buf)
     for i = #value, 1, -1 do
-      local line = vim.tbl_get(value[i], "range", "start", "line")
-      if line and line >= count then
+      local item = value[i]
+      local line = vim.tbl_get(item, "range", "start", "line")
+      local hint = vim.tbl_get(item, "position", "line")
+      if line and line >= count or hint and (hint >= count or mask.hidden[hint]) then
         table.remove(value, i)
       end
     end
@@ -107,6 +109,7 @@ local restored_methods = {
   ["textDocument/rename"] = true,
   ["textDocument/references"] = true,
   ["textDocument/documentHighlight"] = true,
+  ["textDocument/inlayHint"] = true,
 }
 
 local format_methods = {

@@ -27,7 +27,7 @@ end
 --- a number of brackets, a trailing backslash.
 ---@return integer code_end byte length of the line without its comment and trailing blanks
 local function scan(line, open)
-  local i, code_end = 1, 0
+  local i, code_end = 1, #line
   open.backslash = false
   while i <= #line do
     if open.quote then
@@ -39,30 +39,28 @@ local function scan(line, open)
         open.quote = nil
         i = e + 1
       else
-        i = #line + 1
+        break
       end
-      code_end = math.min(i - 1, #line)
     else
-      local c = line:sub(i, i)
-      if c == "#" then
+      i = line:find("[\"'#%(%)%[%]{}]", i)
+      local c = i and line:sub(i, i)
+      if not c then
+        break
+      elseif c == "#" then
+        code_end = i - 1
         break
       elseif c == '"' or c == "'" then
-        local triple = line:sub(i, i + 2) == c:rep(3)
-        open.quote = triple and c:rep(3) or c
-        i = i + (triple and 3 or 1)
-        code_end = i - 1
+        open.quote = line:sub(i, i + 2) == c:rep(3) and c:rep(3) or c
+        i = i + #open.quote
       else
-        if c:find("[%(%[{]") then
-          open.depth = open.depth + 1
-        elseif c:find("[%)%]}]") then
-          open.depth = math.max(0, open.depth - 1)
-        end
-        if c:find("%S") then
-          code_end = i
-        end
+        local opens = c == "(" or c == "[" or c == "{"
+        open.depth = math.max(0, open.depth + (opens and 1 or -1))
         i = i + 1
       end
     end
+  end
+  while code_end > 0 and line:sub(code_end, code_end):find("%s") do
+    code_end = code_end - 1
   end
   if line:sub(-1) == "\\" and code_end == #line then
     open.backslash = true
