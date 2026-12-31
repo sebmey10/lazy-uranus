@@ -145,6 +145,21 @@ local function draw_header(t)
   vim.wo[t.win][0].winbar = table.concat(bar) .. "%#UraynusTableHead#"
 end
 
+--- The cell under the cursor as one would write it in Python: `0, 3, 17`.
+local function place_in_array(t)
+  local b = t.block
+  local at = { b.labels[api.nvim_win_get_cursor(t.win)[1]], tostring(t.col) }
+  if #b.shape < 2 then
+    return at[1]
+  end
+  local parts = {}
+  for i = 1, #b.shape do
+    local index = b.index and b.index[i] or ":"
+    parts[i] = index == ":" and table.remove(at, 1) or tostring(index)
+  end
+  return table.concat(parts, ", ")
+end
+
 --- The top and bottom of the frame: what one looks at, and about the column and the row.
 local function draw_frame(t)
   local b = t.block
@@ -176,7 +191,8 @@ local function draw_frame(t)
     end
     local col = column(t, t.col)
     if col then
-      footer[1] = { " " .. col.name .. " ", "UraynusTableHeadName" }
+      local name = b.array and b.rows > 0 and ("[%s]"):format(place_in_array(t)) or col.name
+      footer[1] = { " " .. name .. " ", "UraynusTableHeadName" }
       footer[2] = { " " .. col.dtype .. "  " .. (t.note or t.stats[t.col] or "") .. " ", "UraynusQuiet" }
     end
     local row = b.rows > 0 and thousands(b.first + api.nvim_win_get_cursor(t.win)[1]) or "0"
@@ -266,7 +282,7 @@ local function ask_stats(t)
         for _, pair in ipairs(answer or {}) do
           words[#words + 1] = pair[1] .. " " .. pair[2]
         end
-        t.stats[c] = err and "" or table.concat(words, " · ")
+        t.stats[c] = not err and table.concat(words, " · ") or nil
         draw_frame(t)
       end
     end)
@@ -301,6 +317,7 @@ end
 ---@class uraynus.Want
 ---@field row? integer 0-based row to go to; default: stay
 ---@field reload? boolean look at the variable again
+---@field quiet? boolean nobody pressed a key for it: don't interrupt with an error
 
 --- Load the block around a row and the columns on screen, with the order, filter and slice
 --- in `with`, which are only kept if the kernel can do them.
@@ -344,7 +361,11 @@ local function load(t, want, with)
     end
     t.waiting, t.note = false, nil
     if err then
-      ui.notify(err, "WARN")
+      if want.quiet then
+        t.note = err
+      else
+        ui.notify(err, "WARN")
+      end
       t.wanted = { sort = t.sort, filter = t.filter, index = t.index }
       return draw_frame(t)
     end
@@ -382,7 +403,7 @@ local function follow(t)
   local margin = 2 * api.nvim_win_get_height(t.win)
   local top, bottom = vim.fn.line("w0", t.win), vim.fn.line("w$", t.win)
   if (b.first > 0 and top <= margin) or (b.first + #b.labels < b.rows and bottom > #b.labels - margin) then
-    load(t)
+    load(t, { quiet = true })
   end
 end
 
@@ -434,6 +455,7 @@ local function cursor_moved(t)
   if not t.block or t.block.rows == 0 or #t.spots == 0 then
     return
   end
+  t.note = t.waiting and t.note or nil
   local at = vim.fn.virtcol(".")
   local spot = t.spots[1]
   for _, s in ipairs(t.spots) do

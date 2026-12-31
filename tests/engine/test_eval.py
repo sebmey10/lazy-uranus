@@ -134,7 +134,7 @@ def test_a_busy_kernel_is_left_alone():
         nb.finish(0)
         nb.run(1)
         assert "busy" in refused(nb, "variables")
-        assert nb.call("explore", what="stop") is False
+        nb.call("explore", what="stop")
         nb.wait_state(1, "done")
         assert "x" in variables(nb)
 
@@ -163,12 +163,17 @@ def test_stop_a_long_question():
         nb.finish(0)
         waiting = nb.engine.send("explore", nb=nb.path, what="details", args={"name": "s"})
         time.sleep(0.5)
-        assert nb.call("explore", what="stop") is True
+        nb.call("explore", what="stop")
         try:
             nb.engine.answer(waiting, 5)
             raise AssertionError("answered")
         except RuntimeError as error:
             assert "Stopped" in str(error)
+        for i in range(20):  # quick ones, at every moment
+            waiting = nb.engine.send("explore", nb=nb.path, what="variables", args={})
+            time.sleep(0.001 * i)
+            nb.call("explore", what="stop")
+            nb.engine.answer(waiting, 5)
         nb.finish(1)
         assert nb.output(1) == "fine"
 

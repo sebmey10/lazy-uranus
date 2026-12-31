@@ -317,11 +317,10 @@ def details(name):
     kinds = lineage(obj)
     item = describe(obj)
     module = str(type(obj).__module__)
-    head = [("type", type(obj).__name__ if module in ("builtins", "__main__") else f"{module}.{type(obj).__name__}")]
-    if item["info"] not in ("", module.partition(".")[0]):
-        head.append(("what", item["info"]))
+    about = [item["type"] if module in ("builtins", "__main__") else f"{module}.{item['type']}"]
+    about += [part for part in item["info"].split("  ") if part not in ("", module.partition(".")[0])]
     if "torch.Module" in kinds:
-        head.append(("mode", "training" if obj.training else "evaluation"))
+        about.append("training mode" if obj.training else "evaluation mode")
     if "pandas.DataFrame" in kinds:
         import io
 
@@ -336,7 +335,7 @@ def details(name):
         for key, value in itertools.islice(fields.items(), 200):
             about = describe(value, False)
             body += f"  {key}: {about['type']}  {about['info']}\n"
-    return {"head": head, "size": item["size"], "text": body}
+    return {"about": about, "size": item["size"], "text": body}
 
 
 def delete(name):
@@ -754,7 +753,7 @@ def table(target, rows, cols, small=0, reload=False, index=None, filter=None, so
     at = view.rows_at(first, min(rows[1], total))
     left = min(max(cols[0], 0), grid.cols)
     return {
-        "type": type(view.obj).__name__, "shape": list(view.obj.shape), "index": view.index, "filtered": view.filtered,
+        "type": type(view.obj).__name__, "shape": list(view.obj.shape), "index": view.index, "array": isinstance(grid, ArrayGrid), "filtered": view.filtered,
         "all_rows": grid.rows, "rows": total, "cols": grid.cols, "first": first, "left": left,
         "labels": grid.labels(at), "columns": list(grid.block(at, left, min(cols[1], grid.cols))),
     }  # fmt: skip

@@ -201,14 +201,10 @@ local function details(p, v)
     if err then
       return ui.notify(err, "WARN")
     end
-    local lines = {}
-    for _, pair in ipairs(answer.head) do
-      lines[#lines + 1] = ("%-6s %s"):format(pair[1], pair[2])
+    if bytes(answer.size) ~= "" then
+      table.insert(answer.about, bytes(answer.size))
     end
-    if answer.size then
-      lines[#lines + 1] = "size   " .. bytes(answer.size)
-    end
-    ui.show_text(v.name, table.concat(lines, "\n") .. "\n\n" .. answer.text)
+    ui.show_text(v.name, table.concat(answer.about, " · ") .. "\n\n" .. answer.text)
   end)
 end
 
@@ -289,7 +285,7 @@ function M.open()
   vim.bo[buf].modifiable = false
   local float = vim.o.columns < NARROW
   local config = float and vim.tbl_extend("error", float_size(), { border = "rounded" })
-    or { split = "right", win = -1, width = math.max(46, math.floor(vim.o.columns * 0.4)) }
+    or { split = "right", win = -1, width = math.max(46, math.floor(vim.o.columns * 0.43)) }
   config.style = "minimal"
   local p = { buf = buf, nb = nb, first = 1, message = "" }
   p.win = api.nvim_open_win(buf, true, config)

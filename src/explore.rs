@@ -6,24 +6,30 @@
 
 use crate::handlers::Request;
 use crate::render;
-use crate::state::{Doc, Shared};
+use crate::state::Shared;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use tokio::sync::oneshot;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::{Notify, oneshot};
 
 const HELPER: &str = include_str!("explore.py");
+const STOPPED: &str = "Stopped.";
 
 /// `explore {nb, what, args?, cell?}`: call the helper's function `what`. With `cell`, only
 /// if this kernel ran that cell: its number may belong to another one in a new kernel.
+/// `stop` gives up on whatever takes long.
 pub async fn explore(app: &Shared, req: &Request) -> Result<Value> {
     let p = &req.params;
     let what = p["what"].as_str().context("missing parameter 'what'")?;
-    let answer = {
+    let nb = p["nb"].as_str().context("missing parameter 'nb'")?;
+    let (answer, stop) = {
         let mut st = app.lock();
-        let doc = st.doc(p["nb"].as_str().context("missing parameter 'nb'")?)?;
+        let doc = st.doc(nb)?;
         if what == "stop" {
-            return Ok(json!(stop(doc)));
+            doc.kernel.stop_asking.notify_waiters();
+            return Ok(json!(true));
         }
         let conn = doc.kernel.conn.clone();
         let conn = conn.context("The kernel isn't running yet. Run a cell first.")?;
@@ -43,14 +49,13 @@ pub async fn explore(app: &Shared, req: &Request) -> Result<Value> {
         let msg_id = conn.evaluate(&expression(what, &p["args"]))?;
         let (tx, rx) = oneshot::channel();
         doc.kernel.replies.insert(msg_id, tx);
-        rx
+        (rx, doc.kernel.stop_asking.clone())
     };
-    // no time limit: sorting a hundred million rows takes a while, and `stop` ends it
-    let content = answer.await.context("The kernel stopped.")?;
+    let content = wait(app, nb, answer, stop).await?;
     let value = &content["user_expressions"]["answer"];
     match value["status"].as_str() {
         Some("ok") => {}
-        Some(_) if value["ename"] == "KeyboardInterrupt" => bail!("Stopped."),
+        Some(_) if value["ename"] == "KeyboardInterrupt" => bail!(STOPPED),
         Some(_) => {
             let message = value["evalue"].as_str().unwrap_or("");
             bail!(render::plain(message));
@@ -64,13 +69,32 @@ pub async fn explore(app: &Shared, req: &Request) -> Result<Value> {
     }
 }
 
-/// Give up on a question that takes too long. Never touches a running cell.
-fn stop(doc: &Doc) -> bool {
-    let asking = doc.kernel.replies.values().any(|reply| !reply.is_closed());
-    match &doc.kernel.conn {
-        Some(conn) if asking && doc.current.is_none() => conn.interrupt().is_ok(),
-        _ => false,
+/// Wait for the kernel's answer. No time limit: sorting a hundred million rows takes a
+/// while. `stop` ends it.
+async fn wait(
+    app: &Shared,
+    nb: &str,
+    mut answer: oneshot::Receiver<Value>,
+    stop: Arc<Notify>,
+) -> Result<Value> {
+    /// An interrupt that comes before the kernel is at it can get lost, answer and all.
+    const SETTLE: Duration = Duration::from_millis(200);
+    const PATIENCE: Duration = Duration::from_secs(3);
+    let gone = "The kernel stopped.";
+    let asked = Instant::now();
+    tokio::select! {
+        content = &mut answer => return content.context(gone),
+        () = stop.notified() => {}
     }
+    let left = SETTLE.saturating_sub(asked.elapsed());
+    if let Ok(content) = tokio::time::timeout(left, &mut answer).await {
+        return content.context(gone);
+    }
+    if let Some(conn) = &app.lock().doc(nb)?.kernel.conn {
+        conn.interrupt()?;
+    }
+    let content = tokio::time::timeout(PATIENCE, answer).await;
+    content.context(STOPPED)?.context(gone)
 }
 
 /// Python that calls the helper, and creates it the first time. It is a module that isn't in
