@@ -229,7 +229,8 @@ local function stamp(path)
 end
 
 --- Put the text and outputs of an opened notebook in its buffer.
-local function fill(buf, res)
+---@param old? uraynus.Buf what was known before it was loaded again
+local function fill(buf, res, old)
   local st = M.bufs[buf]
   local lines = res.lines
   if #lines == 0 or lines[#lines]:find("^%s*" .. vim.pesc(st.comment) .. "%s*%%%%") then
@@ -253,10 +254,19 @@ local function fill(buf, res)
       cs.ran = c.text -- saved outputs are taken to match the saved code
     end
   end
+  for id, before in pairs(old and old.cells or {}) do
+    local busy = before.state == "running" or before.state == "queued"
+    local cs = id == "selection" and {} or st.cells[id]
+    if busy and cs then -- it goes on: with the code and the clock it was started with
+      cs.state, cs.runs, cs.ran, cs.started = before.state, before.runs, before.ran, before.started
+      st.cells[id] = cs
+    end
+  end
 end
 
 --- The file of an open notebook got another name (a file explorer, `git mv`), and this is
 --- it: the kernel goes on with it.
+---@return uraynus.Buf? moved
 local function follow_move(path)
   local now = stamp(path)
   for _, st in pairs(M.bufs) do
@@ -264,7 +274,7 @@ local function follow_move(path)
       rpc.request_sync("moved", { nb = st.nb, path = path })
       -- a buffer with the old name that stays open is another notebook from now on
       st.nb, st.detached = st.nb .. " (moved away)", true
-      return
+      return st
     end
   end
 end
@@ -279,7 +289,7 @@ function M.read(buf, path, recover)
   require("uraynus.prose").set_options(buf, "code")
   -- LazyVim loads nvim-lspconfig on BufReadPre; a BufReadCmd suppresses it
   fire("BufReadPre", buf)
-  follow_move(path)
+  local moved = follow_move(path)
   local res, err = rpc.request_sync("open", { path = path, reload = true, recover = recover }, 30000)
   if not res then
     M.detach(buf)
@@ -297,7 +307,7 @@ function M.read(buf, path, recover)
     folds = res.folds,
   }
   cells.init(M.bufs[buf]) -- language servers ask for the cells while the text is put in
-  fill(buf, res)
+  fill(buf, res, old or moved)
   if old and old.nb ~= res.nb and not M.by_path(old.nb) then
     rpc.request("close", { nb = old.nb }) -- `:file other.ipynb | edit`
   end

@@ -121,7 +121,9 @@ local function ids_in(buf, st, from, to)
 end
 
 local function mark(buf, st, c, id)
-  c.id = id
+  if c.id ~= id then
+    c.id, c.rev = id, c.rev + 1 -- it has the outputs of that id now
+  end
   -- invalidate: hidden while its line is deleted, back with undo
   st.ids[api.nvim_buf_set_extmark(buf, ns, c.row, 0, { invalidate = true })] = id
 end

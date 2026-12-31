@@ -76,6 +76,19 @@ do
   stop(c)
 end
 
+-- ───────────── loaded again while it runs ─────────────
+do
+  local c = start({ { "import time; time.sleep(1.2)" }, { "x = 1\nx" } })
+  c.keys("\\jr]j\\jrjccx = 2<Esc>")
+  is(c, 1, "running")
+  local started = c.lua("return nb.bufs[buf].cells.cell1.started")
+  c.lua("vim.cmd('silent write | enew | bunload ' .. buf .. ' | buffer ' .. buf)")
+  check(c.lua("return nb.bufs[buf].cells.cell1.started") == started, "a cell that runs keeps its clock")
+  is(c, 2, "done")
+  check(c.lua("return cells.is_stale(cells.layout(buf)[2], nb.bufs[buf].cells.cell2)"), "one that waited ran with the text it had then")
+  stop(c)
+end
+
 -- ───────────── lines that go away under something ─────────────
 do
   local c = start({ { "import time\nx = 1" }, { "y = 2" }, { "time.sleep(0.5); print('peek')" } })

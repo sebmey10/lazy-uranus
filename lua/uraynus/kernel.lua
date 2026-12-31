@@ -69,7 +69,7 @@ local function show_output(buf, id, cs, rendered)
   if empty and cs.rendered and cs.state == "running" then
     cs.next = rendered
     vim.defer_fn(function()
-      if cs.next == rendered then
+      if cs.next == rendered and notebook().bufs[buf] then
         cs.rendered, cs.next = rendered, nil
         view.touch(buf, cells.by_id(buf, id))
       end

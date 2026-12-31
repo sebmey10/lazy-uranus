@@ -81,7 +81,7 @@ local setup = [==[
     local st = nb.bufs[buf]
     for i, c in ipairs(cells.layout(buf)) do
       local cs = c.id and c.kind == "code" and st.cells[c.id]
-      if cs and cs.rendered and cs.count and cs.ran == c.text and cs.state == "done" and not S.excused[c.id] then
+      if cs and cs.rendered and cs.count and cs.ran == c.text and cs.state == "done" and not S.excused[c.id] and not cs.cleared then
         local want = expected(c.text)
         if want and said(cs) ~= want then
           return ("cell %d (%s) says %q but its code is %q"):format(i, c.id, output(cs), c.text)
@@ -100,6 +100,13 @@ local setup = [==[
       local cs = c.id and st.cells[c.id]
       S.excused[c.id or c] = cs and expected(c.text) ~= nil and said(cs) ~= expected(c.text) or nil
     end
+  end
+  local call = nb.call
+  nb.call = function(buf, method, ...)
+    for _, cs in pairs(method == "clear" and nb.bufs[buf].cells or {}) do
+      cs.cleared = cs.state == "running" or cs.state == "queued" -- what it had printed by then is gone
+    end
+    return call(buf, method, ...)
   end
   vim.api.nvim_create_autocmd("BufUnload", { callback = function() S.texts = {} end })
   vim.api.nvim_create_autocmd("User", { pattern = "UraynusCellDone", callback = function(ev) S.excused[ev.data.id] = nil end })
@@ -382,7 +389,7 @@ end
 
 --- Errors and what must not be said.
 local function complaints(c, s)
-  local errors = c.errors()
+  local errors = c.errors():gsub("E444: [^\n]*\n?", "") -- :close with one window
   if errors ~= "" then
     return errors
   end
@@ -402,6 +409,7 @@ local function same_picture(c)
     vim.o.ruler = false
     vim.cmd("echo ''")
     require("uraynus.variables").close()
+    vim.cmd.redrawtabline()
   ]])
   local function screen()
     return vim.tbl_map(function(row)
@@ -420,7 +428,17 @@ local function same_picture(c)
   ]])
   c.settle()
   c.lua("S.back()")
-  local diff = vim.diff(table.concat(before, "\n") .. "\n", table.concat(screen(), "\n") .. "\n", { ctxlen = 2 })
+  local after = screen()
+  for shift = -6, 6 do -- where the text is scrolled to is not the question
+    local same = true
+    for r = 9, #before - 9 do
+      same = same and before[r] == after[r + shift]
+    end
+    if same then
+      return
+    end
+  end
+  local diff = vim.diff(table.concat(before, "\n") .. "\n", table.concat(after, "\n") .. "\n", { ctxlen = 2 })
   if diff ~= "" then
     return "drawn from scratch it looks different:\n" .. diff
   end
@@ -588,8 +606,8 @@ for seed = first, first + (tonumber(vim.env.LU_RUNS) or 2) - 1 do
   end
   c.stop()
   local left = leftovers(tag, dir, s.path)
-  if s.killed then -- its lock is only a file now, and the question about its copy may not be answered
-    left = vim.tbl_filter(function(f) return not f:find("%.lock$") and not f:find("%.found%.ipynb$") end, left)
+  if s.killed then -- it couldn't take away what it kept for just that
+    left = vim.tbl_filter(function(f) return not f:find("/recovery/") end, left)
   end
   check(#left == 0, "nothing is left behind " .. table.concat(left, "\n"))
   vim.fn.delete(dir, "rf")

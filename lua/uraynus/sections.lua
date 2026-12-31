@@ -130,7 +130,7 @@ local function sections(st)
       end
     end
     out[c] = section
-    shape[#shape + 1] = section.heading and -section.depth or section.depth
+    shape[#shape + 1] = ("%d%s%d"):format(c.start, section.heading and "h" or ":", section.depth)
   end
   st.sections, st.sections_tick, st.sections_shape = out, st.tick, table.concat(shape, " ")
   return out

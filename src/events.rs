@@ -64,6 +64,7 @@ fn died(app: &App, st: &mut State, nb_id: &str, why: &str) {
         let mut payload = cell_payload(doc, nb_id, &cell, render);
         payload["state"] = json!("error");
         app.out.event("cell", payload);
+        doc.dirty.remove(&cell); // or it would be shown once more, as a cell nobody ran
         doc.current = None;
     }
     cancel_all(app, doc, nb_id);
