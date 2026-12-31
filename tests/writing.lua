@@ -88,4 +88,26 @@ for _, command in ipairs({ "wq", "x", "wqa", "xa", "wa | qa" }) do
   check(on_disk(c.path) == "theirs = 1 → out", "the other change is still there")
   c.stop()
 end
+
+-- cells that go on while the notebook isn't shown
+c = open()
+c.type("print(1, flush=True); import time; time.sleep(1); print(2)")
+c.lua("vim.o.hidden = false")
+c.lua("require('uraynus.actions').run('cell')")
+local function count_output()
+  return c.lua("local cs = nb.bufs[...].cells.cell1 return cs.rendered and #cs.rendered.lines or 0", 1)
+end
+vim.wait(20000, function()
+  return count_output() == 1 and c.lua("return nb.bufs[buf].cells.cell1.state") == "running"
+end, 20)
+c.ex("w")
+check(on_disk(c.path):find("→ 1$") ~= nil, "a save while a cell runs has its output so far: " .. on_disk(c.path))
+c.ex("e " .. c.path .. ".md")
+vim.wait(20000, function()
+  return count_output() == 2
+end, 20)
+check(c.lua("return vim.bo[1].modified"), "later output is an unsaved change")
+c.ex("wa")
+check(on_disk(c.path):find("→ 1\n2$") ~= nil, "output that comes while another file is shown is saved: " .. on_disk(c.path))
+c.stop()
 finish()

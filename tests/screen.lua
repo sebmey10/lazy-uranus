@@ -413,6 +413,7 @@ do
   c.click(row, col, 2)
   check(c.lua("return vim.fn.mode()") == "v", "double click selects a word")
   c.keys("<Esc>")
+  vim.wait(80) -- not a part of the double click
   c.api("input_mouse", "left", "press", "", 0, row - 2, col - 1)
   c.api("input_mouse", "left", "drag", "", 0, row - 1, col + 2)
   c.api("input_mouse", "left", "release", "", 0, row - 1, col + 2)

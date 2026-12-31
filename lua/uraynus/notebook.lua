@@ -238,6 +238,9 @@ function M.read(buf, path, recover)
   }
   fill(buf, res)
   vim.bo[buf].swapfile = false
+  if vim.bo[buf].bufhidden == "" then
+    vim.bo[buf].bufhidden = "hide" -- cells go on while another file is shown, also with 'nohidden'
+  end
   vim.b[buf].uraynus = true
   vim.b[buf].uraynus_ft = res.filetype -- for filetype detection (plugin/uraynus.lua)
   M.attach(buf)

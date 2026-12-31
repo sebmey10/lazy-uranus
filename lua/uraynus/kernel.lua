@@ -84,7 +84,7 @@ rpc.handlers.cell = function(p)
   if p.rendered then
     cs.rendered = p.rendered
   end
-  if finished then
+  if p.rendered and api.nvim_buf_is_loaded(buf) then
     vim.bo[buf].modified = true -- new outputs are unsaved changes
   end
   view.touch(buf, cells.by_id(buf, p.cell))
