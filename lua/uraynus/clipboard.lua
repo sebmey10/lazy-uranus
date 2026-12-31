@@ -75,8 +75,10 @@ function M.copy(image, name)
     data = file:read("*a")
     file:close()
   end
-  -- xclip and wl-copy stay behind to hand the picture out: don't wait for their output
-  vim.system(command, { stdin = data, stdout = false, stderr = false, detach = true }, function(done)
+  -- xclip and wl-copy stay behind to hand the picture out: don't wait for their output.
+  -- PowerShell without a console says that it went well and copies nothing.
+  local detach = vim.fn.has("win32") == 0
+  vim.system(command, { stdin = data, stdout = false, stderr = false, detach = detach }, function(done)
     vim.schedule(function()
       if done.code ~= 0 then
         return ask_path()
