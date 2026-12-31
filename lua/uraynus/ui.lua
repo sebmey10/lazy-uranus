@@ -219,7 +219,9 @@ function M.blocks_option()
   if not config.images or config.image_blocks == false or M.images_supported() then
     return false
   end
-  return { cols = config.image_max_width, rows = config.image_max_height, dots = vim.env.LU_DOTS }
+  local fine = vim.startswith(vim.env.TERM or "", "foot") or vim.env.TERM_PROGRAM == "ghostty"
+  local dots = config.image_dots or (fine and "octant" or "sextant")
+  return { cols = config.image_max_width, rows = config.image_max_height, dots = dots }
 end
 
 function M.open(path)
