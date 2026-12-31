@@ -703,20 +703,22 @@ pub struct ParsedCell {
     pub source: String,
 }
 
-/// White space as Lua's `%s` sees it: both sides must agree on what a marker is.
+/// White space as Lua's `%s` sees it: both sides must agree on which lines are blank.
 fn is_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
 }
 
 /// Cut a comment that starts with `%%`, or with backslashes and `%%`, in front of those:
 /// `# \%% x` → (`# `, `\%% x`). `# %%time`, a commented-out magic, is not one.
+/// The same rule as in lua/uraynus/cells.lua.
 fn split_marker<'a>(line: &'a str, comment: &str) -> Option<(&'a str, &'a str)> {
+    const BLANK: [char; 2] = [' ', '\t'];
     let body = line
-        .trim_start_matches(is_blank)
+        .trim_start_matches(BLANK)
         .strip_prefix(comment)?
-        .trim_start_matches(is_blank);
+        .trim_start_matches(BLANK);
     let after = body.trim_start_matches('\\').strip_prefix("%%")?;
-    let marker = after.is_empty() || after.starts_with(|c| c == '[' || is_blank(c));
+    let marker = after.is_empty() || after.starts_with([' ', '\t', '[']);
     marker.then(|| line.split_at(line.len() - body.len()))
 }
 

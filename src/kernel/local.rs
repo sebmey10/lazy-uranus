@@ -67,14 +67,12 @@ impl Local {
         true
     }
 
-    pub fn stop(&self, grace: Duration) -> impl Future<Output = ()> + Send + 'static {
+    /// Resolves when the process is gone.
+    pub async fn stop(&self, grace: Duration) {
         if let Some(stop) = self.stop.lock().unwrap().take() {
             let _ = stop.send(grace);
         }
-        let mut gone = self.gone.clone();
-        async move {
-            let _ = gone.wait_for(|gone| *gone).await;
-        }
+        let _ = self.gone.clone().wait_for(|gone| *gone).await;
     }
 }
 

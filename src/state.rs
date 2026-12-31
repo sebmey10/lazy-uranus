@@ -1,5 +1,6 @@
 //! What the engine knows: open notebooks, their kernels, what runs and what waits.
 
+use crate::kernel::remote::Target;
 use crate::kernel::spec::KernelSpec;
 use crate::kernel::{KernelConn, KernelEvent, env, picks};
 use crate::notebook::{self, Notebook};
@@ -114,6 +115,8 @@ pub struct Kernel {
     pub spec: Option<KernelSpec>,
     /// the kernel chosen by hand, which stays the choice for this notebook
     pub picked: Option<String>,
+    /// the kernel on a Jupyter server to use instead of one here
+    pub remote: Option<Target>,
     pub starting: Option<AbortHandle>,
     /// msg_id → who waits for the answer. Dropped with the kernel, so nobody waits for a
     /// kernel that is gone.
@@ -199,6 +202,7 @@ impl Doc {
                 conn: None,
                 spec: None,
                 picked: picks::get(&nb.path),
+                remote: None,
                 starting: None,
                 replies: HashMap::new(),
                 input: None,

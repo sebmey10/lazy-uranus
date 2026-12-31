@@ -1,6 +1,7 @@
 //! A notebook's kernel coming and going: start, restart, stop.
 
 use crate::kernel::pyenv;
+use crate::kernel::remote::Target;
 use crate::kernel::spec::{self, KernelSpec};
 use crate::kernel::{Events, KernelConn, env};
 use crate::run::{cancel_all, send_next};
@@ -16,9 +17,16 @@ const GRACE: Duration = Duration::from_secs(2);
 
 type Gone = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Ending {
+    Stop,
+    /// The user leaves the notebook. A kernel on a server goes on without us.
+    Leave,
+}
+
 /// Stop the notebook's kernel, or its start. Cells that were running or waiting are
 /// aborted. Returns a future that resolves when the kernel's process is gone.
-pub fn stop_kernel(app: &App, doc: &mut Doc, nb_id: &str) -> Option<Gone> {
+pub fn stop_kernel(app: &App, doc: &mut Doc, nb_id: &str, ending: Ending) -> Option<Gone> {
     let kernel = &mut doc.kernel;
     if let Some(task) = kernel.starting.take() {
         task.abort();
@@ -29,7 +37,7 @@ pub fn stop_kernel(app: &App, doc: &mut Doc, nb_id: &str) -> Option<Gone> {
     let conn = kernel.conn.take();
     let busy = doc.current.is_some();
     cancel_all(app, doc, nb_id);
-    let conn = conn?;
+    let conn = conn.filter(|c| ending == Ending::Stop || !c.is_remote())?;
     if busy {
         // a busy kernel can't exit; this also lets `with` and `finally` blocks finish
         let _ = conn.interrupt();
@@ -37,20 +45,22 @@ pub fn stop_kernel(app: &App, doc: &mut Doc, nb_id: &str) -> Option<Gone> {
     Some(Box::pin(conn.stop(GRACE)))
 }
 
-/// Start a kernel for the notebook in the background, after stopping the one it has.
-pub fn start_kernel(app: &Shared, st: &mut State, nb_id: &str) {
+/// Start a kernel for the notebook in the background, after stopping the one it has. With
+/// `restart`, a kernel on a server that isn't ours to stop is told to start afresh.
+pub fn start_kernel(app: &Shared, st: &mut State, nb_id: &str, restart: bool) {
     st.generation += 1;
     let generation = st.generation;
     let Some(doc) = st.docs.get_mut(nb_id) else {
         return;
     };
-    let old = stop_kernel(app, doc, nb_id);
+    let old = stop_kernel(app, doc, nb_id, Ending::Stop);
     doc.kernel.state = KState::Starting;
     doc.kernel.generation = generation;
     let start = Start {
         app: app.clone(),
         nb_id: nb_id.to_string(),
         generation,
+        restart,
     };
     let task = tokio::spawn(async move {
         if let Some(gone) = old {
@@ -67,6 +77,7 @@ struct Start {
     app: Shared,
     nb_id: String,
     generation: u64,
+    restart: bool,
 }
 
 impl Start {
@@ -86,7 +97,12 @@ impl Start {
     }
 
     async fn run(&self) -> Result<()> {
-        let Some(spec) = self.choose().await? else {
+        let remote = self.with(|doc, _| doc.kernel.remote.clone()).flatten();
+        let spec = match &remote {
+            Some(target) => Some(remote_spec(target)),
+            None => self.choose().await?,
+        };
+        let Some(spec) = spec else {
             return Ok(());
         };
         let ready = self.with(|doc, _| {
@@ -103,10 +119,14 @@ impl Start {
             nb: self.nb_id.clone(),
             generation: self.generation,
         };
-        let conn = KernelConn::launch(&spec, &dir, events).await?;
+        let conn = match &remote {
+            Some(target) => KernelConn::connect(target, self.restart, events).await?,
+            None => KernelConn::launch(&spec, &dir, events).await?,
+        };
         env::gpu().await; // asked for when the engine started: known by now
         self.with(|doc, _| {
-            record_kernel(doc, &spec, &conn);
+            let recorded = remote.as_ref().map(|t| t.display_name.as_str());
+            record_kernel(doc, &spec, &conn, recorded);
             doc.kernel.conn = Some(Arc::new(conn));
             doc.kernel.state = KState::Ready;
             doc.kernel.starting = None;
@@ -195,6 +215,16 @@ impl Start {
     }
 }
 
+fn remote_spec(target: &Target) -> KernelSpec {
+    KernelSpec {
+        name: target.name.clone(),
+        display_name: format!("{} on {}", target.display_name, target.server.host()),
+        language: target.language.clone(),
+        source: "remote",
+        ..Default::default()
+    }
+}
+
 /// Why the notebook doesn't get the environment the user may expect.
 fn passed_over(dir: &Path, found: &[KernelSpec], chosen: &KernelSpec) -> Option<String> {
     if !chosen.is_python() || chosen.source == "project" {
@@ -219,14 +249,15 @@ fn passed_over(dir: &Path, found: &[KernelSpec], chosen: &KernelSpec) -> Option<
 
 /// Note the kernel in the notebook the way Jupyter does. An environment is only known on
 /// this machine, so it goes in as plain "python3".
-fn record_kernel(doc: &mut Doc, spec: &KernelSpec, conn: &KernelConn) {
+fn record_kernel(doc: &mut Doc, spec: &KernelSpec, conn: &KernelConn, name: Option<&str>) {
     if let Some(info) = conn.info.get("language_info") {
         doc.nb.metadata["language_info"] = info.clone();
     }
     let (name, display_name) = if spec.is_env() {
         ("python3", "Python 3 (ipykernel)")
     } else {
-        (spec.name.as_str(), spec.display_name.as_str())
+        let display_name = name.unwrap_or(&spec.display_name); // without the server
+        (spec.name.as_str(), display_name)
     };
     doc.nb.metadata["kernelspec"] = json!({
         "name": name, "display_name": display_name, "language": spec.language,

@@ -19,7 +19,7 @@ mod state;
 mod widgets;
 
 use anyhow::{Result, anyhow};
-use handlers::{Request, ask_kernel, handle_request};
+use handlers::{Request, ask_kernel, connect, handle_request};
 use kernel::{KernelEvent, env, spec};
 use serde_json::{Value, json};
 use state::{App, Out, Shared, State};
@@ -133,11 +133,14 @@ async fn requests(app: &Shared) {
                 continue;
             }
         };
-        if matches!(req.method.as_str(), "inspect" | "complete") {
-            // waits for the kernel: the next requests go on
+        if matches!(req.method.as_str(), "inspect" | "complete" | "connect") {
+            // waits for somebody else: the next requests go on
             let app = app.clone();
             tokio::spawn(async move {
-                let answer = ask_kernel(&app, &req).await;
+                let answer = match req.method.as_str() {
+                    "connect" => connect(&app, &req).await,
+                    _ => ask_kernel(&app, &req).await,
+                };
                 reply(&app.out, req.id, answer);
             });
             continue;
@@ -164,7 +167,9 @@ async fn stop_everything(app: &Shared) {
         st.docs.values_mut().for_each(copy);
         let docs = std::mem::take(&mut st.docs);
         docs.into_iter()
-            .filter_map(|(nb_id, mut doc)| start::stop_kernel(app, &mut doc, &nb_id))
+            .filter_map(|(nb_id, mut doc)| {
+                start::stop_kernel(app, &mut doc, &nb_id, start::Ending::Leave)
+            })
             .collect()
     };
     let all_gone = async {

@@ -1,13 +1,14 @@
 //! Requests from Neovim (see docs/PROTOCOL.md).
 
 use crate::kernel::picks;
+use crate::kernel::remote::{Server, Target};
 use crate::kernel::spec::{self, KernelSpec};
 use crate::notebook::{self, Marker, Notebook};
 use crate::outputs::drop_middle;
 use crate::recovery::{self, Recovery};
 use crate::render;
 use crate::run;
-use crate::start::{start_kernel, stop_kernel};
+use crate::start::{Ending, start_kernel, stop_kernel};
 use crate::state::{Doc, KState, Shared, State, cell_payload};
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
@@ -121,10 +122,11 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             if req.method == "set_kernel" {
                 let name = p_str(p, "name")?;
                 doc.kernel.picked = Some(name.to_string());
+                doc.kernel.remote = None;
                 picks::set(&doc.nb.path, name);
             }
             if req.method != "start" || doc.kernel.state == KState::Off {
-                start_kernel(app, st, nb_id);
+                start_kernel(app, st, nb_id, req.method == "restart");
             }
             Ok(json!(true))
         }
@@ -132,7 +134,11 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
         "shutdown" | "close" => {
             let nb_id = p_str(p, "nb")?;
             if let Some(doc) = st.docs.get_mut(nb_id) {
-                stop_kernel(app, doc, nb_id);
+                let ending = match req.method.as_str() {
+                    "close" => Ending::Leave,
+                    _ => Ending::Stop,
+                };
+                stop_kernel(app, doc, nb_id, ending);
                 app.out
                     .event("kernel", json!({ "nb": nb_id, "state": "off" }));
             }
@@ -326,6 +332,30 @@ fn output_text(st: &mut State, p: &Value) -> Result<Value> {
         drop_middle(&mut text, MAX / 2, MAX / 2, &note);
     }
     Ok(json!({ "text": text, "images": r.images, "files": r.files }))
+}
+
+/// Use a kernel on a Jupyter server. Without a name: what there is to choose from.
+pub async fn connect(app: &Shared, req: &Request) -> Result<Value> {
+    let p = &req.params;
+    let nb_id = p_str(p, "nb")?;
+    let server = Server::parse(p_str(p, "url")?)?;
+    let targets = server.targets().await?;
+    let Some(name) = p["name"].as_str() else {
+        let describe = |t: &Target| {
+            json!({
+                "name": t.id(), "display_name": t.display_name, "language": t.language,
+                "running": t.note,
+            })
+        };
+        let kernels: Value = targets.iter().map(describe).collect();
+        return Ok(json!({ "host": server.host(), "kernels": kernels }));
+    };
+    let target = targets.into_iter().find(|t| t.id() == name);
+    let target = target.with_context(|| format!("no kernel '{name}' on {}", server.host()))?;
+    let mut st = app.lock();
+    st.doc(nb_id)?.kernel.remote = Some(target);
+    start_kernel(app, &mut st, nb_id, false);
+    Ok(json!(true))
 }
 
 /// `inspect` / `complete`: ask the kernel and wait for its answer.
