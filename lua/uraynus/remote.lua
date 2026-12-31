@@ -38,7 +38,7 @@ function M.connect(url)
   if not buf then
     return
   end
-  if url then
+  if url and vim.fn.histget("cmd", -1):find(url, 1, true) then
     vim.fn.histdel("cmd", -1) -- it may hold the token
   end
   url = url or ask_address()
