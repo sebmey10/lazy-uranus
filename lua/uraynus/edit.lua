@@ -38,15 +38,18 @@ end
 --- section is one thing), or `count` cells from the cursor on. Leaves visual mode.
 ---@param count? integer default 1
 ---@return integer? buf, integer first, integer last indices in the layout
+---@return boolean? visual it was a selection
 function M.targets(count)
   local buf = notebook.current()
   if not buf then
     return nil, 0, 0
   end
   local from, to = vim.fn.line("."), vim.fn.line(".")
+  local visual = false
   if api.nvim_get_mode().mode:find("^[vVsS\22\19]") then
     from, to = math.min(from, vim.fn.line("v")), math.max(from, vim.fn.line("v"))
     vim.cmd("normal! \27")
+    visual = true
   end
   from = vim.fn.foldclosed(from) > 0 and vim.fn.foldclosed(from) or from
   to = math.max(to, vim.fn.foldclosedend(to))
@@ -56,7 +59,7 @@ function M.targets(count)
   if first == last then
     last = first + (count or 1) - 1
   end
-  return buf, math.min(first, #layout), math.min(last, #layout)
+  return buf, math.min(first, #layout), math.min(last, #layout), visual
 end
 
 -- ───────────────────────────── insert, delete ─────────────────────────────
@@ -116,6 +119,7 @@ function M.delete(count)
   vim.fn.setreg(vim.v.register, get_lines(buf, from, to), "l")
   set_lines(buf, from, to + 1, {})
   if #cells.layout(buf) == 0 then
+    cells.settle(buf) -- the new cell isn't the old one
     set_lines(buf, 0, -1, { marker(notebook.bufs[buf], "code"), "" })
   end
   M.go_to(buf, cell_on(buf, math.min(from, api.nvim_buf_line_count(buf) - 1)))
@@ -245,7 +249,7 @@ end
 
 --- Join the selected cells, or the cell and the next one. The first one's kind and output stay.
 function M.merge_below(count)
-  local buf, first, last = M.targets((count or 1) + 1)
+  local buf, first, last, visual = M.targets((count or 1) + 1)
   if not buf then
     return
   end
@@ -266,12 +270,15 @@ function M.merge_below(count)
   if id then
     cells.set_id(buf, cell_on(buf, start), id)
   end
+  if visual then
+    M.go_to(buf, cell_on(buf, start))
+  end
 end
 
---- Move cells up or down, past `count` others.
+--- Move cells up or down, past `count` others. Selected cells stay selected.
 ---@param direction -1|1
 function M.move(direction, count)
-  local buf, first, last = M.targets()
+  local buf, first, last, visual = M.targets()
   if not buf then
     return
   end
@@ -297,7 +304,15 @@ function M.move(direction, count)
   for i, id in pairs(ids) do
     cells.set_id(buf, cells.layout(buf)[i], id)
   end
-  local moved = cells.layout(buf)[direction < 0 and top or bottom - (last - first)]
+  layout = cells.layout(buf)
+  local to = direction < 0 and top or bottom - (last - first)
+  if visual then
+    api.nvim_win_set_cursor(0, { layout[to].start + 1, 0 })
+    vim.cmd("normal! V")
+    api.nvim_win_set_cursor(0, { layout[to + last - first].anchor + 1, 0 })
+    return
+  end
+  local moved = layout[to]
   api.nvim_win_set_cursor(0, { math.min(moved.start + math.max(line, 0), moved.last) + 1, 0 })
 end
 

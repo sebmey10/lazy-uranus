@@ -175,7 +175,8 @@ function M.sync(buf)
   end
 end
 
---- Fold a window by sections and cells, and close what Jupyter had closed.
+--- Fold a window by sections and cells, and close what Jupyter had closed. Called whenever
+--- the window is entered.
 function M.attach(win)
   if not require("uraynus.config").folds or vim.wo[win].diff then
     return
@@ -183,19 +184,23 @@ function M.attach(win)
   local function set(name, value)
     api.nvim_set_option_value(name, value, { scope = "local", win = win })
   end
-  set("foldexpr", M.EXPR)
-  set("foldmethod", "expr")
-  set("foldtext", "")
-  set("foldlevel", 99) -- everything open
+  if vim.wo[win].foldexpr ~= M.EXPR then
+    set("foldexpr", M.EXPR)
+    set("foldmethod", "expr")
+    set("foldtext", "")
+    set("foldlevel", 99) -- everything open
+  end
   local buf = api.nvim_win_get_buf(win)
   local st = state(buf)
   local closed = st.folds
   st.folds = nil
-  if closed and next(closed) then
+  if closed then
+    M.sync(buf)
     api.nvim_win_call(win, function()
       local layout = cells.layout(buf)
       for i = #layout, 1, -1 do -- a section after the cells in it
-        if layout[i].id and closed[layout[i].id] then
+        local what = closed[layout[i].id or ""]
+        if what == "section" or what == "source" then
           pcall(vim.cmd.foldclose, { range = { layout[i].start + 1 } })
         end
       end

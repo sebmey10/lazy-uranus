@@ -30,6 +30,7 @@ local M = {}
 ---@field comment string comment leader of the notebook's language
 ---@field cells table<string, uraynus.CellState> by cell id; kept for deleted cells, undo brings them back
 ---@field kernel {state: string, display_name?: string, python?: string, gpu?: string}
+---@field path string the file as it was last read or written
 ---@field disk? string stamp of the file when it was last read or written
 ---@field detached? boolean the engine that knew this notebook is gone
 ---@field folds? table<string, string> what Jupyter had folded, until a window shows it
@@ -220,6 +221,19 @@ local function fill(buf, res)
   end
 end
 
+--- The file of an open notebook got another name (a file explorer, `git mv`), and this is
+--- it: the kernel goes on with it.
+local function follow_move(path)
+  local now = stamp(path)
+  for _, st in pairs(M.bufs) do
+    if now and st.disk == now and not st.detached and not vim.uv.fs_stat(st.path) then
+      st.path = path
+      rpc.request_sync("moved", { nb = st.nb, path = path })
+      return
+    end
+  end
+end
+
 --- Load a notebook into a buffer (`:edit`, `:edit!`, changed on disk).
 ---@param recover? boolean the unsaved changes a crash left behind, not the file
 function M.read(buf, path, recover)
@@ -229,6 +243,7 @@ function M.read(buf, path, recover)
   end
   -- LazyVim loads nvim-lspconfig on BufReadPre; a BufReadCmd suppresses it
   fire("BufReadPre", buf)
+  follow_move(path)
   local res, err = rpc.request_sync("open", { path = path, reload = true, recover = recover }, 30000)
   if not res then
     M.detach(buf)
@@ -243,6 +258,7 @@ function M.read(buf, path, recover)
     comment = res.comment,
     cells = {},
     kernel = { state = res.kernel_state or "off", display_name = res.kernel, python = res.python },
+    path = path,
     disk = stamp(path),
     attached = old and old.attached,
     folds = res.folds,
@@ -251,10 +267,20 @@ function M.read(buf, path, recover)
     tick = math.huge,
   }
   fill(buf, res)
+  if old and old.nb ~= res.nb and not M.by_path(old.nb) then
+    rpc.request("close", { nb = old.nb }) -- `:file other.ipynb | edit`
+  end
   vim.bo[buf].swapfile = false
   vim.b[buf].uraynus = true
   vim.b[buf].uraynus_ft = res.filetype -- for filetype detection (plugin/uraynus.lua)
   M.attach(buf)
+  if not old then
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      if api.nvim_win_get_cursor(win)[1] == 1 then
+        api.nvim_win_set_cursor(win, { 2, 0 }) -- in the cell, not on its edge
+      end
+    end
+  end
   require("uraynus.lsp").use_python(buf, res.python)
   -- Filetype detection, LazyVim's "LazyFile" plugins (LSP, gitsigns, …) and the last cursor
   -- position all hang off BufReadPost, which a BufReadCmd suppresses too.
@@ -325,7 +351,7 @@ function M.write(buf, path)
   end
   if own then
     vim.bo[buf].modified = false
-    M.bufs[buf].disk = stamp(path)
+    M.bufs[buf].disk, M.bufs[buf].path = stamp(path), path
   end
   view.sync(buf)
   fire("BufWritePost", buf) -- for linters, gitsigns, …: a BufWriteCmd skips it

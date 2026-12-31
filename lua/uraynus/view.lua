@@ -740,6 +740,7 @@ function M.attach(win)
   else
     format = v and v.user_column or vim.go.statuscolumn
   end
+  require("uraynus.sections").attach(win)
   if v then
     v.user_column = format
     return
@@ -754,7 +755,6 @@ function M.attach(win)
     set(win, "linebreak", true)
     set(win, "breakindent", true)
   end
-  require("uraynus.sections").attach(win)
   local taken, slot = {}, 1
   for _, other in pairs(M.views) do
     taken[other.slot] = true

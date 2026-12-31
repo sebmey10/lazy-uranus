@@ -170,6 +170,10 @@ rpc.handlers.kernel = function(p)
   end
 end
 
+rpc.handlers.input_request = function(p)
+  require("uraynus.input").request(p)
+end
+
 rpc.handlers.log = function(p)
   ui.notify(p.message, p.level:upper())
 end
@@ -209,11 +213,16 @@ end
 
 ---@param done? fun() called when the engine is at it: what runs then waits for the new kernel
 function M.restart(done)
-  local buf = notebook().current()
+  local buf, st = notebook().current()
   if not buf then
     return
   end
   M.forget_running(buf)
+  mark_earlier(buf)
+  -- said at once: the old kernel gets a moment to end before the engine starts the new one
+  st.kernel.state = "starting"
+  vim.cmd.redrawstatus()
+  announce("UraynusKernel", { buf = buf, state = "starting", name = st.kernel.name })
   notebook().send(buf, "restart", nil, function()
     if done and notebook().bufs[buf] then
       done()

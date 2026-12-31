@@ -29,7 +29,7 @@ end
 
 local function box_part(view, st, row, virtual)
   local c = cells.drawn_at(st, row)
-  if not c or c.kind ~= "code" then
+  if not c or c.kind ~= "code" or view.folded[c] == "all" then
     return BLANK
   end
   local bottom = view:bottom(c)

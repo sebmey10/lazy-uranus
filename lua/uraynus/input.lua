@@ -81,7 +81,8 @@ end
 
 api.nvim_create_autocmd({ "BufEnter", "WinEnter", "ModeChanged" }, { group = group, callback = vim.schedule_wrap(try) })
 
-rpc.handlers.input_request = function(p)
+---@param p table an `input_request` event
+function M.request(p)
   local buf = notebook.by_path(p.nb)
   if not buf then
     return
