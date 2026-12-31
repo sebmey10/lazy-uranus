@@ -38,7 +38,12 @@ local function request(name, method, position)
 end
 --- Labels offered behind `text`, and what the line becomes with the first that fits.
 local function complete(text)
-  local answer = request("uraynus", "textDocument/completion", type_line(text))
+  local answer
+  -- on a busy machine the kernel's first answer can come too late: an editor asks again too
+  vim.wait(10000, function()
+    answer = request("uraynus", "textDocument/completion", type_line(text))
+    return #answer.items > 0 or not answer.isIncomplete or nb.bufs[buf].kernel.state ~= "idle"
+  end, 100)
   local labels = {}
   for _, item in ipairs(answer.items) do
     table.insert(labels, item.label)
