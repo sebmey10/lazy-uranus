@@ -180,7 +180,7 @@ if not is_win then
 
   -- 7. Building: percentages, a repaired build, and advice for the usual failures.
   files = {}
-  write(tools .. "/cargo", "#!/bin/sh\necho '  Building [=> ] 3/4: x' >&2\nsleep 0.2\ncp " .. tools .. "/built target/release/uraynus\n")
+  write(tools .. "/cargo", "#!/bin/sh\necho '  Building [=> ] 3/4: x' >&2\nsleep 0.2\nmkdir -p target/release\ncp " .. tools .. "/built target/release/uraynus\n")
   write(tools .. "/built", fake(version))
   local ticks = 0
   local timer = uv.new_timer()
@@ -193,7 +193,32 @@ if not is_win then
   check(table.concat(said, "|"):find("about a minute%) 0.75") ~= nil, "progress: " .. table.concat(said, "|"))
   check(ticks > 10, "Neovim keeps running meanwhile (" .. ticks .. " ticks)")
 
+  -- A notebook opened meanwhile shows the progress, can't be written, and is read at the end.
   vim.fn.delete(copy .. "/target", "rf")
+  vim.fn.delete(copy .. "/bin", "rf")
+  local note = copy .. "/note.txt"
+  vim.fn.writefile({ "the notebook" }, note)
+  vim.cmd.edit(note)
+  local waiting = fresh()
+  waiting.release_url = function()
+    return ("http://127.0.0.1:%d/"):format(port)
+  end
+  waiting.read_when_ready(vim.api.nvim_get_current_buf())
+  local function shown()
+    return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  end
+  check(vim.wait(5000, function()
+    return shown():find("about a minute) 75%", 1, true) ~= nil
+  end, 5), "the notebook's buffer shows the progress")
+  check(not pcall(vim.cmd.write), "and can't overwrite the notebook")
+  check(vim.wait(5000, function()
+    return shown() == "the notebook"
+  end, 5) and vim.bo.modifiable and vim.bo.buftype == "", "then it is read")
+  check(vim.v.errmsg == "" or not vim.v.errmsg:find("E5560"), "no errors on the way")
+
+  vim.fn.delete(copy .. "/target", "rf")
+  vim.fn.delete(copy .. "/bin", "rf")
+  write(bin, fake("0.0.1"))
   local function failing(text)
     write(tools .. "/cargo", "#!/bin/sh\ncat >&2 <<'X'\n" .. text .. "\nX\nexit 101\n")
     return (install())

@@ -280,7 +280,7 @@ local function build(progress)
         table.insert(log, data)
         local done, total = data:match("(%d+)/(%d+)")
         if done then
-          progress(doing, tonumber(done) / tonumber(total))
+          vim.schedule_wrap(progress)(doing, tonumber(done) / tonumber(total))
         end
       end
     end,
