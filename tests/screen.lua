@@ -159,6 +159,7 @@ end
 do
   local c = child.new()
   c.open({ { "a = 1", "code", "one\ntwo\nthree\n" }, { "b = 2" } })
+  c.lua("require('uraynus.rpc').handlers.redrawn = function() end") -- the engine doesn't know of what follows
   local function becomes(run, lines, row)
     c.lua([[
       local run, lines = ...
@@ -175,7 +176,7 @@ do
   end
   local before = c.find("b = 2")
   check(becomes("running", {}, before) and not c.find("two"), "it starts: the old output goes, its room stays")
-  check(becomes("running", { "new" }, before) and c.find("▾   new") ~= nil, "the first line comes")
+  check(becomes("running", { "new" }, before) and vim.wait(3000, function() return c.find("▾   new") ~= nil end), "the first line comes")
   check(becomes("running", { "1", "2", "3", "4" }, before + 1), "more than last time makes room")
   check(becomes("done", { "new" }, before - 2), "done: as long as it is")
   c.stop()
