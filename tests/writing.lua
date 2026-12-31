@@ -60,7 +60,7 @@ local function text(path)
   return table.concat(vim.fn.readfile(path), "|")
 end
 check(text(script) == "# %%|a = 3||# %%|b = 2", ":saveas a.py writes a script")
-check(c.lua("return nb.bufs[buf] == nil and vim.api.nvim_buf_get_name(0)") == script, "and the buffer is one")
+check(vim.uv.fs_realpath(c.lua("return nb.bufs[buf] == nil and vim.api.nvim_buf_get_name(0)")) == vim.uv.fs_realpath(script), "and the buffer is one")
 c.keys("jcca = 4<Esc>")
 c.ex("doautocmd CursorHold")
 c.ex("w")
@@ -74,6 +74,25 @@ c.lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { '{', '}', 'x' })")
 c.ex("w " .. copy .. ".ipynb")
 check(text(copy .. ".ipynb") == "{|}|x", "a buffer that is no notebook can be written as one")
 check(c.errors() == "", "no errors " .. c.errors())
+c.stop()
+
+-- a folder reached through a link: Neovim names files in it now by one path, now by the other
+c = open()
+local link = vim.fn.tempname()
+vim.uv.fs_symlink(vim.fs.dirname(c.path), link, { junction = true })
+c.ex("e " .. link .. "/" .. vim.fs.basename(c.path))
+c.lua("vim.cmd.cd((...))", link)
+c.ex("e linked.ipynb")
+for _ = 1, 2 do
+  c.type("b = 1")
+  c.ex("w")
+  check(on_disk(link .. "/linked.ipynb"):find("^b = 1") and not c.lua("return vim.bo.modified"), "saved through a link")
+end
+c.ex("e " .. link .. "/" .. vim.fs.basename(c.path))
+c.type("a = 5")
+c.ex("w")
+check(on_disk(c.path) == "a = 5 → out" and not c.lua("return vim.bo.modified"), "also a file that was there")
+check(c.lua("return _G.said") == vim.NIL, "without a word: " .. tostring(c.lua("return _G.said")))
 c.stop()
 
 -- a language server asks for the cells while a changed file is loaded again
@@ -107,17 +126,17 @@ c = open()
 c.type("print(1, flush=True); import time; time.sleep(1); print(2)")
 c.lua("vim.o.hidden = false")
 c.lua("require('uraynus.actions').run('cell')")
-local function count_output()
-  return c.lua("local cs = nb.bufs[...].cells.cell1 return cs.rendered and #cs.rendered.lines or 0", 1)
+local function shown(text)
+  return c.lua("local cs = nb.bufs[1].cells.cell1 return cs.rendered and vim.inspect(cs.rendered.lines)"):find(text, 1, true) ~= nil
 end
 vim.wait(20000, function()
-  return count_output() == 1 and c.lua("return nb.bufs[buf].cells.cell1.state") == "running"
+  return shown('"1"') and c.lua("return nb.bufs[buf].cells.cell1.state") == "running"
 end, 20)
 c.ex("w")
 check(on_disk(c.path):find("→ 1$") ~= nil, "a save while a cell runs has its output so far: " .. on_disk(c.path))
 c.ex("e " .. c.path .. ".md")
 vim.wait(20000, function()
-  return count_output() == 2
+  return shown('"2"')
 end, 20)
 check(c.lua("return vim.bo[1].modified"), "later output is an unsaved change")
 c.ex("wa")
