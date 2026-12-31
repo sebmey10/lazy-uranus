@@ -10,6 +10,7 @@
 use super::spec::{self, KernelSpec};
 use super::{process, pyenv};
 use anyhow::{Result, anyhow, bail};
+use sha2::{Digest, Sha256};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -77,8 +78,14 @@ pub fn managed_python() -> Option<PathBuf> {
 
 /// Another Neovim may be preparing the same environment: wait until it is done. The lock
 /// lasts as long as the file is open.
-async fn wait_for_other_engines() -> Option<File> {
-    let path = managed_dir().with_file_name("setup.lock");
+async fn wait_for_other_engines(plan: &Plan) -> Option<File> {
+    let managed = managed_dir();
+    let target = match plan {
+        Plan::InstallInto(dir) | Plan::UvSync(dir) => dir,
+        Plan::Managed => &managed,
+    };
+    let name = hex::encode(Sha256::digest(target.to_string_lossy().as_bytes()));
+    let path = managed.with_file_name(format!("setup-{}.lock", &name[..12]));
     std::fs::create_dir_all(path.parent()?).ok()?;
     let mut options = File::options();
     options.write(true).create(true).truncate(false);
@@ -122,7 +129,7 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
     // One preparation at a time: two notebooks must not install into the same env at once.
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = LOCK.lock().await;
-    let _alone = wait_for_other_engines().await;
+    let _alone = wait_for_other_engines(plan).await;
 
     let uv = spec::which("uv");
     match plan {
