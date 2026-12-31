@@ -6,9 +6,14 @@ left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 ## 2026-12-31 (0.2.0)
 - Three rounds of work by several agents: new front end, engine lifecycle, lossless saves,
   renderer, install, completion, pictures, text cells, variables and tables, sections, remote
-  kernels; then hardening and a review. Decisions 28-64.
-- Verified: all suites on Neovim 0.11, 0.13 and nightly; a fresh LazyVim install and an update
-  from 0.1.0; kitty, Ghostty, foot and tmux on Linux.
+  kernels; then a review, real terminals, long sessions, random work, macOS and Windows.
+  Decisions 28-77.
+- Verified: `tests/run.sh` on Neovim 0.11.2, 0.13 and nightly on Linux, and in CI on macOS and
+  Windows too; about 100 runs of `tests/roundtrip.lua`; a fresh LazyVim install and an update
+  from 0.1.0; by hand in kitty, foot, Ghostty and tmux on Linux.
+- Not tried: a real GPU, macOS and Windows by hand, Windows Terminal.
+- Slower than a plain .py: `dd`, `u` and Enter in large notebooks (500 cells: about 50 ms
+  against 36; 3000 cells: Enter about 465 against 353, in LazyVim).
 - Left: see the roadmap.
 
 ## 2026-12-14 (rename to lazy-uraynus)

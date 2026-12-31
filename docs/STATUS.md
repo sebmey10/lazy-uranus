@@ -11,8 +11,10 @@ Everything on the ticked part of `docs/ROADMAP.md` works and has tests. 0.2.0 is
 front end (decision 49) and of most of the engine: lossless saves, crash recovery, real
 pictures, variables and tables, sections, kernels on a Jupyter server.
 
+How it was tested: see the first entry of `docs/SESSION_LOG.md`.
+
 ## Next up
-1. Merge, rename the repository on GitHub to `lazy-uraynus` (README and help name it so), push
+1. Merge pull request #2, rename the repository on GitHub to `lazy-uraynus` (README and help name it so), push
    the tag `v0.2.0`.
 2. The open items of the roadmap.
 
