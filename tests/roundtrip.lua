@@ -236,8 +236,8 @@ end
 function M.reload(c)
   c.lua("vim.cmd('silent! edit!')")
 end
-function M.async_read(c)
-  c.lua("nb.sync(buf)")
+function M.async_read(c, s)
+  c.lua("nb.sync(...)", s.buf)
 end
 function M.input(c, s)
   c.api("input", "o# %%<CR>print('got', input('name? '))<Esc>" .. press("r"))
