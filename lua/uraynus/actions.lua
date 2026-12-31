@@ -63,6 +63,7 @@ function M.run(which, opts)
     if wanted and c.id and c.kind == "code" then
       st.cells[c.id] = st.cells[c.id] or {}
       st.cells[c.id].ran = c.text
+      st.cells[c.id].follow = which == "cell"
       ids[#ids + 1] = c.id
     end
   end

@@ -523,6 +523,26 @@ function View:follow()
   return changed
 end
 
+--- Scroll so that lines after the selected cell can be seen: Neovim itself only keeps the
+--- cursor in view, so a cell at the bottom would hide its output. The cursor stays put.
+function View:reveal()
+  local c = self.cell
+  if not c or self.win ~= api.nvim_get_current_win() then
+    return
+  end
+  local parts = #(self.parts[c] or {})
+  if not self:state_of(c).follow and c ~= state(self.buf).layout[#state(self.buf).layout] then
+    parts = self.row == self.last and math.min(parts, 1) or 0 -- just the bottom edge
+  end
+  local line = vim.fn.winline()
+  local below = api.nvim_win_text_height(self.win, { start_row = self.row, end_row = self.last }).all - 1 + parts
+  local missing = below - (vim.fn.winheight(self.win) - line)
+  local scroll = math.min(missing, line - 1 - vim.wo[self.win].scrolloff)
+  if parts > 0 and scroll > 0 then
+    vim.cmd.normal({ args = { scroll .. vim.keycode("<C-e>") }, bang = true })
+  end
+end
+
 --- Bring the window up to date with the buffer, the outputs and the cursor.
 function View:sync()
   local st = state(self.buf)
@@ -544,7 +564,12 @@ function View:sync()
     if self.drawn[c] ~= c.rev then
       self:update(c)
       self:redraw_cell(c)
+      self.grown = self.grown or c == self.cell
     end
+  end
+  if self.grown then
+    self.grown = nil
+    self:reveal()
   end
 end
 
@@ -623,6 +648,9 @@ function M.cursor_moved(win)
   for _, c in ipairs(v:follow()) do
     v:update(c)
     v:redraw_cell(c)
+  end
+  if v.row == v.last then
+    v:reveal()
   end
 end
 

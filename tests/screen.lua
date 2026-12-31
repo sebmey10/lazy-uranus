@@ -277,6 +277,51 @@ do
   c.stop()
 end
 
+-- ───────────── what comes after a cell stays in view ─────────────
+do
+  local c = child.new({ lines = 20, setup = "vim.o.scrolloff = 4" })
+  local list = {}
+  for i = 1, 6 do
+    list[i] = { ("a%d = 1\nb%d = 2\nc%d = 3"):format(i, i, i) }
+  end
+  list[6][3] = "the end\n"
+  c.open(list)
+  c.keys("G")
+  if not check(c.find("the end") ~= nil and c.find("+ Code") ~= nil, "G shows the last cell's output and the insert bar") then
+    c.show()
+  end
+  c.keys("o")
+  for key in ("x = f(1)|if x:|  y|z"):gmatch(".") do
+    c.keys(key == "|" and "<CR>" or key)
+  end
+  local typed = c.lua("return vim.api.nvim_buf_get_lines(buf, -5, -1, false)")
+  check(table.concat(typed, "|") == "x = f(1)|if x:|  y|  z", "scrolling doesn't disturb typing: " .. table.concat(typed, "|"))
+  check(c.find("┗━━━┻") ~= nil, "typing at the end keeps the bottom edge in view")
+  c.keys("<Esc>u")
+  c.keys("gg")
+  local fits = true
+  for _ = 1, 25 do
+    c.keys("j")
+    local row = c.lua("local v = view.views[vim.api.nvim_get_current_win()] return v.row == v.last")
+    fits = fits and (not row or c.find("┗━━━┻") ~= nil)
+  end
+  check(fits, "the bottom edge is in view when the cursor is on the last line of a cell")
+  c.keys("gg13jzb")
+  c.lua([[
+    local x = nb.cell_at(buf, vim.fn.line(".") - 1)
+    local out = {}
+    for i = 1, 6 do out[i] = { { "result " .. i } } end
+    nb.bufs[buf].cells[x.id] = { follow = true, state = "done", count = 1, rendered = { lines = out, images = {}, files = {}, truncated = 0 } }
+    view.touch(buf, x)
+  ]])
+  c.settle()
+  if not check(c.find("result 6") ~= nil, "a cell that was run shows its output") then
+    c.show()
+  end
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
 -- ───────────── folds ─────────────
 do
   local c = child.new({ setup = "vim.o.foldmethod = 'manual' vim.o.foldtext = ''" })
