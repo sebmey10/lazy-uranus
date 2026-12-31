@@ -1,157 +1,233 @@
-//! Starting a notebook's kernel in the background.
+//! A notebook's kernel coming and going: start, restart, stop.
 
-use crate::events::send_execute;
-use crate::kernel::{KernelConn, KernelEvent, env, spec};
-use crate::state::{KState, Out, Shared, kernel_payload, notebook_dir};
+use crate::kernel::pyenv;
+use crate::kernel::spec::{self, KernelSpec};
+use crate::kernel::{Events, KernelConn, env};
+use crate::run::{cancel_all, send_next};
+use crate::state::{App, Doc, KState, Shared, State, kernel_payload};
+use anyhow::Result;
 use serde_json::json;
+use std::path::Path;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::time::Duration;
 
-/// Make sure a Python notebook has an environment with ipykernel before its kernel
-/// starts (see `kernel/env.rs`). Progress and failures are reported as events.
-pub async fn prepare_env(shared: &Shared, out: &Out, nb_id: &str) {
-    // A uv project may need two steps (sync, then ipykernel); never loop forever.
-    for _ in 0..3 {
-        let (plan, cwd) = {
-            let mut st = shared.lock().await;
-            if !st.auto_kernel {
-                return;
-            }
-            let Some(doc) = st.docs.get(nb_id) else {
-                return;
-            };
-            if !doc.nb.language().eq_ignore_ascii_case("python") {
-                return;
-            }
-            let cwd = notebook_dir(&doc.nb);
-            let specs = st.specs(&cwd, false);
-            (env::plan(&cwd, &specs), cwd)
-        };
-        let Some(plan) = plan else {
-            return;
-        };
-        out.event(
-            "kernel",
-            json!({"nb": nb_id, "state": "preparing", "message": plan.describe()}),
-        );
-        let res = env::prepare(&plan).await;
-        let mut st = shared.lock().await;
-        st.specs(&cwd, true);
-        if let Err(e) = res {
-            out.event(
-                "log",
-                json!({"level": "error", "message": format!("lazy-uraynus could not prepare a Python environment: {e:#}")}),
-            );
-            return;
+/// How long a kernel gets to exit by itself (`atexit` handlers, a logger's last upload).
+const GRACE: Duration = Duration::from_secs(2);
+
+type Gone = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Stop the notebook's kernel, or its start. Cells that were running or waiting are
+/// aborted. Returns a future that resolves when the kernel's process is gone.
+pub fn stop_kernel(app: &App, doc: &mut Doc, nb_id: &str) -> Option<Gone> {
+    let kernel = &mut doc.kernel;
+    if let Some(task) = kernel.starting.take() {
+        task.abort();
+    }
+    kernel.state = KState::Off;
+    kernel.replies.clear();
+    kernel.input = None;
+    let conn = kernel.conn.take();
+    let busy = doc.current.is_some();
+    cancel_all(app, doc, nb_id);
+    let conn = conn?;
+    if busy {
+        // a busy kernel can't exit; this also lets `with` and `finally` blocks finish
+        let _ = conn.interrupt();
+    }
+    Some(Box::pin(conn.stop(GRACE)))
+}
+
+/// Start a kernel for the notebook in the background, after stopping the one it has.
+pub fn start_kernel(app: &Shared, st: &mut State, nb_id: &str) {
+    st.generation += 1;
+    let generation = st.generation;
+    let Some(doc) = st.docs.get_mut(nb_id) else {
+        return;
+    };
+    let old = stop_kernel(app, doc, nb_id);
+    doc.kernel.state = KState::Starting;
+    doc.kernel.generation = generation;
+    let start = Start {
+        app: app.clone(),
+        nb_id: nb_id.to_string(),
+        generation,
+    };
+    let task = tokio::spawn(async move {
+        if let Some(gone) = old {
+            gone.await; // its GPU memory is needed again
         }
+        if let Err(e) = start.run().await {
+            start.failed(&e);
+        }
+    });
+    doc.kernel.starting = Some(task.abort_handle());
+}
+
+struct Start {
+    app: Shared,
+    nb_id: String,
+    generation: u64,
+}
+
+impl Start {
+    /// Do something with the notebook, unless it was closed or this start was superseded.
+    fn with<T>(&self, f: impl FnOnce(&mut Doc, bool) -> T) -> Option<T> {
+        let mut st = self.app.lock();
+        let auto = st.auto_kernel;
+        let doc = st.docs.get_mut(&self.nb_id)?;
+        (doc.kernel.generation == self.generation && doc.kernel.state == KState::Starting)
+            .then(|| f(doc, auto))
+    }
+
+    fn event(&self, state: &str, message: &str) {
+        let nb = &self.nb_id;
+        let params = json!({ "nb": nb, "state": state, "message": message });
+        self.app.out.event("kernel", params);
+    }
+
+    async fn run(&self) -> Result<()> {
+        let Some(spec) = self.choose().await? else {
+            return Ok(());
+        };
+        let ready = self.with(|doc, _| {
+            doc.kernel.spec = Some(spec.clone());
+            let starting = kernel_payload(&self.nb_id, doc, "starting");
+            self.app.out.event("kernel", starting);
+            doc.dir()
+        });
+        let Some(dir) = ready else {
+            return Ok(());
+        };
+        let events = Events {
+            tx: self.app.events.clone(),
+            nb: self.nb_id.clone(),
+            generation: self.generation,
+        };
+        let conn = KernelConn::launch(&spec, &dir, events).await?;
+        env::gpu().await; // asked for when the engine started: known by now
+        self.with(|doc, _| {
+            record_kernel(doc, &spec, &conn);
+            doc.kernel.conn = Some(Arc::new(conn));
+            doc.kernel.state = KState::Ready;
+            doc.kernel.starting = None;
+            send_next(&self.app, doc, &self.nb_id);
+        });
+        Ok(())
+    }
+
+    fn failed(&self, e: &anyhow::Error) {
+        self.with(|doc, _| {
+            let name = doc.kernel.spec.as_ref().map(|s| s.display_name.as_str());
+            let name = name.unwrap_or("a kernel");
+            self.event("dead", &format!("Could not start {name}: {e:#}"));
+            doc.kernel.state = KState::Off;
+            doc.kernel.starting = None;
+            cancel_all(&self.app, doc, &self.nb_id);
+        });
+    }
+
+    /// Find the kernel for this notebook, preparing a Python environment if there is none
+    /// to use. `None` if this start is over, for want of a kernel or otherwise.
+    async fn choose(&self) -> Result<Option<KernelSpec>> {
+        // A uv project may need two steps (sync, then ipykernel); never loop forever.
+        for _ in 0..4 {
+            let wants = self.with(|doc, auto| {
+                let picked = doc.kernel.picked.clone();
+                (
+                    doc.dir(),
+                    doc.nb.language(),
+                    doc.nb.kernel_name(),
+                    picked,
+                    auto,
+                )
+            });
+            let Some((dir, language, wanted, picked, auto)) = wants else {
+                return Ok(None);
+            };
+            let found = {
+                let dir = dir.clone();
+                tokio::task::spawn_blocking(move || spec::discover(&dir)).await?
+            };
+            let by_hand = picked.as_ref().map(|p| found.iter().find(|s| s.name == *p));
+            let plan = match by_hand {
+                _ if !auto => None,
+                Some(spec) => spec
+                    .filter(|s| s.needs_ipykernel)
+                    .and_then(|s| s.prefix.clone())
+                    .map(env::Plan::InstallInto),
+                None if language == "python" => env::plan(&dir, &found, wanted.as_deref()),
+                None => None,
+            };
+            if let Some(plan) = plan {
+                self.event("preparing", &plan.describe());
+                env::prepare(&plan).await?;
+                continue;
+            }
+            let chosen = match by_hand {
+                Some(spec) => spec.cloned(),
+                None => spec::choose(&found, wanted.as_deref(), &language, false),
+            };
+            if let Some(chosen) = chosen {
+                if picked.is_none()
+                    && let Some(note) = passed_over(&dir, &found, &chosen)
+                {
+                    self.app.out.log("warn", note);
+                }
+                return Ok(Some(chosen));
+            }
+            break;
+        }
+        self.with(|doc, _| {
+            let language = doc.nb.language();
+            let message = match doc.kernel.picked.take() {
+                Some(_) => "The kernel picked for this notebook is not there any more. Pick another one, or run the cell again to use the default.".into(),
+                None => format!(
+                    "No Jupyter kernel found for {language}. Install one (for Python: :Uraynus install-kernel), then run the cell again."
+                ),
+            };
+            self.event("missing", &message);
+            doc.kernel.state = KState::Off;
+            doc.kernel.starting = None;
+            cancel_all(&self.app, doc, &self.nb_id);
+        });
+        Ok(None)
     }
 }
 
-/// Start (or restart) the kernel for a notebook in the background.
-pub fn start_kernel(
-    shared: Shared,
-    out: Out,
-    events: mpsc::UnboundedSender<KernelEvent>,
-    nb_id: String,
-    wanted: Option<String>,
-) {
-    tokio::spawn(async move {
-        env::gpu().await; // detected once, shown with the kernel status
-        if wanted.is_none() {
-            // a kernel the user picked by hand is used as is
-            prepare_env(&shared, &out, &nb_id).await;
-        }
-        let (spec, cwd, generation) = {
-            let mut st = shared.lock().await;
-            st.generation += 1;
-            let generation = st.generation;
-            let Some(doc) = st.docs.get(&nb_id) else {
-                return;
-            };
-            let cwd = notebook_dir(&doc.nb);
-            let lang = doc.nb.language();
-            let wanted = wanted
-                .or_else(|| doc.kernel.spec.as_ref().map(|s| s.name.clone()))
-                .or_else(|| doc.nb.kernel_name());
-            let specs = st.specs(&cwd, false);
-            let mut chosen = spec::choose(&specs, wanted.as_deref(), Some(&lang));
-            if chosen.is_none() {
-                // maybe something was installed since we last looked
-                let specs = st.specs(&cwd, true);
-                chosen = spec::choose(&specs, wanted.as_deref(), Some(&lang));
-            }
-            let doc = st.docs.get_mut(&nb_id).unwrap();
-            if let Some(old) = doc.kernel.conn.take() {
-                old.shutdown();
-            }
-            doc.kernel.generation = generation;
-            doc.kernel.state = KState::Starting;
-            doc.kernel.spec = chosen.clone();
-            doc.running.clear();
-            out.event("kernel", kernel_payload(&nb_id, doc, "starting"));
-            match chosen {
-                Some(s) => (s, cwd, generation),
-                None => {
-                    doc.kernel.state = KState::Dead;
-                    let queued = std::mem::take(&mut doc.kernel.queue);
-                    out.event(
-                        "kernel",
-                        json!({
-                            "nb": nb_id, "state": "missing",
-                            "message": format!("No Jupyter kernel found for '{lang}'. Install one for it (for Python: :Uraynus install-kernel), then run the cell again."),
-                        }),
-                    );
-                    for c in queued {
-                        out.event("cell", json!({"nb": nb_id, "cell": c, "state": "idle"}));
-                    }
-                    return;
-                }
-            }
-        };
+/// Why the notebook doesn't get the environment the user may expect.
+fn passed_over(dir: &Path, found: &[KernelSpec], chosen: &KernelSpec) -> Option<String> {
+    if !chosen.is_python() || chosen.source == "project" {
+        return None;
+    }
+    let instead = &chosen.display_name;
+    if let Some(broken) = pyenv::broken_venv(dir) {
+        let broken = broken.display();
+        return Some(format!(
+            "{broken} has lost its Python, so this notebook runs on {instead}. Create it again to use it."
+        ));
+    }
+    let bare = found
+        .iter()
+        .take_while(|s| s.name != chosen.name)
+        .find(|s| s.needs_ipykernel && s.source != "other")?;
+    let (name, prefix) = (&bare.display_name, bare.prefix.as_ref()?.display());
+    Some(format!(
+        "{name} has no ipykernel, so this notebook runs on {instead}. To use it: conda install -p {prefix} ipykernel"
+    ))
+}
 
-        let res = KernelConn::launch(spec.clone(), &cwd, nb_id.clone(), generation, events).await;
-        let mut st = shared.lock().await;
-        let Some(doc) = st.docs.get_mut(&nb_id) else {
-            return;
-        };
-        if doc.kernel.generation != generation {
-            return; // superseded by a newer restart / shutdown
-        }
-        match res {
-            Ok(conn) => {
-                // record language_info like Jupyter does
-                if let Some(li) = conn.kernel_info.get("language_info") {
-                    doc.nb.metadata["language_info"] = li.clone();
-                }
-                let venv = spec.source == "venv";
-                doc.nb.metadata["kernelspec"] = json!({
-                    "name": if venv { "python3".to_string() } else { spec.name.clone() },
-                    "display_name": if venv { "Python 3 (ipykernel)".to_string() } else { spec.display_name.clone() },
-                    "language": spec.language,
-                });
-                let conn = Arc::new(conn);
-                doc.kernel.conn = Some(conn.clone());
-                doc.kernel.state = KState::Ready;
-                out.event("kernel", kernel_payload(&nb_id, doc, "idle"));
-                let queue = std::mem::take(&mut doc.kernel.queue);
-                for cell in queue {
-                    send_execute(doc, &conn, &cell);
-                }
-            }
-            Err(e) => {
-                doc.kernel.state = KState::Dead;
-                let queued = std::mem::take(&mut doc.kernel.queue);
-                out.event(
-                    "kernel",
-                    json!({
-                        "nb": nb_id, "state": "dead", "name": spec.name, "display_name": spec.display_name,
-                        "message": format!("Could not start kernel {}: {e:#}", spec.display_name),
-                    }),
-                );
-                for c in queued {
-                    out.event("cell", json!({"nb": nb_id, "cell": c, "state": "idle"}));
-                }
-            }
-        }
+/// Note the kernel in the notebook the way Jupyter does. An environment is only known on
+/// this machine, so it goes in as plain "python3".
+fn record_kernel(doc: &mut Doc, spec: &KernelSpec, conn: &KernelConn) {
+    if let Some(info) = conn.info.get("language_info") {
+        doc.nb.metadata["language_info"] = info.clone();
+    }
+    let (name, display_name) = if spec.is_env() {
+        ("python3", "Python 3 (ipykernel)")
+    } else {
+        (spec.name.as_str(), spec.display_name.as_str())
+    };
+    doc.nb.metadata["kernelspec"] = json!({
+        "name": name, "display_name": display_name, "language": spec.language,
     });
 }

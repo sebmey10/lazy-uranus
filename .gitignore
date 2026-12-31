@@ -3,3 +3,4 @@
 *.ipynb.uraynus-*.tmp
 .ipynb_checkpoints/
 doc/tags
+__pycache__/

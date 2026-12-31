@@ -1,0 +1,417 @@
+//! A kernel process on this machine, talked to over ZeroMQ.
+
+use super::process::{self, Group};
+use super::spec::KernelSpec;
+use super::wire::{self, Message, Signer};
+use super::{Channel, Events, KernelEventKind, env};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::process::{Child, ChildStderr, Command};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::AbortHandle;
+use tokio::time::{Instant, sleep, timeout};
+use zeromq::prelude::*;
+use zeromq::{DealerSocket, SocketOptions, SubSocket, ZmqMessage};
+
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub struct Local {
+    signer: Signer,
+    shell: mpsc::UnboundedSender<ZmqMessage>,
+    control: mpsc::UnboundedSender<ZmqMessage>,
+    stdin: mpsc::UnboundedSender<ZmqMessage>,
+    /// tells the task that owns the process to stop it, within this time
+    stop: Mutex<Option<oneshot::Sender<Duration>>>,
+    gone: watch::Receiver<bool>,
+    readers: Vec<AbortHandle>,
+    #[cfg(unix)]
+    interrupts: Option<Arc<Group>>,
+    #[cfg(windows)]
+    interrupts: Option<process::win::InterruptEvent>,
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        for task in &self.readers {
+            task.abort();
+        }
+    }
+}
+
+impl Local {
+    pub fn send(&self, channel: Channel, msg: &Message) -> Result<()> {
+        let queue = match channel {
+            Channel::Control => &self.control,
+            Channel::Stdin => &self.stdin,
+            Channel::Shell | Channel::IoPub => &self.shell,
+        };
+        queue
+            .send(wire::encode(&self.signer, msg)?)
+            .map_err(|_| anyhow!("the kernel is gone"))
+    }
+
+    /// False when this kernel wants an `interrupt_request` message instead.
+    pub fn interrupt(&self) -> bool {
+        let Some(target) = &self.interrupts else {
+            return false;
+        };
+        #[cfg(unix)]
+        target.interrupt();
+        #[cfg(windows)]
+        target.set();
+        true
+    }
+
+    pub fn stop(&self, grace: Duration) -> impl Future<Output = ()> + Send + 'static {
+        if let Some(stop) = self.stop.lock().unwrap().take() {
+            let _ = stop.send(grace);
+        }
+        let mut gone = self.gone.clone();
+        async move {
+            let _ = gone.wait_for(|gone| *gone).await;
+        }
+    }
+}
+
+/// The file that tells a kernel where to listen. It holds the key that lets a client run
+/// code, so only the user may read it, and it goes as soon as the kernel is up.
+struct ConnectionFile(PathBuf);
+
+impl ConnectionFile {
+    fn write(conn: &Value) -> Result<Self> {
+        let dir = dirs::runtime_dir()
+            .or_else(dirs::data_local_dir)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("lazy-uraynus");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("kernel-{}.json", uuid::Uuid::new_v4().simple()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options
+            .open(&path)
+            .with_context(|| format!("could not write {}", path.display()))?;
+        serde_json::to_writer_pretty(file, conn)?;
+        Ok(ConnectionFile(path))
+    }
+}
+
+impl Drop for ConnectionFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The last few KB a kernel wrote to stderr, to explain why it died.
+#[derive(Clone, Default)]
+struct Tail(Arc<Mutex<Vec<u8>>>);
+
+impl Tail {
+    const KEEP: usize = 4000;
+
+    fn follow(&self, mut stderr: ChildStderr) {
+        let tail = self.clone();
+        tokio::spawn(async move {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
+                let mut kept = tail.0.lock().unwrap();
+                kept.extend_from_slice(&chunk[..n]);
+                if kept.len() > 2 * Self::KEEP {
+                    let cut = kept.len() - Self::KEEP;
+                    kept.drain(..cut);
+                }
+            }
+        });
+    }
+
+    fn text(&self) -> String {
+        let kept = self.0.lock().unwrap();
+        let text = String::from_utf8_lossy(&kept);
+        let lines: Vec<&str> = text.trim().lines().collect();
+        lines[lines.len().saturating_sub(15)..].join("\n")
+    }
+
+    /// `why`, followed by what the kernel had to say.
+    fn explain(&self, why: &str) -> String {
+        format!("{why}\n{}", self.text()).trim_end().to_string()
+    }
+}
+
+fn describe_exit(status: std::io::Result<ExitStatus>) -> String {
+    let Ok(status) = status else {
+        return "stopped".into();
+    };
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return match signal {
+            libc::SIGKILL => "was killed, most likely because the machine ran out of memory".into(),
+            libc::SIGSEGV => "crashed (segmentation fault)".into(),
+            libc::SIGABRT => "crashed (abort)".into(),
+            other => format!("was stopped by signal {other}"),
+        };
+    }
+    match status.code() {
+        Some(code) => format!("exited with code {code}"),
+        None => "stopped".into(),
+    }
+}
+
+fn free_ports<const N: usize>() -> Result<[u16; N]> {
+    // Hold all listeners at once so the ports are distinct.
+    let mut held = Vec::with_capacity(N);
+    let mut ports = [0; N];
+    for port in &mut ports {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        *port = listener.local_addr()?.port();
+        held.push(listener);
+    }
+    Ok(ports)
+}
+
+async fn connect_dealer(port: u16, session: &str) -> Result<DealerSocket> {
+    let mut opts = SocketOptions::default();
+    let identity = zeromq::util::PeerIdentity::try_from(session.as_bytes().to_vec())
+        .map_err(|e| anyhow!("{e}"))?;
+    opts.peer_identity(identity);
+    let mut socket = DealerSocket::with_options(opts);
+    socket.connect(&format!("tcp://127.0.0.1:{port}")).await?;
+    Ok(socket)
+}
+
+fn writer<S: SocketSend + Send + 'static>(mut socket: S) -> mpsc::UnboundedSender<ZmqMessage> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if socket.send(msg).await.is_err() {
+                break;
+            }
+        }
+    });
+    tx
+}
+
+fn reader<S: SocketRecv + Send + 'static>(
+    mut socket: S,
+    channel: Channel,
+    signer: Signer,
+    events: Events,
+) -> AbortHandle {
+    tokio::spawn(async move {
+        loop {
+            match socket.recv().await {
+                Ok(raw) => {
+                    if let Ok(msg) = wire::decode(&signer, raw)
+                        && !events.send(KernelEventKind::Msg(channel, msg))
+                    {
+                        return;
+                    }
+                }
+                // the socket reconnects by itself
+                Err(_) => sleep(Duration::from_millis(100)).await,
+            }
+        }
+    })
+    .abort_handle()
+}
+
+/// Start a kernel and wait until it answers. Returns the link and its kernel info.
+pub async fn launch(
+    spec: &KernelSpec,
+    cwd: &Path,
+    session: &str,
+    events: Events,
+) -> Result<(Local, Value)> {
+    // The ports are free when we look, but another program can take one before the
+    // kernel does. Then the kernel says so and exits: try again with other ports.
+    for _ in 0..3 {
+        match try_launch(spec, cwd, session, events.clone()).await {
+            Err(e) if format!("{e:#}").contains("ddress already in use") => {}
+            done => return done,
+        }
+    }
+    try_launch(spec, cwd, session, events).await
+}
+
+async fn try_launch(
+    spec: &KernelSpec,
+    cwd: &Path,
+    session: &str,
+    events: Events,
+) -> Result<(Local, Value)> {
+    let [shell_port, iopub_port, stdin_port, control_port, hb_port] = free_ports()?;
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let file = ConnectionFile::write(&json!({
+        "shell_port": shell_port, "iopub_port": iopub_port, "stdin_port": stdin_port,
+        "control_port": control_port, "hb_port": hb_port, "ip": "127.0.0.1", "key": key,
+        "transport": "tcp", "signature_scheme": "hmac-sha256", "kernel_name": spec.name,
+    }))?;
+    let mut cmd = command(spec, cwd, &file.0)?;
+    #[cfg(windows)]
+    let interrupts = process::win::InterruptEvent::new();
+    #[cfg(windows)]
+    if let Some(event) = &interrupts {
+        cmd.env("JPY_INTERRUPT_EVENT", event.value());
+    }
+    let (mut child, group) = process::spawn(&mut cmd)?;
+    let group = Arc::new(group);
+    let tail = Tail::default();
+    if let Some(stderr) = child.stderr.take() {
+        tail.follow(stderr);
+    }
+
+    let signer = Signer::new(&key);
+    let connect = async {
+        let shell = connect_dealer(shell_port, session).await?;
+        let stdin = connect_dealer(stdin_port, session).await?;
+        let control = connect_dealer(control_port, session).await?;
+        let mut iopub = SubSocket::new();
+        iopub
+            .connect(&format!("tcp://127.0.0.1:{iopub_port}"))
+            .await?;
+        iopub.subscribe("").await?;
+        let (shell_tx, mut shell_rx) = shell.split();
+        let shell_tx = writer(shell_tx);
+        let info = handshake(&signer, session, &shell_tx, &mut shell_rx, &mut iopub).await?;
+        Ok::<_, anyhow::Error>((shell_tx, shell_rx, stdin, control, iopub, info))
+    };
+    let (shell_tx, shell_rx, stdin, control, iopub, info) = tokio::select! {
+        ready = timeout(STARTUP_TIMEOUT, connect) => ready
+            .map_err(|_| anyhow!(tail.explain("it did not answer in time")))?
+            .map_err(|e| anyhow!(tail.explain(&format!("{e:#}"))))?,
+        status = child.wait() => {
+            sleep(Duration::from_millis(100)).await; // for the last of its stderr
+            bail!(tail.explain(&format!("it {}", describe_exit(status))));
+        }
+    };
+    drop(file);
+
+    let (stdin_tx, stdin_rx) = stdin.split();
+    let (control_tx, control_rx) = control.split();
+    let read = |channel| (channel, signer.clone(), events.clone());
+    let (a, b, c, d) = (
+        read(Channel::Shell),
+        read(Channel::IoPub),
+        read(Channel::Stdin),
+        read(Channel::Control),
+    );
+    let readers = vec![
+        reader(shell_rx, a.0, a.1, a.2),
+        reader(iopub, b.0, b.1, b.2),
+        reader(stdin_rx, c.0, c.1, c.2),
+        reader(control_rx, d.0, d.1, d.2),
+    ];
+
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let (gone_tx, gone) = watch::channel(false);
+    #[cfg(unix)]
+    let interrupts = (spec.interrupt_mode != "message").then(|| group.clone());
+    tokio::spawn(own(child, group, stop_rx, gone_tx, tail, events));
+    let local = Local {
+        signer,
+        shell: shell_tx,
+        control: writer(control_tx),
+        stdin: writer(stdin_tx),
+        stop: Mutex::new(Some(stop_tx)),
+        gone,
+        readers,
+        interrupts,
+    };
+    Ok((local, info))
+}
+
+fn command(spec: &KernelSpec, cwd: &Path, connection_file: &Path) -> Result<Command> {
+    let file = connection_file.to_string_lossy();
+    let resources = spec.resource_dir.to_string_lossy();
+    let mut argv = spec.argv.iter().map(|arg| {
+        arg.replace("{connection_file}", &file)
+            .replace("{resource_dir}", &resources)
+    });
+    let program = argv
+        .next()
+        .with_context(|| format!("kernelspec '{}' has an empty argv", spec.name))?;
+    let mut cmd = Command::new(program);
+    cmd.args(argv)
+        .current_dir(cwd)
+        .envs(env::kernel_env())
+        .envs(&spec.env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    // ipykernel watches its parent and exits with it.
+    #[cfg(unix)]
+    cmd.env("JPY_PARENT_PID", std::process::id().to_string());
+    #[cfg(windows)]
+    if let Some(handle) = process::win::parent_handle() {
+        cmd.env("JPY_PARENT_PID", handle);
+    }
+    Ok(cmd)
+}
+
+/// Wait for a `kernel_info_reply` *and* a first iopub message: only then is the
+/// subscription live, and no output of the first cell can be missed.
+async fn handshake(
+    signer: &Signer,
+    session: &str,
+    shell_tx: &mpsc::UnboundedSender<ZmqMessage>,
+    shell_rx: &mut (impl SocketRecv + Send),
+    iopub: &mut SubSocket,
+) -> Result<Value> {
+    let mut info = None;
+    let mut iopub_live = false;
+    loop {
+        let ask = Message::new(session, "kernel_info_request", json!({}), None);
+        let _ = shell_tx.send(wire::encode(signer, &ask)?);
+        let next_try = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < next_try {
+            tokio::select! {
+                Ok(raw) = shell_rx.recv(), if info.is_none() => {
+                    // any reply will do: an earlier attempt may answer late
+                    if let Ok(msg) = wire::decode(signer, raw)
+                        && msg.msg_type() == "kernel_info_reply"
+                    {
+                        info = Some(msg.content);
+                    }
+                }
+                Ok(_) = iopub.recv(), if !iopub_live => iopub_live = true,
+                _ = sleep(Duration::from_millis(100)) => {}
+            }
+            if iopub_live && let Some(info) = &info {
+                return Ok(Value::clone(info));
+            }
+        }
+    }
+}
+
+/// Own the process until it dies by itself or is told to stop.
+async fn own(
+    mut child: Child,
+    group: Arc<Group>,
+    stop: oneshot::Receiver<Duration>,
+    gone: watch::Sender<bool>,
+    tail: Tail,
+    events: Events,
+) {
+    tokio::select! {
+        status = child.wait() => {
+            group.kill();
+            sleep(Duration::from_millis(100)).await; // for the last of its stderr
+            let why = describe_exit(status);
+            // after a kill, stderr has nothing to do with it
+            let why = if why.starts_with("was killed") { why } else { tail.explain(&why) };
+            events.send(KernelEventKind::Died(why));
+        }
+        grace = stop => {
+            let _ = timeout(grace.unwrap_or_default(), child.wait()).await;
+            // what the kernel started (DataLoader workers, servers, ...) goes with it
+            group.kill();
+            let _ = child.wait().await;
+        }
+    }
+    gone.send_replace(true);
+}

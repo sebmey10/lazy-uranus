@@ -11,7 +11,7 @@ use sha2::Sha256;
 use zeromq::ZmqMessage;
 
 const DELIM: &[u8] = b"<IDS|MSG>";
-pub const PROTOCOL_VERSION: &str = "5.3";
+const PROTOCOL_VERSION: &str = "5.3";
 
 #[derive(Clone)]
 pub struct Signer {
@@ -48,12 +48,28 @@ impl Signer {
 pub struct Message {
     pub header: Value,
     pub parent_header: Value,
-    #[allow(dead_code)]
-    pub metadata: Value,
     pub content: Value,
 }
 
 impl Message {
+    pub fn new(session: &str, msg_type: &str, content: Value, parent: Option<&Value>) -> Self {
+        Message {
+            header: json!({
+                "msg_id": uuid::Uuid::new_v4().to_string(),
+                "session": session,
+                "username": "uraynus",
+                "date": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                "msg_type": msg_type,
+                "version": PROTOCOL_VERSION,
+            }),
+            parent_header: parent.cloned().unwrap_or_else(|| json!({})),
+            content,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        self.header["msg_id"].as_str().unwrap_or("")
+    }
     pub fn msg_type(&self) -> &str {
         self.header["msg_type"].as_str().unwrap_or("")
     }
@@ -62,42 +78,22 @@ impl Message {
     }
 }
 
-pub fn new_header(session: &str, msg_type: &str) -> Value {
-    json!({
-        "msg_id": uuid::Uuid::new_v4().to_string(),
-        "session": session,
-        "username": "uraynus",
-        "date": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-        "msg_type": msg_type,
-        "version": PROTOCOL_VERSION,
-    })
-}
-
-/// Build a signed multipart message. Returns it with the new msg_id.
-pub fn encode(
-    signer: &Signer,
-    session: &str,
-    msg_type: &str,
-    content: Value,
-    parent: Option<&Value>,
-) -> Result<(ZmqMessage, String)> {
-    let header = new_header(session, msg_type);
-    let msg_id = header["msg_id"].as_str().unwrap_or_default().to_string();
-    let header_b = serde_json::to_vec(&header)?;
-    let parent_b = serde_json::to_vec(parent.unwrap_or(&json!({})))?;
-    let meta_b = b"{}".to_vec();
-    let content_b = serde_json::to_vec(&content)?;
-    let sig = signer.sign(&[&header_b, &parent_b, &meta_b, &content_b]);
+/// The signed multipart form of a message.
+pub fn encode(signer: &Signer, msg: &Message) -> Result<ZmqMessage> {
+    let header = serde_json::to_vec(&msg.header)?;
+    let parent = serde_json::to_vec(&msg.parent_header)?;
+    let metadata = b"{}".to_vec();
+    let content = serde_json::to_vec(&msg.content)?;
+    let signature = signer.sign(&[&header, &parent, &metadata, &content]);
     let frames: Vec<Bytes> = vec![
         Bytes::from_static(DELIM),
-        Bytes::from(sig),
-        Bytes::from(header_b),
-        Bytes::from(parent_b),
-        Bytes::from(meta_b),
-        Bytes::from(content_b),
+        Bytes::from(signature),
+        Bytes::from(header),
+        Bytes::from(parent),
+        Bytes::from(metadata),
+        Bytes::from(content),
     ];
-    let msg = ZmqMessage::try_from(frames).map_err(|e| anyhow!("{e}"))?;
-    Ok((msg, msg_id))
+    ZmqMessage::try_from(frames).map_err(|e| anyhow!("{e}"))
 }
 
 pub fn decode(signer: &Signer, msg: ZmqMessage) -> Result<Message> {
@@ -123,7 +119,6 @@ pub fn decode(signer: &Signer, msg: ZmqMessage) -> Result<Message> {
     Ok(Message {
         header: parse(&frames[pos + 2]),
         parent_header: parse(&frames[pos + 3]),
-        metadata: parse(&frames[pos + 4]),
         content: parse(&frames[pos + 5]),
     })
 }
@@ -135,17 +130,17 @@ mod tests {
     #[test]
     fn roundtrip_signed() {
         let s = Signer::new("secret");
-        let (m, id) = encode(&s, "sess", "execute_request", json!({"code": "1+1"}), None).unwrap();
-        let d = decode(&s, m).unwrap();
+        let m = Message::new("sess", "execute_request", json!({"code": "1+1"}), None);
+        let d = decode(&s, encode(&s, &m).unwrap()).unwrap();
         assert_eq!(d.msg_type(), "execute_request");
-        assert_eq!(d.header["msg_id"], id);
+        assert_eq!(d.id(), m.id());
         assert_eq!(d.content["code"], "1+1");
     }
 
     #[test]
     fn rejects_bad_signature() {
-        let (m, _) = encode(&Signer::new("a"), "s", "x", json!({}), None).unwrap();
-        assert!(decode(&Signer::new("b"), m).is_err());
+        let m = Message::new("s", "x", json!({}), None);
+        assert!(decode(&Signer::new("b"), encode(&Signer::new("a"), &m).unwrap()).is_err());
     }
 
     #[test]
