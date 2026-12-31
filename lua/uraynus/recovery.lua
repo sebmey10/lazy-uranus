@@ -40,7 +40,7 @@ end
 --- The buffer goes away: by the user's wish, unless a signal made Neovim quit (the
 --- terminal was closed, the machine shuts down). Its text can't be read any more then,
 --- but the engine has what was sent up to a second ago.
-local function let_go(buf)
+function M.let_go(buf)
   local w = watched[buf]
   if not w then
     return
@@ -56,7 +56,7 @@ end
 --- Neovim quits. Call this before the engine is stopped.
 function M.leave()
   for buf in pairs(watched) do
-    let_go(buf)
+    M.let_go(buf)
   end
 end
 
@@ -89,7 +89,7 @@ function M.attach(buf, text)
     group = api.nvim_create_augroup("uraynus.recovery." .. buf, {}),
     buffer = buf,
     callback = function()
-      let_go(buf)
+      M.let_go(buf)
     end,
     once = true,
   })
@@ -194,7 +194,6 @@ end
 --- repaired and written; `:e` then tries again. A file that can't even be read gives a
 --- buffer that can't be written, so an empty one never replaces it.
 function M.open_raw(buf, path, err)
-  vim.b[buf].uraynus_raw = nil
   vim.b[buf].uraynus_ft = nil
   api.nvim_buf_call(buf, function()
     local undo = vim.bo.undolevels
@@ -205,11 +204,11 @@ function M.open_raw(buf, path, err)
     local ok = pcall(vim.cmd, "silent keepalt noautocmd 0read ++edit " .. vim.fn.fnameescape(path))
     if ok then
       vim.cmd("silent keepjumps $delete _ | silent keepjumps normal! gg")
-      vim.b.uraynus_raw = true
     else
       vim.bo.modifiable = false
       vim.bo.readonly = true
     end
+    vim.b.uraynus_unread = not ok
     vim.bo.undolevels = undo
     vim.bo.modified = false
     vim.bo.filetype = "json"
@@ -220,9 +219,9 @@ function M.open_raw(buf, path, err)
   end)
 end
 
---- Write such a buffer the way Vim writes any text file.
+--- Write such a buffer, or any other that holds no notebook, the way Vim writes a text file.
 function M.write_raw(buf, path)
-  if not vim.b[buf].uraynus_raw then
+  if vim.b[buf].uraynus_unread then
     return notify("not written: this buffer doesn't hold the notebook", vim.log.levels.ERROR)
   end
   api.nvim_buf_call(buf, function()

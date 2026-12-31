@@ -298,13 +298,7 @@ fn load(path: &Path) -> Result<Notebook> {
     if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
         return Notebook::load(path);
     }
-    let path = path.to_path_buf();
-    Ok(Notebook::empty(
-        path,
-        "python3",
-        "Python 3 (ipykernel)",
-        "python",
-    ))
+    Ok(Notebook::empty(path.to_path_buf()))
 }
 
 /// Everything a cell printed, for a window of its own.

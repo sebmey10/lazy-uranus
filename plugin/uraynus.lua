@@ -22,12 +22,19 @@ local function ensure_setup()
   end
 end
 
+--- `fugitive://…/a.ipynb` and the like belong to the plugin that made them.
+local function is_url(name)
+  return name:find("^%a[%w+.-]+://") ~= nil
+end
+
 vim.api.nvim_create_autocmd("BufReadCmd", {
   group = group,
   pattern = "*.ipynb",
   callback = function(ev)
-    ensure_setup()
-    require("uraynus.notebook").read(ev.buf, ev.match)
+    if not is_url(ev.match) then
+      ensure_setup()
+      require("uraynus.notebook").read(ev.buf, ev.match)
+    end
   end,
 })
 
@@ -35,6 +42,9 @@ vim.api.nvim_create_autocmd("BufWriteCmd", {
   group = group,
   pattern = "*.ipynb",
   callback = function(ev)
+    if is_url(ev.match) then
+      return
+    end
     ensure_setup()
     local nb = require("uraynus.notebook")
     if nb.bufs[ev.buf] then
@@ -42,6 +52,19 @@ vim.api.nvim_create_autocmd("BufWriteCmd", {
     else
       require("uraynus.recovery").write_raw(ev.buf, ev.match)
     end
+  end,
+})
+
+-- `:'<,'>w a.ipynb`, `:w >> a.ipynb`: the buffer's text is not what belongs in the file.
+vim.api.nvim_create_autocmd({ "FileWriteCmd", "FileAppendCmd" }, {
+  group = group,
+  pattern = "*.ipynb",
+  callback = function(ev)
+    if vim.b[ev.buf].uraynus then
+      return require("uraynus.ui").notify("Not written: a notebook is only saved as a whole (:w)", "ERROR")
+    end
+    local to = ev.event == "FileAppendCmd" and ">> " or ""
+    vim.cmd(("noautocmd '[,']write! %s%s"):format(to, vim.fn.fnameescape(ev.match)))
   end,
 })
 

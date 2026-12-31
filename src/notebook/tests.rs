@@ -227,6 +227,19 @@ fn what_is_not_a_notebook_is_refused() {
 }
 
 #[test]
+fn a_script_under_a_notebooks_name_becomes_one() {
+    let path = std::env::temp_dir().join(format!("uraynus-{}.ipynb", new_id()));
+    std::fs::write(&path, "\n# %% [markdown]\n# Hi\n\n# %%\nx = 1\n").unwrap();
+    let mut nb = Notebook::load(&path).unwrap();
+    assert!(nb.notice.is_some());
+    nb.save(&path, false, false).unwrap();
+    let nb = Notebook::load(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let cells: Vec<_> = nb.cells.iter().map(|c| (c.kind, c.source.as_str())).collect();
+    assert_eq!(cells, [(CellKind::Markdown, "Hi"), (CellKind::Code, "x = 1")]);
+}
+
+#[test]
 fn old_formats_are_converted() {
     let text = r#"{"metadata": {"name": "old"}, "nbformat": 3, "nbformat_minor": 0, "worksheets": [{"metadata": {}, "cells": [
         {"cell_type": "heading", "level": 2, "metadata": {}, "source": ["Hello"]},

@@ -291,13 +291,15 @@ fn output_for_save(out: &Value) -> Value {
 }
 
 impl Notebook {
-    pub fn empty(path: PathBuf, kernel_name: &str, display: &str, language: &str) -> Self {
+    pub fn empty(path: PathBuf) -> Self {
         Notebook {
             path,
             cells: vec![Cell::new(CellKind::Code, String::new())],
             metadata: json!({
-                "kernelspec": { "name": kernel_name, "display_name": display, "language": language },
-                "language_info": { "name": language },
+                "kernelspec": {
+                    "name": "python3", "display_name": "Python 3 (ipykernel)", "language": "python",
+                },
+                "language_info": { "name": "python" },
             }),
             notice: None,
             revision: 0,
@@ -377,10 +379,28 @@ impl Notebook {
         })
     }
 
+    /// A file with the text of a notebook in it: `:noautocmd write` goes past the plugin,
+    /// or it is a script that was renamed.
+    fn from_script(path: PathBuf, text: &str) -> Self {
+        let mut nb = Self::empty(path);
+        let lines: Vec<String> = text.lines().map(String::from).collect();
+        nb.apply_buffer(&lines, &[], "#");
+        nb.removed.clear();
+        nb.notice = Some(
+            "this file only had the text of a notebook; saving makes it one, without outputs"
+                .into(),
+        );
+        nb
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let text = std::str::from_utf8(&bytes).context("the file is not UTF-8 text")?;
-        let mut nb = Self::from_json(path.to_path_buf(), text)?;
+        let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        let mut nb = match parse_marker(first, "#") {
+            Some(_) => Self::from_script(path.to_path_buf(), text),
+            None => Self::from_json(path.to_path_buf(), text)?,
+        };
         nb.disk = disk::Stamp::of(path, &bytes);
         Ok(nb)
     }

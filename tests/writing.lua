@@ -1,0 +1,91 @@
+-- Every way to write a buffer: the file on disk must be the notebook the user sees.
+-- nvim --headless -u NONE -c "luafile tests/writing.lua"
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+package.path = root .. "/tests/lib/?.lua;" .. package.path
+local child = require("child")
+local check, finish = child.report()
+
+--- The first cell's source and output in a file, or what is wrong with it.
+local function on_disk(path)
+  local f = io.open(path, "rb")
+  if not f then
+    return "no file"
+  end
+  local text = f:read("*a")
+  f:close()
+  local ok, nb = pcall(vim.json.decode, text)
+  if not ok or not nb.cells then
+    return "text: " .. text:sub(1, 40)
+  end
+  local c = nb.cells[1]
+  local source = type(c.source) == "table" and table.concat(c.source) or c.source
+  return source .. " → " .. (c.outputs[1] and vim.trim(vim.iter({ c.outputs[1].text }):flatten():join("")) or "nothing")
+end
+
+local function open()
+  local c = child.new({ setup = "vim.notify = function(m) _G.said = m end" })
+  c.open({ { "a = 1", "code", "out" }, { "b = 2" } })
+  function c.type(text)
+    c.lua("vim.api.nvim_buf_set_lines(0, 1, 2, false, { ... })", text)
+  end
+  function c.ex(command)
+    c.keys(":" .. command .. "<CR>")
+  end
+  return c
+end
+
+local c = open()
+c.type("a = 2")
+c.ex("1,2w! " .. c.path)
+check(on_disk(c.path) == "a = 1 → out", "a part of a notebook doesn't replace it: " .. on_disk(c.path))
+c.ex("w >> " .. c.path)
+check(on_disk(c.path) == "a = 1 → out", "nor is text added to it")
+
+c.ex("noautocmd w")
+check(on_disk(c.path):find("^text") ~= nil, ":noautocmd w goes past the plugin")
+c.ex("doautocmd CursorHold")
+check(on_disk(c.path) == "a = 2 → out", "which is put right soon after: " .. on_disk(c.path))
+check(c.lua("return vim.bo.filetype .. tostring(vim.bo.modified)") == "pythonfalse", "without disturbing the buffer")
+
+local copy = c.path:gsub("%.ipynb$", "2.ipynb")
+c.ex("saveas " .. copy)
+c.type("a = 3")
+c.ex("w")
+check(on_disk(copy) == "a = 3 → out" and on_disk(c.path) == "a = 2 → out", ":saveas b.ipynb")
+
+local script = c.path:gsub("%.ipynb$", ".py")
+c.ex("saveas " .. script)
+c.settle()
+local function text(path)
+  return table.concat(vim.fn.readfile(path), "|")
+end
+check(text(script) == "# %%|a = 3||# %%|b = 2", ":saveas a.py writes a script")
+check(c.lua("return nb.bufs[buf] == nil and vim.api.nvim_buf_get_name(0)") == script, "and the buffer is one")
+c.keys("jcca = 4<Esc>")
+c.ex("doautocmd CursorHold")
+c.ex("w")
+check(text(script) == "# %%|a = 4||# %%|b = 2" and on_disk(copy) == "a = 3 → out", "from then on")
+check(c.lua("return vim.fn.maparg('<leader>jr', 'n')") == "", "without a notebook's keys")
+
+c.ex("e fugitive:///repo/.git//0/a.ipynb")
+check(c.lua("return nb.bufs[buf] == nil and vim.fn.line('$')") == 1, "a.ipynb inside a URL is left to other plugins")
+c.ex("enew")
+c.lua("vim.api.nvim_buf_set_lines(0, 0, -1, false, { '{', '}', 'x' })")
+c.ex("w " .. copy .. ".ipynb")
+check(text(copy .. ".ipynb") == "{|}|x", "a buffer that is no notebook can be written as one")
+check(c.errors() == "", "no errors " .. c.errors())
+c.stop()
+
+-- a save that fails keeps the buffer, whatever command it came from
+for _, command in ipairs({ "wq", "x", "wqa", "xa", "wa | qa" }) do
+  c = open()
+  c.type("mine = 1")
+  vim.fn.writefile({ (text(c.path):gsub("a = 1", "theirs = 1")) }, c.path)
+  c.api("input", ":" .. command .. "<CR>")
+  vim.wait(200)
+  local alive, modified = pcall(c.api, "eval", "&modified")
+  check(alive and modified == 1, (":%s after the file changed on disk"):format(command))
+  check(on_disk(c.path) == "theirs = 1 → out", "the other change is still there")
+  c.stop()
+end
+finish()
