@@ -1,8 +1,9 @@
 # Engine ↔ Neovim protocol
 
-The Rust engine (`bin/uraynus`) is started by `lua/uraynus/rpc.lua` with `jobstart` and
+The Rust engine (`bin/uraynus`) is started by `lua/uraynus/rpc.lua` with `vim.system` and
 talks **JSON lines** on stdin/stdout: one JSON object per line, UTF-8, no framing.
-Closing stdin (or SIGTERM/SIGHUP) makes the engine shut every kernel down and exit.
+Closing stdin (or SIGTERM/SIGHUP) makes the engine shut every kernel down and exit within
+about a second. When it is killed instead, its kernels die with it (see "Processes").
 
 ## Requests (Neovim → engine)
 
@@ -11,25 +12,41 @@ Closing stdin (or SIGTERM/SIGHUP) makes the engine shut every kernel down and ex
 ```
 
 Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
-`nb` is always the notebook's absolute path (its id).
+`nb` is always the notebook's absolute path (its id). Everything is answered at once, in
+order, except `inspect`, `complete` and `connect`, which wait for somebody else.
 
 | method | params | result |
 |---|---|---|
 | `hello` | – | `{version}` (Cargo version; Lua warns when it differs from the plugin) |
 | `configure` | `max_lines?`, `image_dir?`, `blocks?: {cols, rows, bg?, fg?} \| false` (`"#rrggbb"`; given for dark themes), `auto_kernel?` | `true` |
-| `open` | `path`, `reload?`, `kernel?` | `{nb, lines, markers, cells, filetype, comment, kernel, python…}` (buffer text in percent format) |
+| `open` | `path`, `reload?`, `lines?`, `markers?` | `{nb, lines, markers, cells, filetype, comment, kernel, kernel_state, python…}` (buffer text in percent format) |
 | `sync` | `nb`, `lines`, `markers` | `{markers}`: buffer → notebook model; cell ids follow the extmark `markers` |
 | `save` | `nb`, `lines`, `markers`, `path?` | `{markers}`: sync, then atomic Jupyter-style write |
 | `execute` | `nb`, `cells: [id]` | `true`; progress arrives as `cell` events |
-| `kernels` | `nb?`, `refresh?` | `[kernelspec]` (kernelspecs + project venvs/conda) |
-| `start` / `restart` / `set_kernel` | `nb`, `name?` | `true`; progress as `kernel` events |
-| `interrupt` | `nb` | `true` (SIGINT, or `JPY_INTERRUPT_EVENT` on Windows) |
-| `shutdown` / `close` | `nb` | `true` |
-| `clear` | `nb`, `cells?` | `true` |
-| `input_reply` | `nb`, `value` | `true` (answer to `input()`) |
-| `inspect` / `complete` | `nb`, `code`, `cursor` | kernel reply content |
-| `output_text` | `nb`, `cell` | `{text, images, files}`: full output for `<leader>jo` |
+| `interrupt` | `nb` | `true`; see "Running cells" |
+| `kernels` | `cwd` | `[{name, display_name, language, source, needs_ipykernel}]`, best first |
+| `start` / `restart` | `nb` | `true`; progress as `kernel` events |
+| `set_kernel` | `nb`, `name` | `true`; remembered for this notebook on this machine |
+| `connect` | `nb`, `url`, `name?` | see "Remote kernels" |
+| `shutdown` / `close` | `nb` | `true`; `close` also forgets the notebook |
+| `clear` | `nb`, `cells?` | `{cells: [id]}` |
+| `input_reply` | `nb`, `value` | `true` (answer to `input()`; ignored when nothing asks any more) |
+| `inspect` | `nb`, `code`, `cursor_pos` | `{found, text}` |
+| `complete` | `nb`, `code`, `cursor_pos` | the kernel's `complete_reply` content |
+| `output_text` | `nb`, `cell` | `{text, images, files}`: full output for `<leader>jo`. Text over 4 MB loses its middle; a line in it names the file that has all of it |
 | `export` | `nb`, `path` | `true`: write a percent-format script |
+
+### `open`
+
+- Without `reload`, a notebook that is open already is returned as it is.
+- With `reload`, it is read from disk again. What runs goes on: the running cell keeps the
+  output it has so far, waiting cells still run unless they are gone from the file.
+- With `lines` and `markers`, the file is read and the editor's buffer applied on top,
+  keeping the ids in `markers`, also of cells that were never saved. This is how a buffer
+  is given to a new engine after the old one was killed. Outputs are those of the file.
+- `cells` holds the cells that have something to show, as in `cell` events; `state` is
+  `idle`, `running` or `queued`.
+- `python` is the interpreter that running a cell would use, or null.
 
 ## Events (engine → Neovim)
 
@@ -39,10 +56,10 @@ Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 
 | event | params |
 |---|---|
-| `cell` | `nb`, `cell`, `state` (`queued` `running` `done` `error` `aborted` `idle`), `count`, `rendered: {lines, images, files, truncated, error}` |
+| `cell` | `nb`, `cell`, `state` (`queued` `running` `done` `error` `aborted`), and unless only the state changed: `count`, `rendered: {lines, images, files, truncated, error}` |
 | `kernel` | `nb`, `state` (`preparing` `starting` `idle` `busy` `dead` `missing` `off`), `name`, `display_name`, `gpu?`, `python?`, `message?` |
 | `input_request` | `nb`, `cell`, `prompt`, `password` |
-| `log` | `level`, `message` |
+| `log` | `level` (`info` `warn` `error`), `message`: for the user to read |
 
 `rendered.lines` is a list of virtual lines; each line is a list of `[text, hl_group]`
 chunks. Dynamic groups: `UraynusAnsi_rrggbb` (truecolor ANSI) and
@@ -50,21 +67,72 @@ chunks. Dynamic groups: `UraynusAnsi_rrggbb` (truecolor ANSI) and
 editor's own background); the Lua side defines them on first use (`ui.ensure_hl`).
 
 `rendered.error` is null or `{count, line, message}`: the 1-based line that failed in the
-cell with that execution count. `python` is the interpreter the kernel runs on (in `open`:
-the one it would start), or null.
+cell with that execution count.
+
+A finished cell can get more `cell` events: from a thread it left running, or from
+`display(…).update()` in another cell. They carry its final state again.
 
 `preparing` comes before `starting` when a Python environment is being set up
-(`kernel/env.rs`); its `message` says what is happening. A failed setup arrives as a
-`log` event with the failing command's output. `gpu` is a label such as
-`NVIDIA GeForce RTX 4070 (12 GB)`, or null.
+(`kernel/env.rs`); its `message` says what is happening. A failed setup, a kernel that
+doesn't start and one that dies all end in `dead`, with a `message` that explains it.
+`gpu` is a label such as `NVIDIA GeForce RTX 4070 (12 GB)`, or null.
 
 The binary also answers `uraynus --kernels` (what discovery finds from the current
 directory) and `uraynus --gpu` (the detected GPU, or `none`).
 
-## Timing rules
+## Running cells
 
-- `running` updates for a cell are coalesced: at most one every 30 ms.
+- The engine keeps the queue and gives the kernel **one cell at a time**, with the code the
+  cell had when the user ran it. Running a waiting cell again only updates its code; a
+  cell deleted while it waits doesn't run.
+- A cell that fails aborts the waiting ones (`aborted`), unless it is tagged
+  `raises-exception`.
+- `interrupt` aborts the waiting cells at once and interrupts the running one, as soon as
+  the kernel has begun with it. While a kernel starts or its environment is prepared, it
+  ends that instead: the kernel is `off`. A cell that takes no notice for 5 seconds
+  causes a `log` event; restarting the kernel always works.
+- `restart`, `shutdown` and `set_kernel` abort everything first. A new kernel starts when
+  the old one is gone (it may need the same GPU memory), which gets 2 seconds for its
+  `atexit` handlers.
+- When the kernel dies, the running cell ends as `error`, with an output that says why.
+  The next `execute` starts a new one.
 - A cell is finished only when **both** its `execute_reply` (shell) and its iopub
   `status: idle` have arrived; the two sockets are not ordered, and outputs can arrive
-  after the reply. A kernel that never sends `idle` is finished when its next request
-  turns busy.
+  after the reply. If one of them never comes, the cell is finished after 3 quiet seconds.
+- Output updates are coalesced: at most one every 30 ms per cell, fewer when drawing takes
+  long or the editor doesn't keep up.
+- A stream keeps at most 64 MB: beyond that its middle is dropped.
+- ipywidgets are shown as text that follows their state (`src/widgets.rs`); the notebook
+  keeps the display Jupyter would save.
+
+## Processes
+
+Each kernel, and each command that prepares an environment, runs in its own process group
+(job object on Windows), which is killed when the kernel ends. On Unix a small `sh`
+waits for the engine's end of a pipe to close and then kills the group, so nothing
+survives a killed engine either. A process that leaves the group on purpose
+(`start_new_session=True`) is left alone.
+
+The connection file is only readable by the user and is deleted once the kernel is up.
+
+## Remote kernels
+
+`connect {nb, url}` with the address of a Jupyter server, as its log prints it or the
+browser shows it (`http://host:8888/?token=…`, also `…/user/me/lab`), answers what there is:
+
+```json
+{"host": "gpu-box", "kernels": [
+  {"name": "8f3c…", "display_name": "Python 3", "language": "python", "running": "train.ipynb"},
+  {"name": "python3", "display_name": "Python 3", "language": "python", "running": null}]}
+```
+
+`running` says who uses a kernel that runs already (or its state); null means "start a new
+one". `connect {nb, url, name}` then uses that one: `true`, and `kernel` events as for
+`start`. `set_kernel` goes back to a local kernel.
+
+- The token is kept in memory only. It is not in the notebook, in events or in errors.
+- `close` and quitting Neovim **leave the kernel running**; `connect` finds it again.
+  `shutdown` and `restart` end one that was started from here. One that was only joined is
+  never shut down; `restart` restarts it in place.
+- A lost connection is picked up again for 30 minutes. The server keeps the output
+  meanwhile.
