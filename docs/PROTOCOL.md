@@ -18,7 +18,7 @@ Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 |---|---|---|
 | `hello` | – | `{version}` (Cargo version; Lua warns when it differs from the plugin) |
 | `configure` | `max_lines?`, `image_dir?`, `blocks?: {cols, rows, bg?, fg?} \| false` (`"#rrggbb"`; given for dark themes), `auto_kernel?` | `true` |
-| `open` | `path`, `reload?`, `kernel?`, `recover?` | `{nb, lines, markers, cells, filetype, comment, kernel, python, notice, recovery, in_use…}` (buffer text in percent format; the last three: see Recovery) |
+| `open` | `path`, `reload?`, `recover?`, `lines?`, `markers?` | `{nb, lines, markers, cells, filetype, comment, kernel, python, notice, recovery, in_use…}` (buffer text in percent format; the last three: see Recovery) |
 | `sync` | `nb`, `lines`, `markers` | `{markers}`: buffer → notebook model; cell ids follow the extmark `markers` |
 | `save` | `nb`, `lines`, `markers`, `path?`, `force?`, `rename?` | `{markers}`: sync, then write. An error, and nothing written, when the file was changed by another program, is read-only, or is another existing file, unless `force` (`:w!`). `rename`: the notebook lives at `path` from now on (`:saveas`) |
 | `snapshot` | `nb`, `lines`, `markers` | `true`: the buffer's text for the recovery copy; the notebook itself is untouched |
@@ -27,7 +27,7 @@ Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 | `kernels` | `nb?`, `refresh?` | `[kernelspec]` (kernelspecs + project venvs/conda) |
 | `start` / `restart` / `set_kernel` | `nb`, `name?` | `true`; progress as `kernel` events |
 | `interrupt` | `nb` | `true` (SIGINT, or `JPY_INTERRUPT_EVENT` on Windows) |
-| `shutdown` / `close` | `nb`, `keep?` | `true` (`close` with `keep` leaves the recovery copy) |
+| `shutdown` / `close` | `nb` | `true` |
 | `clear` | `nb`, `cells?` | `true` |
 | `input_reply` | `nb`, `value` | `true` (answer to `input()`) |
 | `inspect` / `complete` | `nb`, `code`, `cursor` | kernel reply content |
@@ -93,5 +93,6 @@ While a notebook has unsaved changes, the engine keeps a copy of it, outputs inc
 
 `open` then returns `recovery: {path, time, saved_since, lines}` (seconds since 1970; was the
 file saved after the copy; the copy's buffer text). `open` with `reload` and `recover` loads
-the copy instead of the file. `in_use` is the pid of another Neovim's engine that has the
+the copy, if there is one, instead of the file. `lines` and `markers` are for an engine that
+was restarted: the buffer the editor still has, whose cells keep their ids. `in_use` is the pid of another Neovim's engine that has the
 notebook open (0 if unknown). `notice` is a sentence for the user, such as "old format".

@@ -181,16 +181,12 @@ fn an_edit_changes_only_its_own_lines() {
     let id = nb.cells[1].id.clone();
     let c = nb.cell_mut(&id).unwrap();
     c.execution_count = Some(7);
-    c.outputs.push(
-        json!({"output_type": "stream", "name": "stdout", "text": "x\ny",
-                          "metadata": {"uraynus_display_id": "z"}}),
-    );
-    c.extra.insert(CLEAR_WAIT.into(), json!(true));
+    c.outputs
+        .push(json!({"output_type": "stream", "name": "stdout", "text": "x\ny"}));
     let saved = nb.to_string().unwrap();
     assert!(saved.contains("\"execution_count\": 7"));
     assert!(saved.contains("\"x\\n\",\n            \"y\""));
     assert!(saved.contains("\"execution_count\": 1.0"));
-    assert!(!saved.contains("uraynus"), "{saved}");
 }
 
 #[test]
@@ -324,6 +320,27 @@ fn removed_cells_come_back_with_their_outputs() {
         assert!(!["a", "b"].contains(&ids[0].as_str()), "{other:?}");
         assert!(nb.cells[0].outputs.is_empty());
     }
+}
+
+#[test]
+fn ids_survive_a_reload_of_a_file_without_ids() {
+    let text = r#"{"cells":[{"cell_type":"code","source":"1"},{"cell_type":"code","source":"2"},{"cell_type":"code","source":"2"}]}"#;
+    let old = Notebook::from_json("a".into(), text).unwrap();
+    let mut new = Notebook::from_json("a".into(), &text.replace("\"1\"", "\"9\"")).unwrap();
+    new.take_ids(&old);
+    let ids = |nb: &Notebook| -> Vec<String> { nb.cells.iter().map(|c| c.id.clone()).collect() };
+    assert_eq!(ids(&new)[1..], ids(&old)[1..]);
+    assert_ne!(ids(&new)[0], ids(&old)[0]);
+}
+
+#[test]
+fn the_editors_ids_are_kept() {
+    // the engine was restarted: it has other ids for the same cells
+    let mut nb = notebook(json!([code("a", "1", "one"), code("b", "2", "two")]));
+    let text = ["# %%", "1", "", "# %%", "2", "", "# %%", "3"];
+    let ids = sync(&mut nb, &text, &[(0, "x"), (3, "y"), (6, "z")]);
+    assert_eq!(ids, ["x", "y", "z"]);
+    assert_eq!(output(&nb.cells[1]), "two");
 }
 
 #[test]

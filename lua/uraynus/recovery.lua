@@ -96,13 +96,17 @@ function M.attach(buf, text)
 end
 
 --- The engine died and took the notebook with it: open it again behind the buffer, with
---- the outputs of the last copy. The buffer isn't touched; `sync` it afterwards.
+--- the outputs of the last copy. The buffer and its cell ids stay as they are.
 ---@param path string the notebook's file
----@return table? res result of `open`
-function M.revive(path)
-  local res = rpc.request_sync("open", { path = path, recover = true }, 30000)
-  -- no copy: nothing had changed
-  return res or (rpc.request_sync("open", { path = path }, 30000))
+---@return table? res, string? err result of `open`
+function M.revive(buf, path)
+  local text = watched[buf].text()
+  return rpc.request_sync("open", {
+    path = path,
+    recover = true,
+    lines = text.lines,
+    markers = text.markers,
+  }, 30000)
 end
 
 --- When a window shows the buffer and Neovim is ready for a question.

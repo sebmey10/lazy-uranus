@@ -30,11 +30,6 @@ pub use disk::write_private;
 /// Removed cells are kept for undo and paste, up to this much.
 const REMOVED_BYTES: usize = 64 << 20;
 
-/// Set by the engine on a cell whose next output replaces the old ones; never saved.
-const CLEAR_WAIT: &str = "_uraynus_clear_wait";
-/// Set by the engine on outputs that can be updated in place; never saved.
-const DISPLAY_ID: &str = "uraynus_display_id";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CellKind {
@@ -129,7 +124,6 @@ impl Cell {
 
     fn to_json(&self, with_id: bool) -> Value {
         let mut m = self.extra.clone();
-        m.shift_remove(CLEAR_WAIT);
         let saved_kind = m.get("cell_type").and_then(Value::as_str).unwrap_or("code");
         let converted = CellKind::parse(saved_kind) != self.kind;
         if converted {
@@ -279,9 +273,6 @@ pub fn split_source(s: &str) -> Value {
 /// string.
 fn output_for_save(out: &Value) -> Value {
     let mut o = out.clone();
-    if let Some(Value::Object(m)) = o.get_mut("metadata") {
-        m.shift_remove(DISPLAY_ID);
-    }
     if let Some(t) = o.get("text").map(join_source) {
         o["text"] = split_source(&t);
     }
@@ -475,6 +466,19 @@ impl Notebook {
         self.revision += 1;
     }
 
+    /// The file was read again. Where it has no ids, its cells keep those they had.
+    pub fn take_ids(&mut self, old: &Notebook) {
+        let mut old: Vec<&Cell> = old.cells.iter().collect();
+        for c in &mut self.cells {
+            let same = |o: &&Cell| o.kind == c.kind && o.source == c.source;
+            if !c.extra.contains_key("id")
+                && let Some(i) = old.iter().position(same)
+            {
+                c.id = old.remove(i).id.clone();
+            }
+        }
+    }
+
     /// Do both notebooks hold the same cells and outputs? (Ids may differ: files older
     /// than nbformat 4.5 have none.)
     pub fn same_cells(&self, other: &Notebook) -> bool {
@@ -591,15 +595,12 @@ impl Notebook {
                         .find(|c| c.as_ref().is_some_and(same))?
                         .take()
                 })
-                .unwrap_or_else(|| {
-                    let mut new = Cell::new(p.kind, p.source.clone());
-                    // an id the editor knows and we don't is as good as a new one
-                    let id = p.line.and_then(|l| known.get(&l).copied());
-                    if let Some(id) = id.filter(|id| !id.is_empty() && !used.contains(*id)) {
-                        new.id = id.to_string();
-                    }
-                    new
-                });
+                .unwrap_or_else(|| Cell::new(p.kind, p.source.clone()));
+            // an id the editor knows and we don't is as good as ours
+            let id = p.line.and_then(|l| known.get(&l).copied());
+            if let Some(id) = id.filter(|id| !id.is_empty() && !used.contains(*id)) {
+                cell.id = id.to_string();
+            }
             used.insert(cell.id.clone());
             if canonical(&cell, comment) != p.source {
                 cell.source = p.source;

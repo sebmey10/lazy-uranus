@@ -6,12 +6,13 @@
 //! whether another Neovim is editing the same file.
 
 use crate::notebook::{Marker, Notebook, write_private};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The shortest time between two copies. Big notebooks wait longer: copying never takes
@@ -22,6 +23,18 @@ const PAUSE_PER_COST: u32 = 30;
 /// Copies nobody asked for in this time are thrown away.
 const MAX_AGE: Duration = Duration::from_secs(90 * 24 * 3600);
 
+/// The buffer's lines and markers.
+type Draft = (Vec<String>, Vec<Marker>);
+
+/// Keeps a copy that is being written from outliving a save.
+#[derive(Default)]
+struct Gate {
+    /// Goes up when the copies made so far are of no use any more.
+    round: u64,
+    /// How long the last copy took to write.
+    cost: Duration,
+}
+
 pub struct Recovery {
     /// Where our copy goes; `None` when there is no usable state directory.
     file: Option<PathBuf>,
@@ -29,16 +42,20 @@ pub struct Recovery {
     /// Another process has this notebook open: its pid, or 0 when unknown.
     other: Option<u32>,
     /// Buffer text newer than the notebook model, and whether it still has to be copied.
-    draft: Option<(Vec<String>, Vec<Marker>)>,
+    draft: Option<Draft>,
     draft_is_new: bool,
     /// The notebook revision that is on disk, here or in the notebook itself.
     kept: u64,
     last: Instant,
-    cost: Duration,
+    gate: Arc<Mutex<Gate>>,
     /// Off once the user has thrown the changes away, until there are new ones.
     active: bool,
     /// The changes found on open are in the notebook now.
     restored: bool,
+}
+
+fn enter(gate: &Mutex<Gate>) -> MutexGuard<'_, Gate> {
+    gate.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -56,7 +73,7 @@ impl Recovery {
             draft_is_new: false,
             kept: 0,
             last: Instant::now(),
-            cost: Duration::ZERO,
+            gate: Arc::default(),
             active: false,
             restored: false,
         };
@@ -122,13 +139,15 @@ impl Recovery {
         }))
     }
 
-    /// Put the changes found on open back into the notebook. Their copy stays until the
-    /// notebook is saved.
+    /// Put the changes found on open, if any, back into the notebook. Their copy stays
+    /// until the notebook is saved.
     pub fn restore(&mut self, nb: &mut Notebook) -> Result<()> {
-        let file = self.file.as_ref().context("there is no recovery folder")?;
-        nb.restore(Notebook::load(&found_file(file)).context("nothing to recover")?);
-        self.active = true;
-        self.restored = true;
+        let found = self.file.as_deref().map(found_file);
+        if let Some(found) = found.filter(|f| f.exists()) {
+            nb.restore(Notebook::load(&found)?);
+            self.active = true;
+            self.restored = true;
+        }
         Ok(())
     }
 
@@ -169,43 +188,72 @@ impl Recovery {
         self.draft_is_new = false;
         self.kept = nb.revision;
         self.active = false;
+        let mut gate = enter(&self.gate);
+        gate.round += 1;
         if let Some(file) = &self.file {
             let _ = fs::remove_file(file);
         }
     }
 
-    /// Called every now and then: copies the notebook if it changed.
-    pub fn tick(&mut self, nb: &Notebook, comment: &str) {
-        if self.last.elapsed() >= PAUSE.max(self.cost * PAUSE_PER_COST) {
-            self.keep(nb, comment);
-        }
+    /// Called every now and then: what to copy, if the notebook changed.
+    pub fn due(&mut self, nb: &Notebook, comment: &str) -> Option<Copy> {
+        let cost = enter(&self.gate).cost;
+        let waited = self.last.elapsed() >= PAUSE.max(cost * PAUSE_PER_COST);
+        waited.then(|| self.copy(nb, comment)).flatten()
     }
 
     /// Copy the notebook now if it changed.
     pub fn keep(&mut self, nb: &Notebook, comment: &str) {
-        let Some(file) = &self.file else {
-            return;
-        };
-        if !self.active || (!self.draft_is_new && self.kept == nb.revision) {
-            return;
+        if let Some(copy) = self.copy(nb, comment) {
+            copy.write();
         }
-        let start = Instant::now();
-        let text = match &self.draft {
-            Some((lines, markers)) => {
-                let mut copy = nb.clone();
-                copy.apply_buffer(lines, markers, comment);
-                copy.to_copy()
-            }
-            None => nb.to_copy(),
-        };
-        if let Ok(text) = text {
-            // best effort: a full disk must not get in the way of working
-            let _ = write_private(file, text.as_bytes());
+    }
+
+    fn copy(&mut self, nb: &Notebook, comment: &str) -> Option<Copy> {
+        let file = self.file.clone()?;
+        if !self.active || (!self.draft_is_new && self.kept == nb.revision) {
+            return None;
         }
         self.kept = nb.revision;
         self.draft_is_new = false;
         self.last = Instant::now();
-        self.cost = start.elapsed();
+        Some(Copy {
+            nb: nb.clone(),
+            draft: self.draft.clone(),
+            comment: comment.to_string(),
+            file,
+            round: enter(&self.gate).round,
+            gate: self.gate.clone(),
+        })
+    }
+}
+
+/// A copy that is about to be written. That takes a moment for a big notebook, so it
+/// happens while the engine goes on.
+pub struct Copy {
+    nb: Notebook,
+    draft: Option<Draft>,
+    comment: String,
+    file: PathBuf,
+    round: u64,
+    gate: Arc<Mutex<Gate>>,
+}
+
+impl Copy {
+    pub fn write(mut self) {
+        let mut gate = enter(&self.gate);
+        if gate.round != self.round {
+            return; // saved or closed since
+        }
+        let start = Instant::now();
+        if let Some((lines, markers)) = &self.draft {
+            self.nb.apply_buffer(lines, markers, &self.comment);
+        }
+        if let Ok(text) = self.nb.to_copy() {
+            // best effort: a full disk must not get in the way of working
+            let _ = write_private(&self.file, text.as_bytes());
+        }
+        gate.cost = start.elapsed();
     }
 }
 
@@ -348,6 +396,19 @@ mod tests {
         drop((nb, r));
         let (nb, r) = d.open();
         assert_eq!(r.find(&nb, "#").unwrap()["lines"], json!(["# %%", "y"]));
+    }
+
+    #[test]
+    fn a_copy_in_the_making_does_not_outlive_a_save() {
+        let d = Desk::new();
+        let (nb, mut r) = d.open();
+        typed(&mut r, "y");
+        r.last = Instant::now() - PAUSE;
+        let copy = r.due(&nb, "#").unwrap();
+        r.saved(&nb);
+        copy.write();
+        assert_eq!(d.copies(), 0);
+        assert!(r.due(&nb, "#").is_none());
     }
 
     #[test]

@@ -197,7 +197,7 @@ end
 vim.wait(5000, function()
   return not rpc.running()
 end, 10)
-res = recovery.revive(path)
+res = recovery.revive(buf, path)
 check(res and vim.deep_equal(res.markers, ids), "the engine finds the same cells again", res)
 check(res and res.cells[1] and res.cells[1].count == 1, "and their outputs")
 rpc.request_sync("save", { nb = path, lines = api.nvim_buf_get_lines(buf, 0, -1, false), markers = ids })
