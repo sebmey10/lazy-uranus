@@ -30,7 +30,7 @@ vim.wait(500) -- let the code actually enter time.sleep (same race exists in Jup
 nb.interrupt()
 check(vim.wait(10000, function() return cell(1).state == "error" end, 50), "interrupt -> error state")
 local txt = vim.inspect(cell(1).rendered)
-check(txt:find("KeyboardInterrupt") ~= nil, "KeyboardInterrupt shown")
+check(txt:find("stopped at line") ~= nil and not txt:find("KeyboardInterrupt"), "says where it stopped, not an error wall")
 
 vim.api.nvim_win_set_cursor(0, { 4, 0 })
 nb.run("cell")

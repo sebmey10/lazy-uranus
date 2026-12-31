@@ -62,7 +62,7 @@ def test_interrupt_a_running_cell_and_the_waiting_ones():
         nb.wait_state(0, "error", timeout=5)
         nb.wait_kernel("idle", timeout=1)
         assert time.monotonic() - start < 3
-        assert "KeyboardInterrupt" in nb.output(0)
+        assert nb.saved()["cells"][0]["outputs"][-1]["ename"] == "KeyboardInterrupt"
         nb.finish(1)
         assert nb.output(1) == "1"
 

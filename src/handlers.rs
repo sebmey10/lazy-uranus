@@ -176,6 +176,12 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
 
         "output_text" => output_text(st, p),
 
+        "sixel" => {
+            drop(guard);
+            let data = render::sixel(p).context("not a picture")?;
+            Ok(json!({ "data": data }))
+        }
+
         "export" => {
             // a plain percent-format script (git-friendly)
             let doc = st.doc(p_str(p, "nb")?)?;
@@ -189,20 +195,7 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
 }
 
 fn configure(st: &mut State, p: &Value) -> Value {
-    if let Some(n) = p["max_lines"].as_u64() {
-        st.render.max_lines = n as usize;
-    }
-    if let Some(d) = p["image_dir"].as_str() {
-        st.render.image_dir = PathBuf::from(d);
-    }
-    if let Some(blocks) = p.get("blocks") {
-        let color = |k: &str| blocks[k].as_str().and_then(render::parse_rgb);
-        st.render.blocks = blocks.is_object().then(|| render::Blocks {
-            cols: blocks["cols"].as_u64().unwrap_or(80) as u32,
-            rows: blocks["rows"].as_u64().unwrap_or(20) as u32,
-            page: color("bg").zip(color("fg")),
-        });
-    }
+    st.render.configure(p);
     if let Some(auto) = p["auto_kernel"].as_bool() {
         st.auto_kernel = auto;
     }
@@ -322,8 +315,8 @@ fn output_text(st: &mut State, p: &Value) -> Result<Value> {
     let doc = st.doc(p_str(p, "nb")?)?;
     let c = doc.nb.cell(p_str(p, "cell")?).context("no such cell")?;
     let outputs = doc.widgets.as_text(&c.outputs);
-    let r = render::render(&outputs, &opts);
-    let mut text = render::plain_text(&outputs);
+    let mut all = render::everything(&outputs, &opts);
+    let mut text = all["text"].as_str().unwrap_or("").to_string();
     if text.len() > MAX {
         std::fs::create_dir_all(&opts.image_dir)?;
         let file = opts.image_dir.join(format!("output-{}.txt", c.id));
@@ -331,7 +324,8 @@ fn output_text(st: &mut State, p: &Value) -> Result<Value> {
         let note = format!("the middle is left out; all of it is in {}", file.display());
         drop_middle(&mut text, MAX / 2, MAX / 2, &note);
     }
-    Ok(json!({ "text": text, "images": r.images, "files": r.files }))
+    all["text"] = json!(text);
+    Ok(all)
 }
 
 /// Use a kernel on a Jupyter server. Without a name: what there is to choose from.
@@ -387,6 +381,5 @@ pub async fn ask_kernel(app: &Shared, req: &Request) -> Result<Value> {
         return Ok(content);
     }
     let text = content["data"]["text/plain"].as_str().unwrap_or("");
-    let text = render::plain_text(&[json!({ "output_type": "stream", "text": text })]);
-    Ok(json!({ "found": content["found"], "text": text }))
+    Ok(json!({ "found": content["found"], "text": render::plain(text) }))
 }

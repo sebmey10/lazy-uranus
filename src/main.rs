@@ -56,14 +56,17 @@ async fn serve() {
         .unwrap_or_else(std::env::temp_dir)
         .join("lazy-uraynus")
         .join("outputs");
+    let render = render::Opts {
+        max_lines: 40,
+        image_dir,
+        ..render::Opts::default()
+    };
+    let cache = render.clone();
+    std::thread::spawn(move || cache.clean_cache());
     let state = State {
         docs: HashMap::new(),
         generation: 0,
-        render: render::Opts {
-            max_lines: 40,
-            image_dir,
-            blocks: None,
-        },
+        render,
         auto_kernel: true,
     };
     let (events_tx, events) = mpsc::unbounded_channel();
