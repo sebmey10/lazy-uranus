@@ -57,7 +57,7 @@ fn short(p: &Path) -> String {
 
 /// Where lazy-uraynus keeps its own Python environment.
 pub fn managed_dir() -> PathBuf {
-    dirs::data_dir()
+    dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("lazy-uraynus")
         .join("python")
@@ -114,10 +114,10 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
                 std::fs::create_dir_all(dir.parent().unwrap_or(&dir))?;
                 let d = dir.to_string_lossy().into_owned();
                 let here = std::env::temp_dir();
-                match (
-                    &uv,
-                    spec::which("python3").or_else(|| spec::which("python")),
-                ) {
+                // else a pyenv shim; on Windows, else nothing but a program that opens the Store
+                let python = pyenv::on_path()
+                    .or_else(|| spec::which("python3").filter(|_| cfg!(not(windows))));
+                match (&uv, python) {
                     // uv also downloads a Python when the machine has none
                     (Some(uv), _) => run(uv, &["venv", "--seed", &d], &here).await?,
                     (None, Some(py)) => run(&py, &["-m", "venv", &d], &here).await?,
@@ -208,12 +208,14 @@ async fn detect_gpu() -> Option<String> {
 }
 
 async fn ask(tool: &str, args: &[&str]) -> Option<String> {
-    let answer = tokio::process::Command::new(tool)
-        .args(args)
+    let mut cmd = tokio::process::Command::new(tool);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(process::win::CREATE_NO_WINDOW);
+    let answer = cmd.output();
     // A broken driver can make these hang: don't wait forever.
     let out = tokio::time::timeout(Duration::from_secs(5), answer).await;
     let out = out.ok()?.ok().filter(|o| o.status.success())?;
@@ -266,6 +268,9 @@ pub fn kernel_env() -> Vec<(&'static str, &'static str)> {
         ("TF_FORCE_GPU_ALLOW_GROWTH", "true"),
         ("XLA_PYTHON_CLIENT_PREALLOCATE", "false"),
         ("UV_TORCH_BACKEND", "auto"),
+        // MKL's Fortran runtime ends the process at a Ctrl-C
+        #[cfg(windows)]
+        ("FOR_DISABLE_CONSOLE_CTRL_HANDLER", "1"),
     ]
     .into_iter()
     .filter(|(k, _)| std::env::var_os(k).is_none())
