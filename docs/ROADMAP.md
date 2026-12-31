@@ -31,7 +31,7 @@ an item is done when it is tested.
 - [x] Pictures in text cells: files, `attachment:`, `data:`, web addresses, `<img width>`
 - [x] Maths in text cells as Unicode, stacked when on its own lines
 - [ ] HTML tables in text cells (`<table>`): shown as text
-- [ ] Sixel in WezTerm and Windows Terminal: works on paper, try it and turn it on
+- [ ] Sixel in WezTerm and Windows Terminal: turn it on. Tried in a WezTerm of December 2026 (scrolling, menus, splits): works. Not in its 2024 release, nor in Windows Terminal
 - [ ] ipywidgets (would need a comm implementation; show a notice for now)
 
 - [x] Google Colab look: boxed code cells, highlighted selected cell, output under the box

@@ -205,3 +205,19 @@ date, decision, why, what it rules out.
 61. **The comment sign of text cells is never shown and the cursor can't enter it.** Lists go
     on after Enter and pasted lines get the sign by looking at what changed, not with
     mappings: those belong to completion and pairs plugins.
+62. **Pictures are sent no faster than the terminal takes them** (2026-12-31). A screen of plots is
+    100 KB, and over ssh what is typed waits behind all of it: 8 to 20 s at 1 Mbit/s. After a
+    picture the terminal is asked for its attributes (`CSI c`, which every terminal answers);
+    until the answer comes nothing more is sent, and then only what is wanted by that time.
+    When answers take long, foot's pictures come back once the screen has been still for 150 ms.
+63. **A cleared screen is recognised by looking**: at the start of a redraw Neovim's own grid is
+    blank then. The guess before ("many lines were drawn") painted every plot again for each
+    letter typed next to it.
+64. **In tmux the terminal can change at any time** (detach, attach). Nobody tells, so every two
+    seconds it is checked that the tmux client is still the same process; that starts nothing.
+65. **`.ipynb` has its filetype from us before anyone else looks**: snacks.nvim's bigfile (on in
+    LazyVim) goes by the file, which holds the plots, not by the buffer.
+66. **What a change costs depends on the cell, not on the notebook**: language servers' text,
+    folds and the look of text cells are kept per cell and line. Folds are only worked out as a
+    whole when cells or headings come or go. In a large notebook a letter costs about 1 ms of
+    ours; Treesitter and language servers take as long as in any large Python file.
