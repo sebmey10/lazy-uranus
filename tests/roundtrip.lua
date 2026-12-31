@@ -495,7 +495,16 @@ end
 
 local function verify(c, s)
   if not quiet(c, s) then
-    return "a cell is still waiting: " .. c.lua("return vim.inspect(nb.bufs[...].kernel)", s.buf)
+    return "a cell is still waiting: " .. c.lua([[
+      local st, waiting = nb.bufs[...], {}
+      for _, x in ipairs(cells.layout(...)) do
+        local cs = st.cells[x.id or ""] or {}
+        if cs.state == "running" or cs.state == "queued" then
+          waiting[#waiting + 1] = { x.text, cs.state, asking = cs.asking }
+        end
+      end
+      return vim.inspect({ st.kernel, waiting, vim.fn.mode(1), vim.api.nvim_get_current_buf(), ... })
+    ]], s.buf)
   end
   c.lua("vim.cmd(...)", s.may_fail and "silent write!" or "silent write")
   s.may_fail = false

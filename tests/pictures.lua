@@ -190,19 +190,19 @@ end
 -- a terminal at the other end of a slow connection
 if vim.api.nvim_ui_send then
   local c = open("sixel")
-  c.lua("_G.distance = 200")
+  c.lua("_G.distance = 800")
   c.keys("<C-e>")
   c.sent()
   c.keys("<C-e>")
   c.keys("<C-y>")
   local paint, wiped = painted(c.sent())
   check(#paint == 0 and #wiped == 10, "nothing is painted before it has answered")
-  vim.wait(500)
+  vim.wait(1800)
   paint = painted(c.sent())
   check(#paint == 10 and paint[1] == c.find("before") + 1, "all of it after that, where it is now")
   c.keys("<C-e>")
   check(#painted(c.sent()) == 0, "and from then on when the screen is still")
-  vim.wait(300)
+  vim.wait(1200)
   check(#painted(c.sent()) == 10, "it is")
   c.stop()
 end
