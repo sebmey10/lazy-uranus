@@ -908,7 +908,8 @@ fn render_bundle(data: &Value, o: &Opts, r: &mut Rendered) {
         .and_then(|o| o.iter().find(|(k, _)| k.contains("json")))
     {
         let s = serde_json::to_string_pretty(v).unwrap_or_default();
-        r.lines.push(vec![(format!("{mime}:"), "UraynusDim".into())]);
+        r.lines
+            .push(vec![(format!("{mime}:"), "UraynusDim".into())]);
         push_text(r, ansi_lines(&s, "UraynusOutput"), o.max_lines);
         return;
     }

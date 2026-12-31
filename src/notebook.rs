@@ -1,19 +1,39 @@
-//! The .ipynb model: lossless load / save (nbformat 4) and conversion to and from
-//! the editable buffer text, which uses the "percent" cell format:
+//! The .ipynb model: loading and saving without changing anything that wasn't edited,
+//! and conversion to and from the editable buffer text, which uses the "percent" cell
+//! format:
 //!
 //! ```text
 //! # %% [markdown]
 //! # # A heading
 //! # Some prose.
 //!
-//! # %%
+//! # %% an optional title
 //! import numpy as np
 //! ```
+//!
+//! A marker is a comment that starts with `%%`, alone or followed by a blank or `[`.
+//! Text *inside* a cell that happens to look like one gets a backslash in the buffer
+//! (`# \%%`), which is taken off again on the way back.
 
-use anyhow::{Context, Result};
+mod disk;
+mod json;
+mod legacy;
+
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+pub use disk::write_private;
+
+/// Removed cells are kept for undo and paste, up to this much.
+const REMOVED_BYTES: usize = 64 << 20;
+
+/// Set by the engine on a cell whose next output replaces the old ones; never saved.
+const CLEAR_WAIT: &str = "_uraynus_clear_wait";
+/// Set by the engine on outputs that can be updated in place; never saved.
+const DISPLAY_ID: &str = "uraynus_display_id";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,7 +53,7 @@ impl CellKind {
     }
     fn parse(s: &str) -> Self {
         match s {
-            "markdown" | "md" => CellKind::Markdown,
+            "markdown" => CellKind::Markdown,
             "raw" => CellKind::Raw,
             _ => CellKind::Code,
         }
@@ -47,20 +67,148 @@ pub struct Cell {
     pub source: String,
     pub execution_count: Option<i64>,
     pub outputs: Vec<Value>,
-    /// Everything else (metadata, attachments, unknown keys) is preserved verbatim.
+    /// The cell as it stands in the file, with `outputs` left empty. Saving starts from
+    /// this and replaces only what changed, so unknown keys, key order and unusual forms
+    /// (a source that is one string, say) stay as they were.
     pub extra: Map<String, Value>,
+    /// The outputs as they stand in the file, when we would write them differently.
+    odd_outputs: Option<Vec<Value>>,
 }
 
 impl Cell {
     pub fn new(kind: CellKind, source: String) -> Self {
+        let mut extra = Map::new();
+        extra.insert("cell_type".into(), json!(kind.as_str()));
+        if kind == CellKind::Code {
+            extra.insert("execution_count".into(), Value::Null);
+        }
+        extra.insert("metadata".into(), json!({}));
+        if kind == CellKind::Code {
+            extra.insert("outputs".into(), json!([]));
+        }
+        extra.insert("source".into(), split_source(&source));
         Cell {
             id: new_id(),
             kind,
             source,
             execution_count: None,
             outputs: vec![],
-            extra: Map::new(),
+            extra,
+            odd_outputs: None,
         }
+    }
+
+    fn from_json(v: Value) -> Result<Self> {
+        let Value::Object(mut extra) = v else {
+            bail!("it is not an object");
+        };
+        let kind = extra.get("cell_type").and_then(Value::as_str);
+        let kind = CellKind::parse(kind.unwrap_or("code"));
+        let outputs = match extra.get_mut("outputs") {
+            Some(Value::Array(a)) if kind == CellKind::Code => std::mem::take(a),
+            Some(v) if kind == CellKind::Code && !v.is_null() => {
+                bail!("its outputs are not a list")
+            }
+            _ => vec![],
+        };
+        if !outputs.iter().all(Value::is_object) {
+            bail!("one of its outputs is not an object");
+        }
+        let odd = outputs.iter().any(|o| output_for_save(o) != *o);
+        let id = extra.get("id").and_then(Value::as_str);
+        Ok(Cell {
+            id: id.unwrap_or_default().to_string(),
+            kind,
+            source: extra.get("source").map(join_source).unwrap_or_default(),
+            execution_count: extra.get("execution_count").and_then(Value::as_i64),
+            odd_outputs: odd.then(|| outputs.clone()),
+            outputs,
+            extra,
+        })
+    }
+
+    fn to_json(&self, with_id: bool) -> Value {
+        let mut m = self.extra.clone();
+        m.shift_remove(CLEAR_WAIT);
+        let saved_kind = m.get("cell_type").and_then(Value::as_str).unwrap_or("code");
+        let converted = CellKind::parse(saved_kind) != self.kind;
+        if converted {
+            m.insert("cell_type".into(), json!(self.kind.as_str()));
+            let foreign: &[&str] = match self.kind {
+                CellKind::Code => &["attachments"],
+                _ => &["execution_count", "outputs"],
+            };
+            for key in foreign {
+                m.shift_remove(*key);
+            }
+        }
+        if with_id || m.contains_key("id") {
+            m.insert("id".into(), json!(self.id));
+        }
+        if m.get("source").map(join_source).as_ref() != Some(&self.source) {
+            m.insert("source".into(), split_source(&self.source));
+        }
+        if self.kind == CellKind::Code {
+            if converted || m.get("execution_count").and_then(Value::as_i64) != self.execution_count
+            {
+                m.insert("execution_count".into(), json!(self.execution_count));
+            }
+            if converted || !self.outputs.is_empty() {
+                let outputs: Vec<Value> = self.outputs.iter().map(output_for_save).collect();
+                let outputs = match &self.odd_outputs {
+                    Some(odd) if odd.iter().map(output_for_save).eq(outputs.iter().cloned()) => {
+                        odd.clone()
+                    }
+                    _ => outputs,
+                };
+                m.insert("outputs".into(), Value::Array(outputs));
+            }
+        }
+        Value::Object(m)
+    }
+
+    /// The text after `# %%`, kept in the metadata like jupytext does. Empty when there is
+    /// none or when it wouldn't survive being written on a marker line.
+    fn title(&self) -> &str {
+        let title = self.extra.get("metadata").and_then(|m| m["title"].as_str());
+        let fits = |t: &&str| match self.kind {
+            CellKind::Code => parse_tag(t) == (CellKind::Code, *t),
+            _ => t.trim() == *t,
+        };
+        title
+            .filter(|t| !t.contains('\n'))
+            .filter(fits)
+            .unwrap_or("")
+    }
+
+    fn set_title(&mut self, title: &str) {
+        if title == self.title() {
+            return;
+        }
+        let metadata = self.extra.entry("metadata").or_insert_with(|| json!({}));
+        if let Value::Object(m) = metadata {
+            if title.is_empty() {
+                m.shift_remove("title");
+            } else {
+                m.insert("title".into(), json!(title));
+            }
+        }
+    }
+
+    /// Rough size in memory.
+    fn weight(&self) -> usize {
+        fn of(v: &Value) -> usize {
+            16 + match v {
+                Value::String(s) => s.len(),
+                Value::Array(a) => a.iter().map(of).sum(),
+                Value::Object(m) => m.iter().map(|(k, v)| k.len() + of(v)).sum(),
+                _ => 0,
+            }
+        }
+        let odd = self.odd_outputs.iter().flatten();
+        self.source.len()
+            + self.extra.values().map(of).sum::<usize>()
+            + self.outputs.iter().chain(odd).map(of).sum::<usize>()
     }
 }
 
@@ -69,9 +217,20 @@ pub struct Notebook {
     pub path: PathBuf,
     pub cells: Vec<Cell>,
     pub metadata: Value,
-    pub nbformat: i64,
-    pub nbformat_minor: i64,
-    pub extra: Map<String, Value>,
+    /// Something the user should know about how the file was read.
+    pub notice: Option<String>,
+    /// Goes up with every change to the cells or their outputs.
+    pub revision: u64,
+    /// The file's top level, with `cells` and `metadata` left empty.
+    root: Map<String, Value>,
+    style: json::Style,
+    /// The file as we last read or wrote it.
+    disk: Option<disk::Stamp>,
+    /// Cells that left the buffer, oldest first: undo and paste bring them back with
+    /// their outputs.
+    removed: Vec<Cell>,
+    /// The empty cell shown for a notebook that has none.
+    filler: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -92,31 +251,47 @@ pub fn join_source(v: &Value) -> String {
     }
 }
 
-/// nbformat stores multi-line strings as a list of lines, each keeping its "\n".
+/// nbformat stores multi-line strings as a list of lines, each keeping its line ending.
+/// Jupyter cuts them with Python's `splitlines`, which knows more line endings than `\n`.
 pub fn split_source(s: &str) -> Value {
-    if s.is_empty() {
-        return json!([]);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = s.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let ends = match c {
+            '\r' => !matches!(chars.peek(), Some((_, '\n'))),
+            '\n' | '\x0b' | '\x0c' | '\x1c'..='\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}' => true,
+            _ => false,
+        };
+        if ends {
+            let end = i + c.len_utf8();
+            lines.push(json!(s[start..end]));
+            start = end;
+        }
     }
-    Value::Array(
-        s.split_inclusive('\n')
-            .map(|l| Value::String(l.to_string()))
-            .collect(),
-    )
+    if start < s.len() {
+        lines.push(json!(s[start..]));
+    }
+    Value::Array(lines)
 }
 
-/// Normalise multiline string fields inside an output (text, data mime bundles).
-fn normalize_output_for_save(out: &Value) -> Value {
+/// An output the way Jupyter writes it: text as a list of lines, everything else as one
+/// string.
+fn output_for_save(out: &Value) -> Value {
     let mut o = out.clone();
+    if let Some(Value::Object(m)) = o.get_mut("metadata") {
+        m.shift_remove(DISPLAY_ID);
+    }
     if let Some(t) = o.get("text").map(join_source) {
         o["text"] = split_source(&t);
     }
     if let Some(Value::Object(data)) = o.get_mut("data") {
-        for (k, v) in data.iter_mut() {
-            let textual = k.starts_with("text/") || k == "image/svg+xml" || k.ends_with("+xml");
-            if textual && (v.is_string() || v.is_array()) {
+        for (mime, v) in data.iter_mut() {
+            let text = mime.starts_with("text/")
+                || matches!(mime.as_str(), "image/svg+xml" | "application/javascript");
+            if text && (v.is_string() || v.is_array()) {
                 *v = split_source(&join_source(v));
-            } else if !k.contains("json") && v.is_array() {
-                // base64 images may be split into lines too
+            } else if !mime.contains("json") && v.is_array() {
                 *v = Value::String(join_source(v));
             }
         }
@@ -133,169 +308,167 @@ impl Notebook {
                 "kernelspec": { "name": kernel_name, "display_name": display, "language": language },
                 "language_info": { "name": language },
             }),
-            nbformat: 4,
-            nbformat_minor: 5,
-            extra: Map::new(),
+            notice: None,
+            revision: 0,
+            root: [("nbformat", 4), ("nbformat_minor", 5)]
+                .map(|(k, v)| (k.to_string(), json!(v)))
+                .into_iter()
+                .collect(),
+            style: json::Style::default(),
+            disk: None,
+            removed: vec![],
+            filler: None,
         }
     }
 
     pub fn from_json(path: PathBuf, text: &str) -> Result<Self> {
-        let v: Value = serde_json::from_str(text)
-            .with_context(|| format!("{} is not valid JSON", path.display()))?;
+        let (v, style) = json::parse(text).map_err(|e| {
+            if text.lines().any(|l| l.starts_with("<<<<<<< ")) {
+                anyhow::anyhow!("it has unresolved merge conflicts")
+            } else {
+                anyhow::anyhow!("not valid JSON: {e}")
+            }
+        })?;
         let Value::Object(mut root) = v else {
-            anyhow::bail!("notebook root is not an object")
+            bail!("not a notebook: the file is JSON, but not an object");
         };
-        let nbformat = root
-            .remove("nbformat")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(4);
-        if nbformat < 4 {
-            anyhow::bail!(
-                "nbformat {nbformat} notebooks are not supported (convert with `jupyter nbconvert --to notebook`)"
-            );
+        let mut notice = None;
+        match root.get("nbformat").map(Value::as_i64) {
+            None | Some(Some(4)) => {}
+            Some(Some(old @ (2 | 3))) => {
+                legacy::upgrade(&mut root);
+                notice = Some(format!(
+                    "this notebook is in the old format {old}; saving writes it in format 4, like Jupyter does"
+                ));
+            }
+            Some(other) => bail!(
+                "notebook format {} is not supported",
+                other.map_or("?".into(), |n| n.to_string())
+            ),
         }
-        let nbformat_minor = root
-            .remove("nbformat_minor")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(5);
-        let metadata = root.remove("metadata").unwrap_or_else(|| json!({}));
-        let raw_cells = root
-            .remove("cells")
-            .and_then(|c| {
-                if let Value::Array(a) = c {
-                    Some(a)
-                } else {
-                    None
-                }
-            })
+        let Some(Value::Array(raw_cells)) = root.get_mut("cells").map(Value::take) else {
+            bail!("not a notebook: it has no list of cells");
+        };
+        let metadata = root
+            .get_mut("metadata")
+            .map(Value::take)
             .unwrap_or_default();
-        let mut cells = Vec::with_capacity(raw_cells.len());
-        let mut seen = std::collections::HashSet::new();
-        for c in raw_cells {
-            let Value::Object(mut m) = c else { continue };
-            let kind = CellKind::parse(
-                m.remove("cell_type")
-                    .and_then(|v| v.as_str().map(String::from))
-                    .as_deref()
-                    .unwrap_or("code"),
-            );
-            let source = m
-                .remove("source")
-                .map(|s| join_source(&s))
-                .unwrap_or_default();
-            let mut id = m
-                .remove("id")
-                .and_then(|v| v.as_str().map(String::from))
-                .unwrap_or_default();
-            if id.is_empty() || !seen.insert(id.clone()) {
-                id = new_id();
-                seen.insert(id.clone());
-            }
-            let execution_count = m.remove("execution_count").and_then(|v| v.as_i64());
-            let outputs = m
-                .remove("outputs")
-                .and_then(|o| {
-                    if let Value::Array(a) = o {
-                        Some(a)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or_default();
-            if !m.contains_key("metadata") {
-                m.insert("metadata".into(), json!({}));
-            }
-            cells.push(Cell {
-                id,
-                kind,
-                source,
-                execution_count,
-                outputs,
-                extra: m,
-            });
+        if !metadata.is_object() && !metadata.is_null() {
+            bail!("not a notebook: its metadata is not an object");
         }
+        let mut cells = Vec::with_capacity(raw_cells.len());
+        let mut seen = HashSet::new();
+        for (i, c) in raw_cells.into_iter().enumerate() {
+            let mut cell = Cell::from_json(c).with_context(|| format!("cell {}", i + 1))?;
+            if cell.id.is_empty() || seen.contains(&cell.id) {
+                cell.id = new_id();
+            }
+            seen.insert(cell.id.clone());
+            cells.push(cell);
+        }
+        let mut filler = None;
         if cells.is_empty() {
-            cells.push(Cell::new(CellKind::Code, String::new()));
+            let cell = Cell::new(CellKind::Code, String::new());
+            filler = Some(cell.id.clone());
+            cells.push(cell);
         }
         Ok(Notebook {
             path,
             cells,
             metadata,
-            nbformat,
-            nbformat_minor: nbformat_minor.max(5),
-            extra: root,
+            notice,
+            revision: 0,
+            root,
+            style,
+            disk: None,
+            removed: vec![],
+            filler,
         })
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        Self::from_json(path.to_path_buf(), &text)
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let text = std::str::from_utf8(&bytes).context("the file is not UTF-8 text")?;
+        let mut nb = Self::from_json(path.to_path_buf(), text)?;
+        nb.disk = disk::Stamp::of(path, &bytes);
+        Ok(nb)
+    }
+
+    fn is_filler(&self, c: &Cell) -> bool {
+        self.filler.as_ref() == Some(&c.id)
+            && c.kind == CellKind::Code
+            && c.source.is_empty()
+            && c.title().is_empty()
+            && c.outputs.is_empty()
     }
 
     pub fn to_json(&self) -> Value {
-        let cells: Vec<Value> = self
-            .cells
-            .iter()
-            .map(|c| {
-                let mut m = c.extra.clone();
-                m.insert("id".into(), json!(c.id));
-                m.insert("cell_type".into(), json!(c.kind.as_str()));
-                m.insert("source".into(), split_source(&c.source));
-                if !m.contains_key("metadata") {
-                    m.insert("metadata".into(), json!({}));
-                }
-                if c.kind == CellKind::Code {
-                    m.insert(
-                        "execution_count".into(),
-                        c.execution_count.map(Value::from).unwrap_or(Value::Null),
-                    );
-                    m.insert(
-                        "outputs".into(),
-                        Value::Array(c.outputs.iter().map(normalize_output_for_save).collect()),
-                    );
-                } else {
-                    m.remove("outputs");
-                    m.remove("execution_count");
-                }
-                Value::Object(m)
-            })
-            .collect();
-        let mut root = self.extra.clone();
+        // cell ids came with nbformat 4.5; older files only keep those they have
+        let minor = self.root.get("nbformat_minor").and_then(Value::as_i64);
+        let with_ids = minor.is_some_and(|m| m >= 5);
+        let cells = match self.cells.as_slice() {
+            [only] if self.is_filler(only) => vec![],
+            cells => cells.iter().map(|c| c.to_json(with_ids)).collect(),
+        };
+        let mut root = self.root.clone();
         root.insert("cells".into(), Value::Array(cells));
-        root.insert("metadata".into(), self.metadata.clone());
-        root.insert("nbformat".into(), json!(self.nbformat));
-        root.insert("nbformat_minor".into(), json!(self.nbformat_minor));
+        if !self.metadata.is_null() {
+            root.insert("metadata".into(), self.metadata.clone());
+        }
         Value::Object(root)
     }
 
-    /// Serialize exactly like Jupyter does: sorted keys, one-space indent, trailing newline.
     pub fn to_string(&self) -> Result<String> {
-        let mut buf = Vec::new();
-        let fmt = serde_json::ser::PrettyFormatter::with_indent(b" ");
-        let mut ser = serde_json::Serializer::with_formatter(&mut buf, fmt);
-        self.to_json().serialize(&mut ser)?;
-        buf.push(b'\n');
-        Ok(String::from_utf8(buf)?)
+        json::write(self.to_json(), &self.style)
     }
 
-    /// Atomic write (temp file + rename) so a crash never leaves a half-written notebook.
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let text = self.to_string()?;
-        if let Some(dir) = path.parent()
-            && !dir.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(dir)?;
+    /// Write the notebook. Unless `force`, this refuses to replace a file that is not the
+    /// one we last saw: changed by another program, read-only, or somebody else's.
+    /// With `rename` (`:saveas`) the notebook lives at `path` from now on.
+    pub fn save(&mut self, path: &Path, force: bool, rename: bool) -> Result<()> {
+        let own = path == self.path;
+        if !force {
+            disk::check(path, self.disk.as_ref().filter(|_| own))?;
         }
-        let tmp = path.with_extension(format!("ipynb.uraynus-{}.tmp", std::process::id()));
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path).or_else(|_| {
-            // rename across devices / locked files on Windows
-            std::fs::copy(&tmp, path)
-                .map(|_| ())
-                .and_then(|_| std::fs::remove_file(&tmp))
-        })?;
+        let text = self.to_string()?;
+        disk::write(path, text.as_bytes())?;
+        if own || rename {
+            self.path = path.to_path_buf();
+            self.disk = disk::Stamp::of(path, text.as_bytes());
+            self.notice = None;
+        }
         Ok(())
+    }
+
+    /// Write the cells as a script in the percent format.
+    pub fn export(&self, path: &Path, comment: &str, force: bool) -> Result<()> {
+        if !force {
+            disk::check(path, None)?;
+        }
+        let (lines, _) = self.to_buffer(comment);
+        disk::write(path, (lines.join("\n") + "\n").as_bytes())
+    }
+
+    /// Take over the cells of a recovery snapshot, but keep what we know about the file.
+    pub fn restore(&mut self, snapshot: Notebook) {
+        self.cells = snapshot.cells;
+        self.metadata = snapshot.metadata;
+        self.filler = snapshot.filler;
+        self.revision += 1;
+    }
+
+    /// Do both notebooks hold the same cells and outputs? (Ids may differ: files older
+    /// than nbformat 4.5 have none.)
+    pub fn same_cells(&self, other: &Notebook) -> bool {
+        let content = |c: &Cell| {
+            let mut v = c.to_json(false);
+            v.as_object_mut().unwrap().shift_remove("id");
+            v
+        };
+        self.cells
+            .iter()
+            .map(content)
+            .eq(other.cells.iter().map(content))
     }
 
     pub fn language(&self) -> String {
@@ -313,11 +486,20 @@ impl Notebook {
             .map(String::from)
     }
 
+    /// A cell by id, also one that was just removed: it may be running, and it comes back
+    /// on undo.
     pub fn cell(&self, id: &str) -> Option<&Cell> {
-        self.cells.iter().find(|c| c.id == id)
+        self.cells
+            .iter()
+            .chain(self.removed.iter().rev())
+            .find(|c| c.id == id)
     }
     pub fn cell_mut(&mut self, id: &str) -> Option<&mut Cell> {
-        self.cells.iter_mut().find(|c| c.id == id)
+        self.revision += 1;
+        self.cells
+            .iter_mut()
+            .chain(self.removed.iter_mut().rev())
+            .find(|c| c.id == id)
     }
 
     /// Render to buffer lines + marker positions.
@@ -332,155 +514,300 @@ impl Notebook {
                 line: lines.len(),
                 id: c.id.clone(),
             });
-            lines.push(match c.kind {
+            let mut marker = match c.kind {
                 CellKind::Code => format!("{comment} %%"),
-                CellKind::Markdown => format!("{comment} %% [markdown]"),
-                CellKind::Raw => format!("{comment} %% [raw]"),
-            });
-            let src = c.source.strip_suffix('\n').unwrap_or(&c.source);
-            if src.is_empty() && c.source.is_empty() {
-                continue;
+                kind => format!("{comment} %% [{}]", kind.as_str()),
+            };
+            if !c.title().is_empty() {
+                marker = format!("{marker} {}", c.title());
             }
-            for l in src.split('\n') {
-                let l = l.strip_suffix('\r').unwrap_or(l);
-                match c.kind {
-                    CellKind::Code => lines.push(l.to_string()),
-                    _ => lines.push(if l.is_empty() {
-                        comment.to_string()
-                    } else {
-                        format!("{comment} {l}")
-                    }),
-                }
-            }
+            lines.push(marker);
+            lines.extend(to_lines(c.kind, &c.source, comment));
         }
         (lines, markers)
     }
 
     /// Replace cell sources/order from the buffer. `known` maps marker lines to the
     /// cell ids the editor tracked (via extmarks); outputs follow their ids.
+    ///
+    /// A marker without a known id that is followed by exactly the text of a cell that is
+    /// gone is that cell, moved by cut and paste. Everything else is a new cell.
     pub fn apply_buffer(
         &mut self,
         lines: &[String],
         known: &[Marker],
         comment: &str,
     ) -> Vec<Marker> {
+        let known: HashMap<usize, &str> = known.iter().map(|m| (m.line, m.id.as_str())).collect();
+        let before: Vec<String> = self.cells.iter().map(|c| c.id.clone()).collect();
+        let mut pool = std::mem::take(&mut self.removed);
+        pool.append(&mut self.cells);
+
         let parsed = parse_buffer(lines, comment);
-        let mut old: std::collections::HashMap<String, Cell> =
-            self.cells.drain(..).map(|c| (c.id.clone(), c)).collect();
-        let mut used = std::collections::HashSet::new();
+        let mut used = HashSet::new();
+        let mut found: Vec<Option<Cell>> = Vec::with_capacity(parsed.len());
+        let mut by_id: HashMap<String, usize> = pool
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect();
+        let mut pool: Vec<Option<Cell>> = pool.into_iter().map(Some).collect();
+        for p in &parsed {
+            let id = p.line.and_then(|l| known.get(&l).copied());
+            let cell = id
+                .and_then(|id| by_id.remove(id))
+                .and_then(|i| pool[i].take());
+            used.extend(cell.as_ref().map(|c| c.id.clone()));
+            found.push(cell);
+        }
+
+        let mut changed = false;
         let mut markers = Vec::new();
-        for p in parsed {
-            let wanted = p
-                .line
-                .and_then(|l| known.iter().find(|m| m.line == l))
-                .map(|m| m.id.clone());
-            let mut cell = match wanted
-                .filter(|id| !used.contains(id))
-                .and_then(|id| old.remove(&id))
-            {
-                Some(mut c) => {
-                    if c.kind != p.kind {
-                        // switching type: outputs no longer apply
-                        c.outputs.clear();
-                        c.execution_count = None;
-                        c.extra.remove("attachments");
+        for (p, cell) in parsed.into_iter().zip(found) {
+            let mut cell = cell
+                .or_else(|| {
+                    let same = |c: &Cell| c.kind == p.kind && canonical(c, comment) == p.source;
+                    pool.iter_mut()
+                        .rev()
+                        .filter(|_| !p.source.is_empty())
+                        .find(|c| c.as_ref().is_some_and(same))?
+                        .take()
+                })
+                .unwrap_or_else(|| {
+                    let mut new = Cell::new(p.kind, p.source.clone());
+                    // an id the editor knows and we don't is as good as a new one
+                    let id = p.line.and_then(|l| known.get(&l).copied());
+                    if let Some(id) = id.filter(|id| !id.is_empty() && !used.contains(*id)) {
+                        new.id = id.to_string();
                     }
-                    c.kind = p.kind;
-                    c.source = p.source;
-                    c
-                }
-                None => Cell::new(p.kind, p.source),
-            };
-            if used.contains(&cell.id) {
-                cell.id = new_id();
-            }
+                    new
+                });
             used.insert(cell.id.clone());
-            if let Some(l) = p.line {
+            if canonical(&cell, comment) != p.source {
+                cell.source = p.source;
+                changed = true;
+            }
+            if cell.kind != p.kind || cell.title() != p.title {
+                // outputs and attachments stay with the cell, but are only saved with
+                // the kind they belong to: changing the kind back restores them
+                cell.kind = p.kind;
+                cell.set_title(&p.title);
+                changed = true;
+            }
+            if let Some(line) = p.line {
                 markers.push(Marker {
-                    line: l,
+                    line,
                     id: cell.id.clone(),
                 });
             }
             self.cells.push(cell);
         }
         if self.cells.is_empty() {
-            self.cells.push(Cell::new(CellKind::Code, String::new()));
+            let filler = pool
+                .iter_mut()
+                .find(|c| c.as_ref().is_some_and(|c| self.is_filler(c)));
+            let cell = filler
+                .and_then(Option::take)
+                .unwrap_or_else(|| Cell::new(CellKind::Code, String::new()));
+            self.filler = Some(cell.id.clone());
+            self.cells.push(cell);
+        }
+        self.removed = pool.into_iter().flatten().collect();
+        self.trim_removed();
+        self.share_attachments();
+        if changed || !self.cells.iter().map(|c| &c.id).eq(&before) {
+            self.revision += 1;
         }
         markers
     }
+
+    fn trim_removed(&mut self) {
+        let mut room = REMOVED_BYTES;
+        let keep = self.removed.iter().rev().take_while(|c| {
+            let weight = c.weight();
+            let fits = weight <= room;
+            room = room.saturating_sub(weight);
+            fits
+        });
+        let drop = self.removed.len() - keep.count();
+        self.removed.drain(..drop);
+    }
+
+    /// A pasted, split or merged markdown cell may show an image attached to the cell its
+    /// text came from: give it a copy of the image.
+    fn share_attachments(&mut self) {
+        let mut wanted = Vec::new();
+        for (i, c) in self.cells.iter().enumerate() {
+            if c.kind == CellKind::Code {
+                continue;
+            }
+            for name in attachment_names(&c.source) {
+                if c.attachment(&name).is_none() {
+                    wanted.push((i, name));
+                }
+            }
+        }
+        for (i, name) in wanted {
+            let all = self.cells.iter().chain(&self.removed);
+            let Some(image) = all.filter_map(|c| c.attachment(&name)).next().cloned() else {
+                continue;
+            };
+            let slot = self.cells[i]
+                .extra
+                .entry("attachments")
+                .or_insert_with(|| json!({}));
+            if let Value::Object(m) = slot {
+                m.insert(name, image);
+            }
+        }
+    }
+}
+
+impl Cell {
+    fn attachment(&self, name: &str) -> Option<&Value> {
+        self.extra.get("attachments")?.get(name)
+    }
+}
+
+/// The names in a cell's `![…](attachment:name.png)` links.
+fn attachment_names(source: &str) -> impl Iterator<Item = String> {
+    source.split("attachment:").skip(1).map(|rest| {
+        let end = rest.find([')', '"', '\'', '>', '\n']).unwrap_or(rest.len());
+        rest[..end].trim().replace("%20", " ")
+    })
 }
 
 pub struct ParsedCell {
     pub line: Option<usize>,
     pub kind: CellKind,
+    pub title: String,
     pub source: String,
 }
 
-/// Is this line a cell marker? Returns the cell kind.
-pub fn marker_kind(line: &str, comment: &str) -> Option<CellKind> {
-    let t = line.trim_start();
-    let rest = t.strip_prefix(comment)?.trim_start().strip_prefix("%%")?;
+/// White space as Lua's `%s` sees it: both sides must agree on what a marker is.
+fn is_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
+}
+
+/// Cut a comment that starts with `%%`, or with backslashes and `%%`, in front of those:
+/// `# \%% x` → (`# `, `\%% x`). `# %%time`, a commented-out magic, is not one.
+fn split_marker<'a>(line: &'a str, comment: &str) -> Option<(&'a str, &'a str)> {
+    let body = line
+        .trim_start_matches(is_blank)
+        .strip_prefix(comment)?
+        .trim_start_matches(is_blank);
+    let after = body.trim_start_matches('\\').strip_prefix("%%")?;
+    let marker = after.is_empty() || after.starts_with(|c| c == '[' || is_blank(c));
+    marker.then(|| line.split_at(line.len() - body.len()))
+}
+
+fn escape(line: String, comment: &str) -> String {
+    match split_marker(&line, comment) {
+        Some((head, body)) => format!("{head}\\{body}"),
+        None => line,
+    }
+}
+
+fn unescape(line: &str, comment: &str) -> String {
+    match split_marker(line, comment) {
+        Some((head, body)) => format!("{head}{}", body.strip_prefix('\\').unwrap_or(body)),
+        None => line.to_string(),
+    }
+}
+
+/// What follows `# %%` → the cell's kind and title.
+fn parse_tag(rest: &str) -> (CellKind, &str) {
     let rest = rest.trim();
-    if rest.is_empty() {
-        return Some(CellKind::Code);
+    let tag = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+    if let Some((tag, title)) = tag {
+        let kind = match tag.to_lowercase().as_str() {
+            "markdown" | "md" => Some(CellKind::Markdown),
+            "raw" => Some(CellKind::Raw),
+            "code" => Some(CellKind::Code),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return (kind, title.trim());
+        }
     }
-    if let Some(inner) = rest.strip_prefix('[') {
-        let tag = inner.split(']').next().unwrap_or("").trim().to_lowercase();
-        return Some(CellKind::parse(&tag));
+    (CellKind::Code, rest)
+}
+
+/// Is this line a cell marker? Returns the cell's kind and title.
+fn parse_marker<'a>(line: &'a str, comment: &str) -> Option<(CellKind, &'a str)> {
+    let (_, body) = split_marker(line, comment)?;
+    body.strip_prefix("%%").map(parse_tag)
+}
+
+/// A cell's source as buffer lines.
+fn to_lines(kind: CellKind, source: &str, comment: &str) -> Vec<String> {
+    if source.is_empty() {
+        return vec![];
     }
-    // "# %% some title" is still a code cell
-    Some(CellKind::Code)
+    let text = source.strip_suffix('\n').unwrap_or(source);
+    text.split('\n')
+        .map(|l| {
+            let l = l.strip_suffix('\r').unwrap_or(l);
+            let line = match kind {
+                CellKind::Code => l.to_string(),
+                _ if l.is_empty() => comment.to_string(),
+                _ => format!("{comment} {l}"),
+            };
+            escape(line, comment)
+        })
+        .collect()
+}
+
+/// Buffer lines as a cell's source. Blank lines at the end only separate cells.
+fn to_source(kind: CellKind, lines: &[String], comment: &str) -> String {
+    let mut text: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            let l = unescape(l, comment);
+            match (kind, l.strip_prefix(comment)) {
+                (CellKind::Code, _) | (_, None) => l,
+                (_, Some(prose)) => prose.strip_prefix(' ').unwrap_or(prose).to_string(),
+            }
+        })
+        .collect();
+    while text.pop_if(|l| l.chars().all(is_blank)).is_some() {}
+    text.join("\n")
+}
+
+/// A cell's source as it comes back from an unedited buffer. Where that isn't exactly
+/// what the file has (blank lines at the end, `\r\n`), the file's version is kept.
+fn canonical(c: &Cell, comment: &str) -> String {
+    to_source(c.kind, &to_lines(c.kind, &c.source, comment), comment)
 }
 
 pub fn parse_buffer(lines: &[String], comment: &str) -> Vec<ParsedCell> {
-    let mut out: Vec<ParsedCell> = Vec::new();
-    let mut cur: Option<(Option<usize>, CellKind, Vec<&str>)> = None;
-    let finish = |c: (Option<usize>, CellKind, Vec<&str>), out: &mut Vec<ParsedCell>| {
-        let (line, kind, mut body) = c;
-        while body.last().is_some_and(|l| l.trim().is_empty()) {
-            body.pop();
-        }
-        if line.is_none() && body.iter().all(|l| l.trim().is_empty()) {
-            return;
-        }
-        let text: Vec<String> = body
-            .iter()
-            .map(|l| match kind {
-                CellKind::Code => l.to_string(),
-                _ => uncomment(l, comment),
-            })
-            .collect();
+    let mut starts: Vec<(usize, CellKind, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| parse_marker(l, comment).map(|(kind, title)| (i, kind, title)))
+        .collect();
+    starts.push((lines.len(), CellKind::Code, ""));
+
+    let mut out = Vec::new();
+    let above = to_source(CellKind::Code, &lines[..starts[0].0], comment);
+    if !above.is_empty() {
         out.push(ParsedCell {
-            line,
-            kind,
-            source: text.join("\n"),
+            line: None,
+            kind: CellKind::Code,
+            title: String::new(),
+            source: above,
         });
-    };
-    for (i, l) in lines.iter().enumerate() {
-        if let Some(kind) = marker_kind(l, comment) {
-            if let Some(c) = cur.take() {
-                finish(c, &mut out);
-            }
-            cur = Some((Some(i), kind, Vec::new()));
-        } else {
-            match &mut cur {
-                Some((_, _, body)) => body.push(l),
-                None => cur = Some((None, CellKind::Code, vec![l])),
-            }
-        }
     }
-    if let Some(c) = cur.take() {
-        finish(c, &mut out);
+    for w in starts.windows(2) {
+        let (line, kind, title) = w[0];
+        out.push(ParsedCell {
+            line: Some(line),
+            kind,
+            title: title.to_string(),
+            source: to_source(kind, &lines[line + 1..w[1].0], comment),
+        });
     }
     out
-}
-
-fn uncomment(l: &str, comment: &str) -> String {
-    if let Some(r) = l.strip_prefix(comment) {
-        r.strip_prefix(' ').unwrap_or(r).to_string()
-    } else {
-        l.to_string()
-    }
 }
 
 /// Line-comment leader for a kernel language.
@@ -509,123 +836,4 @@ pub fn filetype_for(language: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const NB: &str = r##"{
- "cells": [
-  {"cell_type": "markdown", "id": "m1", "metadata": {}, "source": ["# Title\n", "\n", "Some text"]},
-  {"cell_type": "code", "execution_count": 3, "id": "c1", "metadata": {"tags": ["x"]}, "outputs": [
-    {"name": "stdout", "output_type": "stream", "text": ["hi\n"]}
-  ], "source": ["import os\n", "print('hi')"]}
- ],
- "metadata": {"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}, "custom": 1},
- "nbformat": 4,
- "nbformat_minor": 5
-}"##;
-
-    #[test]
-    fn buffer_roundtrip_is_lossless() {
-        let nb = Notebook::from_json("a.ipynb".into(), NB).unwrap();
-        let (lines, markers) = nb.to_buffer("#");
-        assert_eq!(
-            lines,
-            vec![
-                "# %% [markdown]",
-                "# # Title",
-                "#",
-                "# Some text",
-                "",
-                "# %%",
-                "import os",
-                "print('hi')"
-            ]
-        );
-        assert_eq!(
-            markers,
-            vec![
-                Marker {
-                    line: 0,
-                    id: "m1".into()
-                },
-                Marker {
-                    line: 5,
-                    id: "c1".into()
-                }
-            ]
-        );
-        let mut nb2 = nb.clone();
-        let m = nb2.apply_buffer(&lines, &markers, "#");
-        assert_eq!(m, markers);
-        assert_eq!(nb2.to_json(), nb.to_json());
-        assert_eq!(nb2.cells[1].outputs.len(), 1);
-        assert_eq!(nb2.cells[1].extra["metadata"]["tags"][0], "x");
-    }
-
-    #[test]
-    fn json_output_matches_jupyter_style() {
-        let nb = Notebook::from_json("a.ipynb".into(), NB).unwrap();
-        let s = nb.to_string().unwrap();
-        assert!(s.starts_with("{\n \"cells\": [\n  {\n   \"cell_type\": \"markdown\""));
-        assert!(s.ends_with("}\n"));
-        assert!(s.contains("\"custom\": 1"));
-        let again = Notebook::from_json("a.ipynb".into(), &s).unwrap();
-        assert_eq!(again.to_string().unwrap(), s);
-    }
-
-    #[test]
-    fn new_cells_and_reordering_keep_ids() {
-        let nb0 = Notebook::from_json("a.ipynb".into(), NB).unwrap();
-        let mut nb = nb0.clone();
-        let lines: Vec<String> = [
-            "# %%",
-            "import os",
-            "print('hi')",
-            "",
-            "# %%",
-            "x = 1",
-            "# %% [markdown]",
-            "# # Title",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        let known = vec![
-            Marker {
-                line: 0,
-                id: "c1".into(),
-            },
-            Marker {
-                line: 6,
-                id: "m1".into(),
-            },
-        ];
-        let m = nb.apply_buffer(&lines, &known, "#");
-        assert_eq!(m.len(), 3);
-        assert_eq!(m[0].id, "c1");
-        assert_eq!(m[2].id, "m1");
-        assert_eq!(nb.cells[1].source, "x = 1");
-        assert_eq!(nb.cells[0].outputs.len(), 1);
-        assert_eq!(nb.cells[2].source, "# Title");
-    }
-
-    #[test]
-    fn preamble_without_marker_becomes_cell() {
-        let lines: Vec<String> = vec!["x = 1".into(), "# %%".into(), "y".into()];
-        let p = parse_buffer(&lines, "#");
-        assert_eq!(p.len(), 2);
-        assert_eq!(p[0].line, None);
-        assert_eq!(p[0].source, "x = 1");
-    }
-
-    #[test]
-    fn marker_variants() {
-        assert_eq!(marker_kind("# %%", "#"), Some(CellKind::Code));
-        assert_eq!(marker_kind("#%% [markdown]", "#"), Some(CellKind::Markdown));
-        assert_eq!(marker_kind("# %% [md]", "#"), Some(CellKind::Markdown));
-        assert_eq!(marker_kind("// %% [raw]", "//"), Some(CellKind::Raw));
-        assert_eq!(marker_kind("# %%timeit", "#"), Some(CellKind::Code));
-        assert_eq!(marker_kind("%%timeit", "#"), None);
-        assert_eq!(marker_kind("x = 1 # %%", "#"), None);
-    }
-}
+mod tests;

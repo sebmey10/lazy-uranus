@@ -8,6 +8,7 @@
 
 mod kernel;
 mod notebook;
+mod recovery;
 mod render;
 
 use anyhow::{Context, Result, anyhow};
@@ -15,6 +16,7 @@ use kernel::env;
 use kernel::spec::{self, KernelSpec};
 use kernel::{Channel, KernelConn, KernelEvent, KernelEventKind};
 use notebook::{Marker, Notebook};
+use recovery::Recovery;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -57,6 +59,7 @@ struct KernelSlot {
 struct Doc {
     nb: Notebook,
     comment: String,
+    recovery: Recovery,
     kernel: KernelSlot,
     /// msg_id -> cell id for running executions
     running: HashMap<String, String>,
@@ -488,6 +491,7 @@ async fn handle_kernel_event(shared: &Shared, out: &Out, ev: KernelEvent) {
             };
             let running: Vec<String> = doc.running.values().cloned().collect();
             let mut touched = Vec::new();
+            doc.nb.revision += 1;
             for c in doc.nb.cells.iter_mut() {
                 for o in c.outputs.iter_mut() {
                     if o["metadata"]["uraynus_display_id"] == did {
@@ -618,8 +622,9 @@ async fn handle_request(
             };
             let nb_id = path.to_string_lossy().into_owned();
             let mut st = shared.lock().await;
+            let mut found = None;
             if !st.docs.contains_key(&nb_id) || p["reload"].as_bool().unwrap_or(false) {
-                let nb = if path.exists() && std::fs::metadata(&path)?.len() > 0 {
+                let mut nb = if path.exists() && std::fs::metadata(&path)?.len() > 0 {
                     Notebook::load(&path)?
                 } else {
                     let cwd = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -640,29 +645,44 @@ async fn handle_request(
                         ),
                     }
                 };
-                let comment = notebook::comment_for(&nb.language()).to_string();
-                let kernel = match st.docs.remove(&nb_id) {
-                    Some(d) => d.kernel,
-                    None => KernelSlot {
-                        state: KState::Dead,
-                        generation: 0,
-                        conn: None,
-                        spec: None,
-                        queue: vec![],
-                        last_input_request: None,
-                    },
+                let recover = p["recover"].as_bool().unwrap_or(false);
+                let (kernel, mut recovery, first) = match st.docs.remove(&nb_id) {
+                    Some(d) => (d.kernel, d.recovery, false),
+                    None => (
+                        KernelSlot {
+                            state: KState::Dead,
+                            generation: 0,
+                            conn: None,
+                            spec: None,
+                            queue: vec![],
+                            last_input_request: None,
+                        },
+                        Recovery::start(recovery::dir().as_deref(), &path),
+                        true,
+                    ),
                 };
+                recovery.drop_changes(&nb);
+                let restored = match recover {
+                    true => recovery.restore(&mut nb),
+                    false => Ok(()),
+                };
+                let comment = notebook::comment_for(&nb.language()).to_string();
+                if first && !recover {
+                    found = recovery.find(&nb, &comment);
+                }
                 st.docs.insert(
                     nb_id.clone(),
                     Doc {
                         nb,
                         comment,
+                        recovery,
                         kernel,
                         running: HashMap::new(),
                         replied: HashMap::new(),
                         idled: Vec::new(),
                     },
                 );
+                restored?;
             }
             let doc = st.docs.get(&nb_id).unwrap();
             let (cwd, lang, wanted) = (
@@ -692,6 +712,7 @@ async fn handle_request(
                 "nb": nb_id, "lines": lines, "markers": markers,
                 "language": lang, "filetype": notebook::filetype_for(&lang), "comment": doc.comment,
                 "cells": cells, "python": python,
+                "notice": doc.nb.notice, "recovery": found, "in_use": doc.recovery.other(),
                 "kernel": doc.nb.metadata["kernelspec"]["display_name"],
                 "kernel_state": match doc.kernel.state { KState::Ready => "idle", KState::Starting => "starting", KState::Dead => "off" },
             }))
@@ -708,14 +729,46 @@ async fn handle_request(
                 }
                 None => doc.nb.to_buffer(&doc.comment).1,
             };
+            doc.recovery.synced();
             if req.method == "save" {
                 let path = p["path"]
                     .as_str()
                     .map(PathBuf::from)
                     .unwrap_or_else(|| doc.nb.path.clone());
-                doc.nb.save(&path)?;
+                let flag = |k: &str| p[k].as_bool().unwrap_or(false);
+                let own = path == doc.nb.path;
+                doc.nb.save(&path, flag("force"), flag("rename"))?;
+                if own || flag("rename") {
+                    doc.recovery.saved(&doc.nb);
+                }
+                if !own && flag("rename") {
+                    doc.recovery = Recovery::start(recovery::dir().as_deref(), &path);
+                }
             }
             Ok(json!({ "markers": markers }))
+        }
+
+        // what is in the buffer right now, for crash recovery only
+        "snapshot" => {
+            let mut st = shared.lock().await;
+            let doc = st.docs.get_mut(p_str(p, "nb")?);
+            let doc = doc.context("notebook is not open")?;
+            let lines = lines_from(p).context("missing parameter 'lines'")?;
+            doc.recovery.draft(lines, markers_from(p));
+            Ok(json!(true))
+        }
+
+        // the user doesn't want the changes found on open / the unsaved ones made since
+        "discard_recovery" | "drop_changes" => {
+            let mut st = shared.lock().await;
+            let doc = st.docs.get_mut(p_str(p, "nb")?);
+            let doc = doc.context("notebook is not open")?;
+            if req.method == "drop_changes" {
+                doc.recovery.drop_changes(&doc.nb);
+            } else {
+                doc.recovery.forget_found();
+            }
+            Ok(json!(true))
         }
 
         "execute" => {
@@ -844,8 +897,14 @@ async fn handle_request(
                 }
                 out.event("kernel", json!({"nb": nb_id, "state": "off"}));
             }
-            if req.method == "close" {
-                st.docs.remove(nb_id);
+            if req.method == "close"
+                && let Some(mut doc) = st.docs.remove(nb_id)
+            {
+                if p["keep"].as_bool().unwrap_or(false) {
+                    doc.recovery.keep(&doc.nb, &doc.comment);
+                } else {
+                    doc.recovery.drop_changes(&doc.nb);
+                }
             }
             Ok(json!(true))
         }
@@ -860,6 +919,7 @@ async fn handle_request(
                     .collect()
             });
             let mut cleared = Vec::new();
+            doc.nb.revision += 1;
             for c in doc.nb.cells.iter_mut() {
                 if only.as_ref().is_none_or(|o| o.contains(&c.id)) {
                     c.outputs.clear();
@@ -941,8 +1001,9 @@ async fn handle_request(
             let nb_id = p_str(p, "nb")?;
             let st = shared.lock().await;
             let doc = st.docs.get(nb_id).context("notebook is not open")?;
-            let (lines, _) = doc.nb.to_buffer(&doc.comment);
-            std::fs::write(p_str(p, "path")?, lines.join("\n") + "\n")?;
+            let force = p["force"].as_bool().unwrap_or(false);
+            doc.nb
+                .export(Path::new(p_str(p, "path")?), &doc.comment, force)?;
             Ok(json!(true))
         }
 
@@ -1047,6 +1108,23 @@ async fn main() -> Result<()> {
         });
     }
 
+    // Keep a copy of unsaved changes.
+    {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            if let Some(dir) = recovery::dir() {
+                recovery::clean_up(&dir);
+            }
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            loop {
+                tick.tick().await;
+                for doc in shared.lock().await.docs.values_mut() {
+                    doc.recovery.tick(&doc.nb, &doc.comment);
+                }
+            }
+        });
+    }
+
     let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
     tokio::spawn(async move {
         let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -1092,10 +1170,13 @@ async fn main() -> Result<()> {
     // Neovim exited (stdin closed or SIGTERM): stop every kernel, then exit right away
     // (the blocking stdin reader would otherwise keep the runtime alive).
     let conns: Vec<Arc<KernelConn>> = {
-        let mut st = shared.lock().await;
-        st.docs
-            .values_mut()
-            .filter_map(|d| d.kernel.conn.take())
+        // what is still unsaved here wasn't given up: Neovim crashed or was killed
+        let mut docs = std::mem::take(&mut shared.lock().await.docs);
+        docs.values_mut()
+            .filter_map(|d| {
+                d.recovery.keep(&d.nb, &d.comment);
+                d.kernel.conn.take()
+            })
             .collect()
     };
     env::stop_preparing();
