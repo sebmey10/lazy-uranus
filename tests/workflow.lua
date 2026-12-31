@@ -98,7 +98,11 @@ end
 
 -- ───────────── the output window ─────────────
 do
-  local c = start()
+  local c = start({ setup = setup .. [[
+    local function paste() return copied end
+    local function copy(lines) _G.copied = lines end
+    vim.g.clipboard = { name = "test", copy = { ["+"] = copy, ["*"] = copy }, paste = { ["+"] = paste, ["*"] = paste } }
+  ]] })
   local file = vim.fn.tempname() .. "_mod.py"
   vim.fn.writefile({ "def f(x):", "    y = x", "    return y / 0" }, file)
   c.open({
@@ -120,9 +124,8 @@ do
   check(c.lua("return vim.fn.getreg('\"')"):find("line 150"), "it can be searched and yanked")
   c.keys("<Esc>")
   check(c.lua("return vim.bo.filetype") == "python", "<Esc> closes it")
-  c.lua("vim.g.clipboard = false")
   c.keys(" jY")
-  check(c.lua("return #vim.fn.getreg('\"', 1, true)") == 200 and told(c):find("Copied 200 lines"), "<leader>jY copies the output")
+  check(c.lua("return #vim.fn.getreg('+', 1, true)") == 200 and told(c):find("Copied 200 lines"), "<leader>jY copies the output")
 
   to(c, 2)
   c.keys(" jr")
@@ -317,6 +320,7 @@ do
   local c = start()
   local dir = vim.fn.tempname()
   vim.fn.mkdir(dir .. "/with space", "p")
+  dir = vim.fs.normalize(vim.uv.fs_realpath(dir)) -- a new file has one buffer per spelling
   c.lua("vim.cmd.cd((...))", dir)
   c.keys(":Uraynus new with space/a b<CR>")
   c.keys("x = 1<Esc>")

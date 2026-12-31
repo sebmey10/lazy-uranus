@@ -159,7 +159,9 @@ end
 do
   local c = child.new()
   c.open({ { "a = 1", "code", "one\ntwo\nthree\n" }, { "b = 2" } })
-  local function becomes(run, lines)
+  local before = c.find("b = 2")
+  --- Does the cell below end up in this row, with `lines` above it?
+  local function becomes(run, lines, row)
     c.lua([[
       local run, lines = ...
       local x = nb.layout(buf)[1]
@@ -168,14 +170,15 @@ do
       cs.rendered = { lines = vim.tbl_map(function(l) return { { l } } end, lines), images = {}, files = {}, truncated = 0 }
       view.touch(buf, x)
     ]], run, lines)
-    c.settle()
-    return (c.find("b = 2"))
+    local shown = lines[#lines]
+    return vim.wait(3000, function()
+      return c.find("b = 2") == row and (shown and c.find(shown) or not shown and not c.find("two")) and true
+    end, 10)
   end
-  local before = c.find("b = 2")
-  check(becomes("running", {}) == before and not c.find("two"), "it starts: the old output goes, its room stays")
-  check(becomes("running", { "new" }) == before and c.find("▾   new") ~= nil, "the first line comes")
-  check(becomes("running", { "1", "2", "3", "4" }) == before + 1, "more than last time makes room")
-  check(becomes("done", { "new" }) == before - 2, "done: as long as it is")
+  check(becomes("running", {}, before), "it starts: the old output goes, its room stays")
+  check(becomes("running", { "first" }, before), "the first line comes")
+  check(becomes("running", { "a", "b", "c", "fourth" }, before + 1), "more than last time makes room")
+  check(becomes("done", { "last" }, before - 2), "done: as long as it is")
   c.stop()
 end
 
@@ -491,12 +494,15 @@ do
   c.click(row, col, 2)
   check(c.lua("return vim.fn.mode()") == "v", "double click selects a word")
   c.keys("<Esc>")
-  vim.wait(80) -- not a part of the double click
+  vim.wait(200) -- not a part of the double click
   c.api("input_mouse", "left", "press", "", 0, row - 2, col - 1)
   c.api("input_mouse", "left", "drag", "", 0, row - 1, col + 2)
   c.api("input_mouse", "left", "release", "", 0, row - 1, col + 2)
-  c.settle()
-  check(c.lua("return { vim.fn.mode(), vim.fn.line('v'), vim.fn.line('.') }")[3] == 3 and c.lua("return vim.fn.mode()") == "v", "dragging selects")
+  local function dragged()
+    local at = c.lua("return { vim.fn.mode(), vim.fn.line('.') }")
+    return at[1] == "v" and at[2] == 3
+  end
+  check(vim.wait(1000, dragged, 10), "dragging selects")
   c.keys("<Esc>")
 
   row, col = c.find("+ Text")

@@ -2,14 +2,18 @@
 
 import base64
 import hashlib
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
-from harness import Engine, Notebook, alive, wait_dead
+from harness import WINDOWS, Engine, Notebook, alive, wait_dead
+
+SITE = "Lib/site-packages" if WINDOWS else "lib/python3*/site-packages"
 
 WHO = "import sys, shutil; print(sys.prefix); print(shutil.which('python'))"
 
@@ -20,22 +24,44 @@ def folder(name="a project"):
     return dir
 
 
+def python_of(prefix, name="python"):
+    return prefix / "Scripts" / f"{name}.exe" if WINDOWS else prefix / "bin" / name
+
+
+def link(path, folder):
+    if WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(str(folder), str(path))  # a symlink needs a permission
+    else:
+        path.symlink_to(folder)
+
+
 def venv(prefix, ipykernel=True):
     """A real venv. It borrows ipykernel from this Python instead of installing it."""
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(prefix)], check=True)
     if ipykernel:
-        site = next(prefix.glob("lib/python3*/site-packages"))
+        site = next(prefix.glob(SITE))
         ours = next(p for p in sys.path if p.endswith("site-packages"))
         (site / "borrowed.pth").write_text(ours + "\n")
-        (site / "ipykernel").symlink_to(Path(ours, "ipykernel"))
+        link(site / "ipykernel", Path(ours, "ipykernel"))
     return prefix
 
 
 def fake_uv(script):
-    """A PATH with a `uv` of our own and no Python kernel."""
+    """A PATH with a `uv` of our own, in Python, and no Python kernel."""
     bin = folder("bin")
+    if WINDOWS:
+        from pip._vendor.distlib import scripts  # has the .exe that pip starts scripts with
+
+        code = io.BytesIO()
+        with zipfile.ZipFile(code, "w") as z:
+            z.writestr("__main__.py", script)
+        launcher = Path(scripts.__file__).with_name("t64.exe").read_bytes()
+        (bin / "uv.exe").write_bytes(launcher + f"#!{sys.executable}\n".encode() + code.getvalue())
+        return {"PATH": f"{bin};{os.environ['SystemRoot']}\\System32"}
     uv = bin / "uv"
-    uv.write_text("#!/bin/sh\n" + script)
+    uv.write_text(f"#!{sys.executable}\n{script}")
     uv.chmod(0o755)
     return {"PATH": f"{bin}:/usr/bin:/bin"}
 
@@ -46,14 +72,35 @@ def test_the_project_venv_wins_and_is_activated():
     other = venv(folder("elsewhere") / "tools")
     with Engine({"VIRTUAL_ENV": str(other)}) as e:
         (dir / "notebooks").mkdir()
-        nb = Notebook(e, WHO, "import os; print(os.environ['VIRTUAL_ENV'])", dir=dir / "notebooks")
-        assert nb.opened["python"] == f"{env}/bin/python3"
-        nb.finish()
-        assert nb.output(0).splitlines() == [str(env), f"{env}/bin/python"], nb.output(0)
+        slow = "import time; print('go', flush=True); time.sleep(60)"
+        nb = Notebook(e, WHO, "import os; print(os.environ['VIRTUAL_ENV'])", slow, dir=dir / "notebooks")
+        assert nb.opened["python"] == str(python_of(env, "python" if WINDOWS else "python3"))
+        nb.finish(0, 1)
+        prefix, python = nb.output(0).splitlines()
+        assert prefix == str(env) and os.path.normcase(python) == os.path.normcase(python_of(env)), nb.output(0)
         assert nb.output(1) == str(env)
         shown = [p["display_name"] for p in nb.events("kernel") if p["state"] == "starting"]
         assert shown[0].endswith("· a project"), shown
         assert nb.saved()["metadata"]["kernelspec"]["name"] == "python3"
+        # on Windows the venv's python.exe only starts the real one
+        nb.run(2)
+        nb.wait_output(2, "go")
+        nb.call("interrupt")
+        nb.wait_state(2, "error", timeout=5)
+
+
+def test_a_python_that_is_not_on_path():
+    """python.org's installer leaves PATH alone, and Windows has a `python` that opens the Store."""
+    if not WINDOWS:
+        return "only Windows has Pythons that no shell can find"
+    programs, apps = folder("programs"), folder("WindowsApps")
+    link(programs / "Python399", Path(sys.executable).parent)
+    (apps / "python.exe").write_bytes(b"")
+    with Engine({"PATH": f"{apps};{os.environ['SystemRoot']}\\System32", "ProgramFiles": str(programs)}) as e:
+        nb = Notebook(e, "import sys; print(sys.version_info[:2])", dir=folder())
+        assert nb.opened["python"] == str(programs / "Python399" / "python.exe")
+        nb.finish()
+        assert nb.output(0) == str(sys.version_info[:2])
 
 
 def test_a_pick_is_remembered():
@@ -76,7 +123,7 @@ def test_a_pick_is_remembered():
 def test_poetry():
     dir = folder("poems")
     (dir / "pyproject.toml").write_text("[tool.poetry]\nname = 'poems'\n")
-    mark = base64.urlsafe_b64encode(hashlib.sha256(str(dir).encode()).digest()).decode()[:8]
+    mark = base64.urlsafe_b64encode(hashlib.sha256(os.path.normcase(dir).encode()).digest()).decode()[:8]
     cache = folder("cache")
     env = venv(cache / "virtualenvs" / f"poems-{mark}-py3.12")
     with Engine({"POETRY_CACHE_DIR": str(cache)}) as e:
@@ -88,7 +135,7 @@ def test_poetry():
 def test_a_broken_venv_is_said_and_passed_over():
     dir = folder()
     env = venv(dir / ".venv")
-    for python in env.glob("bin/python*"):
+    for python in python_of(env).parent.glob("python*"):
         python.unlink()
     with Engine() as e:
         nb = Notebook(e, WHO, dir=dir)
@@ -100,8 +147,8 @@ def test_a_broken_venv_is_said_and_passed_over():
 def test_stop_and_close_while_preparing():
     dir = folder()
     venv(dir / ".venv", ipykernel=False)
-    env = fake_uv(f'echo $$ > "{dir}/pid"; sleep 60')
     pid = dir / "pid"
+    env = fake_uv(f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)")
 
     def started():
         end = time.monotonic() + 10
@@ -136,7 +183,7 @@ def test_stop_and_close_while_preparing():
 def test_a_failed_installation_is_explained():
     dir = folder()
     venv(dir / ".venv", ipykernel=False)
-    with Engine(fake_uv("echo 'no network' >&2; exit 2")) as e:
+    with Engine(fake_uv("import sys; sys.exit('no network')")) as e:
         nb = Notebook(e, WHO, dir=dir)
         nb.finish()
         assert nb.state(0) == "aborted"
@@ -148,7 +195,7 @@ def test_a_failed_installation_is_explained():
 def test_a_kernel_that_cannot_start_is_explained():
     dir = folder()
     env = venv(dir / ".venv")
-    site = next(env.glob("lib/python3*/site-packages"))
+    site = next(env.glob(SITE))
     (site / "ipykernel_launcher.py").write_text("raise RuntimeError('broken install')")
     (site / "borrowed.pth").unlink()
     with Engine() as e:

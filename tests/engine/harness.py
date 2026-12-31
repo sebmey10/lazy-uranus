@@ -14,7 +14,22 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ENGINE = os.environ.get("URAYNUS_BIN") or str(ROOT / "target/release/uraynus")
+WINDOWS = sys.platform == "win32"
+EXE = ".exe" if WINDOWS else ""
+ENGINE = os.environ.get("URAYNUS_BIN") or str(ROOT / f"target/release/uraynus{EXE}")
+# a child of a kernel that would run for minutes
+SLEEPER = "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)']).pid"
+
+
+def own_folder(*unix):
+    """Where the engine keeps files of its own; `unix` are the candidates on Linux."""
+    if WINDOWS:
+        base = os.environ["LOCALAPPDATA"]
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library/Application Support"
+    else:
+        base = next(filter(None, unix))
+    return Path(base, "lazy-uraynus")
 
 
 def text_of(rendered):
@@ -27,12 +42,15 @@ class Engine:
     def __init__(self, env=None):
         # kernels run in this Python
         path = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
-        state = {"XDG_STATE_HOME": tempfile.mkdtemp(prefix="uraynus-test-")}
+        state = {"XDG_STATE_HOME": tempfile.mkdtemp(prefix="uraynus-test-"), **(env or {})}
+        self.recovery = own_folder(state["XDG_STATE_HOME"]) / "recovery"
         self.proc = subprocess.Popen(
             [ENGINE],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            env={**os.environ, "PATH": path, **state, **(env or {})},
+            env={**os.environ, "PATH": path, **state},
+            # what Neovim's own server process hands down: Ctrl-C is turned off
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0,
         )
         self.next_id = 0
         self.replies = {}
@@ -106,6 +124,7 @@ class Notebook:
         self.cells = list(cells)
         self.write()
         self.opened = engine.call("open", path=self.path, reload=True)
+        assert self.opened["nb"] == self.path
 
     def write(self):
         cells = [
@@ -162,15 +181,25 @@ class Notebook:
 
     def saved(self):
         self.call("save")
-        return json.loads(Path(self.path).read_text())
+        return json.loads(Path(self.path).read_text("utf-8"))
 
 
 def alive(pid):
     """Is it running? (A zombie is not.)"""
-    try:
-        return ") Z " not in Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
+    if WINDOWS:
+        import ctypes
+
+        SYNCHRONIZE, TIMEOUT = 0x100000, 258
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel32.OpenProcess(SYNCHRONIZE, False, pid))
+        if not handle:
+            return False
+        running = kernel32.WaitForSingleObject(handle, 0) == TIMEOUT
+        kernel32.CloseHandle(handle)
+        return running
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return state.strip() != "" and not state.startswith("Z")
 
 
 def wait_dead(*pids, timeout=10):

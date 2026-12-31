@@ -1,6 +1,8 @@
 -- The connection to the engine: blocking requests, a crash, picking up after it.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
+package.path = root .. "/tests/lib/?.lua;" .. package.path
+local engine = require("engine")
 vim.cmd("runtime plugin/uraynus.lua")
 require("uraynus").setup({})
 local rpc = require("uraynus.rpc")
@@ -15,13 +17,10 @@ local notes = {}
 vim.notify = function(msg)
   table.insert(notes, msg)
 end
-local function pid() -- of the newest engine
-  return tonumber(vim.fn.systemlist({ "pgrep", "-n", "-P", tostring(vim.fn.getpid()), "uraynus" })[1])
-end
-
 local path = vim.fn.tempname() .. ".ipynb"
 local opened = rpc.request_sync("open", { path = path })
-check(opened and opened.nb == path, "open answers")
+check(opened and vim.fs.normalize(opened.nb) == vim.fs.normalize(path), "open answers")
+local id = opened.nb
 
 -- nothing else runs while a request blocks, and answers keep their order
 local order = {}
@@ -39,7 +38,7 @@ local lines = { "# %%" }
 for i = 1, 60000 do
   lines[#lines + 1] = ("x%d = %q"):format(i, ("é"):rep(20))
 end
-res = rpc.request_sync("sync", { nb = path, lines = lines, markers = { { line = 0, id = opened.markers[1].id } } })
+res = rpc.request_sync("sync", { nb = id, lines = lines, markers = { { line = 0, id = opened.markers[1].id } } })
 check(res and res.markers[1].id == opened.markers[1].id, "3 MB notebook synced")
 res = rpc.request_sync("open", { path = path })
 check(res and #res.lines == #lines and res.lines[60001] == lines[60001], "and read back")
@@ -67,22 +66,22 @@ rpc.handlers.log = kept
 
 -- the engine is killed while a request waits
 notes = {}
-local old = pid()
+local old = engine.pid()
 local exits = 0
 local on_exit = rpc.handlers._exit
 rpc.handlers._exit = function()
   exits = exits + 1
 end
-vim.uv.kill(old, "sigstop")
+engine.freeze(old)
 local timer = assert(vim.uv.new_timer())
 timer:start(200, 0, function()
-  vim.uv.kill(old, "sigkill")
+  engine.kill(old)
 end)
 local start = vim.uv.hrtime()
-res, err = rpc.request_sync("sync", { nb = path })
+res, err = rpc.request_sync("sync", { nb = id })
 check(res == nil and err ~= nil and (vim.uv.hrtime() - start) / 1e6 < 1500, "a dead engine fails the request at once: " .. tostring(err))
 check(vim.wait(2000, function() return exits == 1 end), "exit handler called once")
-check(#notes == 1 and notes[1]:find("signal 9") ~= nil, "one message says so")
+check(#notes == 1 and notes[1]:find("the notebook engine stopped") ~= nil, "one message says so")
 check(not rpc.running(), "not running")
 
 -- the next request starts a new one, which gets the buffer as it is
@@ -92,22 +91,22 @@ res = rpc.request_sync("open", {
   markers = { { line = 0, id = "one" }, { line = 2, id = "two" } },
 })
 check(res and res.markers[2].id == "two" and res.lines[2] == "a = 1", "a new engine takes over the buffer")
-check(pid() ~= old, "in a new process")
+check(engine.pid() ~= old, "in a new process")
 
 -- an engine that hangs
-vim.uv.kill(pid(), "sigstop")
+engine.freeze(engine.pid())
 start = vim.uv.hrtime()
-res, err = rpc.request_sync("sync", { nb = path }, 300)
+res, err = rpc.request_sync("sync", { nb = id }, 300)
 check(res == nil and err:find("does not answer") ~= nil and (vim.uv.hrtime() - start) / 1e6 < 1000, "a hanging engine doesn't hang Neovim")
-vim.uv.kill(pid(), "sigcont")
+engine.thaw(engine.pid())
 check(rpc.request_sync("hello", {}) ~= nil, "and it can come back")
 
 -- stopped on purpose
 notes = {}
-old = pid()
+old = engine.pid()
 rpc.stop()
 check(exits == 2 and not rpc.running(), "stop")
-check(rpc.request_sync("hello", {}) ~= nil and pid() ~= old, "the next request starts another")
+check(rpc.request_sync("hello", {}) ~= nil and engine.pid() ~= old, "the next request starts another")
 vim.wait(1500, function() return vim.uv.kill(old, 0) ~= 0 end)
 check(vim.uv.kill(old, 0) ~= 0 and #notes == 0, "the old one went quietly")
 rpc.handlers._exit = on_exit

@@ -37,8 +37,13 @@ local function request(name, method, position)
   return res and res.result
 end
 --- Labels offered behind `text`, and what the line becomes with the first that fits.
-local function complete(text)
-  local answer = request("uraynus", "textDocument/completion", type_line(text))
+---@param once? boolean don't ask again when the kernel wasn't fast enough for a menu
+local function complete(text, once)
+  local answer
+  vim.wait(once and 0 or 20000, function()
+    answer = request("uraynus", "textDocument/completion", type_line(text))
+    return not answer.isIncomplete
+  end, 50)
   local labels = {}
   for _, item in ipairs(answer.items) do
     table.insert(labels, item.label)
@@ -68,7 +73,7 @@ api.nvim_buf_set_lines(buf, 0, -1, false, {
   "",
 })
 check(#vim.lsp.get_clients({ name = "uraynus", bufnr = buf }) == 1, "the server is attached")
-local labels, _, answer = complete('df["')
+local labels, _, answer = complete('df["', true)
 check(#labels == 0 and answer.isIncomplete, "nothing before a kernel runs")
 
 api.nvim_win_set_cursor(0, { 2, 0 })
@@ -128,7 +133,7 @@ vim.wait(1000, function()
 end, 5)
 api.nvim_buf_set_lines(buf, -1, -1, false, { "", "# %%", "" })
 local started = vim.uv.hrtime()
-labels, _, answer = complete('df["')
+labels, _, answer = complete('df["', true)
 local took = (vim.uv.hrtime() - started) / 1e6
 check(#labels == 0 and answer.isIncomplete and took < 100, ("busy kernel: empty answer after %.0f ms"):format(took))
 vim.wait(10000, function()

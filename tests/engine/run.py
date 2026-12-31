@@ -11,6 +11,7 @@ sys.path.insert(0, str(HERE))
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     wanted = sys.argv[1:]
     failed = 0
     for file in sorted(HERE.glob("test_*.py")):

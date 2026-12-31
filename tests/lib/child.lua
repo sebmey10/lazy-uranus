@@ -102,6 +102,11 @@ function M.new(size)
     c.settle()
   end
 
+  --- Process id of the child's engine.
+  function c.engine()
+    return c.lua("package.path = ... .. package.path return require('engine').pid()", M.root .. "/tests/lib/?.lua;")
+  end
+
   --- What went wrong in the child so far ("" when nothing did).
   function c.errors()
     local out = {}

@@ -1,10 +1,9 @@
 """Kernels starting, stopping, failing, and what happens to the cells meanwhile."""
 
 import os
-import signal
 import time
 
-from harness import Engine, Notebook, wait_dead
+from harness import SLEEPER, WINDOWS, Engine, Notebook, wait_dead
 
 
 def test_run_and_save():
@@ -65,6 +64,19 @@ def test_interrupt_a_running_cell_and_the_waiting_ones():
         assert nb.saved()["cells"][0]["outputs"][-1]["ename"] == "KeyboardInterrupt"
         nb.finish(1)
         assert nb.output(1) == "1"
+
+
+def test_interrupt_a_program_that_a_cell_runs():
+    code = "import subprocess, sys\nprint('go', flush=True)\nsubprocess.run([sys.executable, '-c', 'import time; time.sleep(60)'])"
+    with Engine() as e:
+        nb = Notebook(e, code, "print('fine')")
+        nb.run(0)
+        nb.wait_output(0, "go")
+        time.sleep(1)  # until it is up
+        nb.call("interrupt")
+        nb.wait_state(0, "error", timeout=5)
+        nb.finish(1)
+        assert nb.output(1) == "fine"
 
 
 def test_interrupt_right_after_run():
@@ -211,10 +223,11 @@ def test_change_kernel_while_running():
 
 def test_kernel_dies_while_cells_wait():
     with Engine() as e:
-        nb = Notebook(e, "import os, signal; os.kill(os.getpid(), signal.SIGKILL)", "print('next')", "print('last')")
+        nb = Notebook(e, "import os; os.kill(os.getpid(), 9)", "print('next')", "print('last')")
         nb.finish()
         assert [nb.state(i) for i in range(3)] == ["error", "aborted", "aborted"]
-        assert "out of memory" in nb.output(0), nb.output(0)
+        # Windows doesn't tell who ended a program
+        assert ("exited with code 9" if WINDOWS else "out of memory") in nb.output(0), nb.output(0)
         nb.wait_kernel("dead")
         nb.finish(1)
         assert nb.output(1) == "next"
@@ -222,7 +235,7 @@ def test_kernel_dies_while_cells_wait():
 
 def test_a_crash_is_explained():
     with Engine() as e:
-        nb = Notebook(e, "import ctypes; ctypes.string_at(0)", "import os; os._exit(3)")
+        nb = Notebook(e, "import faulthandler; faulthandler._sigsegv()", "import os; os._exit(3)")
         nb.finish(0)
         assert "segmentation fault" in nb.output(0), nb.output(0)
         nb.finish(1)
@@ -254,7 +267,7 @@ def test_complete_and_inspect():
 
 
 def test_close_stops_the_kernel_and_what_it_started():
-    code = "import os, subprocess; print(os.getpid(), subprocess.Popen(['sleep', '300']).pid)"
+    code = f"import os, subprocess, sys; print(os.getpid(), {SLEEPER})"
     with Engine() as e:
         nb = Notebook(e, code)
         nb.finish()

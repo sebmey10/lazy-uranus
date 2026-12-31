@@ -4,6 +4,8 @@
 -- and starts itself again as the Neovim that crashes.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
+package.path = root .. "/tests/lib/?.lua;" .. package.path
+local engine = require("engine")
 require("uraynus").setup({})
 local rpc = require("uraynus.rpc")
 local recovery = require("uraynus.recovery")
@@ -78,7 +80,7 @@ end
 local dir = vim.fn.resolve(vim.fn.tempname())
 vim.fn.mkdir(dir, "p")
 vim.env.XDG_STATE_HOME = dir .. "/state"
-local copies = vim.env.XDG_STATE_HOME .. "/lazy-uraynus/recovery"
+local copies = engine.recovery_folder(vim.env.XDG_STATE_HOME)
 
 local function notebook(name)
   local path = dir .. "/" .. name .. ".ipynb"
@@ -122,12 +124,16 @@ local function run_child(path, how, signal)
 end
 
 -- ───────────── crashes ─────────────
-for _, case in ipairs({ { "crash", "sigkill" }, { "hangup", "sighup" } }) do
+local ways = { { "crash", "sigkill" } }
+if vim.fn.has("win32") == 0 then
+  table.insert(ways, { "hangup", "sighup" }) -- on Windows only a console window can send it
+end
+for _, case in ipairs(ways) do
   local how, signal = case[1], case[2]
   local path = notebook(how)
   run_child(path, how, signal)
   asked, answer = {}, { "Show diff", "Restore" }
-  local buf = open(path)
+  local buf, opened = open(path)
   vim.wait(2000, function()
     return #api.nvim_list_tabpages() == 2
   end, 10)
@@ -141,7 +147,7 @@ for _, case in ipairs({ { "crash", "sigkill" }, { "hangup", "sighup" } }) do
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
   check(lines[2] == "typed = 'in " .. how .. "'", how .. ": the text is back", lines)
   check(vim.bo[buf].modified, how .. ": as an unsaved change")
-  local res, err = rpc.request_sync("save", { nb = path, lines = lines, markers = {} })
+  local res, err = rpc.request_sync("save", { nb = opened.nb, lines = lines, markers = {} })
   check(res, how .. ": saves", err)
   check((read(path) or ""):find("typed = 'in " .. how, 1, true), how .. ": the text is in the file")
   check(#copies_of(how) == 0, how .. ": no copies are left", copies_of(how))
@@ -189,11 +195,7 @@ api.nvim_buf_set_lines(buf, 1, 2, false, { "y = 2" })
 vim.wait(6000, function()
   return #copies_of("engine") == 1
 end, 50)
-for _, pid in ipairs(api.nvim_get_proc_children(vim.fn.getpid())) do
-  if (api.nvim_get_proc(pid) or {}).name == "uraynus" then
-    vim.uv.kill(pid, "sigkill")
-  end
-end
+engine.kill(engine.pid())
 vim.wait(5000, function()
   return not rpc.running()
 end, 10)
@@ -201,7 +203,7 @@ local text = api.nvim_buf_get_lines(buf, 0, -1, false)
 res = rpc.request_sync("open", { path = path, recover = true, lines = text, markers = ids })
 check(res and vim.deep_equal(res.markers, ids), "the engine finds the same cells again", res)
 check(res and res.cells[1] and res.cells[1].count == 1, "and their outputs")
-rpc.request_sync("save", { nb = path, lines = text, markers = ids })
+rpc.request_sync("save", { nb = res.nb, lines = text, markers = ids })
 check(read(path):find('"y = 2"', 1, true) and read(path):find('"hi"', 1, true), "saving works again", read(path))
 check(not read(path):find('"id"', 1, true), "without ids in a file that has none")
 check(#copies_of("engine") == 0, "no copies are left", copies_of("engine"))
