@@ -75,7 +75,27 @@ pub fn write(path: &Path, content: &[u8]) -> Result<()> {
         }
         return done.with_context(|| format!("writing {}", path.display()));
     }
-    write_in_place(path, content).with_context(|| format!("writing {}", path.display()))
+    let locked = old.map(|m| m.permissions()).filter(|p| p.readonly());
+    if let Some(perms) = &locked {
+        let _ = make_writable(path, perms.clone()); // ours, or it fails right below
+    }
+    let done = write_in_place(path, content);
+    if let Some(perms) = locked {
+        let _ = fs::set_permissions(path, perms);
+    }
+    done.with_context(|| format!("writing {}", path.display()))
+}
+
+fn make_writable(path: &Path, mut perms: fs::Permissions) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode(perms.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)] // the warning is about Unix
+    perms.set_readonly(false);
+    fs::set_permissions(path, perms)
 }
 
 /// The file a chain of symlinks ends at, also when that file doesn't exist yet.
@@ -142,14 +162,11 @@ fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
 /// Windows refuses to replace a read-only file, or one that another program (a virus
 /// scanner, Jupyter, a backup tool) has open at that moment.
 #[cfg(not(unix))]
-#[allow(clippy::permissions_set_readonly_false)] // the warning is about Unix
 fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
     if let Ok(meta) = fs::metadata(path)
         && meta.permissions().readonly()
     {
-        let mut perms = meta.permissions();
-        perms.set_readonly(false);
-        fs::set_permissions(path, perms)?;
+        make_writable(path, meta.permissions())?;
     }
     let mut tries = 0;
     while let Err(e) = fs::rename(tmp, path) {
@@ -318,6 +335,11 @@ mod tests {
         );
         write(&p, b"two").unwrap(); // what :w! does
         assert_eq!(fs::read_to_string(&p).unwrap(), "two");
+        assert_eq!(fs::metadata(&p).unwrap().mode() & 0o777, 0o444);
+        // the same in place, where it has to be made writable first (root always can)
+        fs::hard_link(&p, d.0.join("twin.ipynb")).unwrap();
+        write(&p, b"three").unwrap();
+        assert_eq!(fs::read_to_string(d.0.join("twin.ipynb")).unwrap(), "three");
         assert_eq!(fs::metadata(&p).unwrap().mode() & 0o777, 0o444);
     }
 }

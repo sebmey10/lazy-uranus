@@ -95,6 +95,8 @@ nvim --headless -u NONE -c "luafile tests/e2e.lua"
 nvim --headless -u NONE -c "luafile tests/kernel_ops.lua"
 nvim --headless -u NONE -c "luafile tests/features.lua"
 nvim --headless -u NONE -c "luafile tests/recovery.lua"
+nvim --headless -u NONE -c "luafile tests/writing.lua"     # every way to write a buffer
+nvim --headless -u NONE -c "luafile tests/roundtrip.lua"   # random work: disk = screen
 nvim --headless -u NONE -c "luafile tests/auto_env.lua"   # needs uv + network
 ```
 

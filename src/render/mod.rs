@@ -256,7 +256,7 @@ static SEEN: LazyLock<Mutex<HashMap<u64, Display>>> = LazyLock::new(Mutex::defau
 
 fn display(data: &Value, metadata: &Value, o: &Opts) -> Display {
     let mut key = DefaultHasher::new();
-    (data, o).hash(&mut key);
+    (data, metadata, o).hash(&mut key);
     let key = key.finish();
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(done) = seen.get(&key) {

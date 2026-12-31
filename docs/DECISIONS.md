@@ -133,3 +133,13 @@ date, decision, why, what it rules out.
 38. **Sextants (2×3) are the default blocks**: foot, Ghostty, kitty, WezTerm and Alacritty
     (≥ 0.13.2) draw them without a font. Octants (2×4) look better but need foot ≥ 1.20 or
     Ghostty. SVG is drawn by `resvg` (3 MB more in the binary) so that it shows everywhere.
+39. **Whatever writes the buffer, the file stays a notebook** (2026-12-31). Ranges and `>>`
+    are refused; `:noautocmd write` goes past every plugin, so the text it leaves in the file
+    is recognised and replaced; a file that only has the text (`# %%` first) opens as a
+    notebook. `:saveas a.py` makes the buffer that script. `x://…/a.ipynb` is not ours.
+40. **Every output that arrives makes the buffer modified**, not only a finished cell: it is
+    what `:q` and a reload from disk go by.
+41. **An interrupt is followed by a harmless question to the kernel**: ipykernel sees a
+    signal during `await` only when its event loop wakes up.
+42. **'formatoptions' loses `r` and `o` while the cursor is on a code cell's `# %%` line**:
+    that line is a comment, and code typed after it would be commented out.
