@@ -336,6 +336,7 @@ function View:clear(c)
     api.nvim_buf_del_extmark(self.buf, self.ns, id)
   end
   self.marks[c], self.parts[c], self.drawn[c], self.pictures[c] = nil, nil, nil, nil
+  self.folded[c], self.fold_end[c] = nil, nil
 end
 
 --- Rebuild the virtual lines of one cell.
@@ -784,7 +785,7 @@ function M.reset(buf)
   images.forget_sources(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
-    v.marks, v.drawn, v.parts, v.room, v.pictures = {}, {}, {}, {}, {}
+    v.marks, v.drawn, v.parts, v.room, v.pictures, v.folded, v.fold_end = {}, {}, {}, {}, {}, {}, {}
     v.cell, v.row = nil, nil
     v:sync()
   end
@@ -800,17 +801,24 @@ end
 --- Was a fold opened or closed over the end of a cell? Then its lines have another place.
 --- Neovim tells it about the current window only.
 local function check_folds(v, top, bottom)
-  local layout = state(v.buf).layout
-  local _, first = cells.drawn_at(state(v.buf), top)
-  for i = math.max(first, 1), #layout do
-    local c = layout[i]
-    if c.start > bottom then
-      break
-    end
+  local function check(c)
     local folded, last = v:fold(c)
     if folded ~= v.folded[c] or folded and last - c.last ~= v.fold_end[c] then
       v.drawn[c] = nil
       M.schedule(v.buf)
+    end
+  end
+  local layout = state(v.buf).layout
+  local _, first = cells.drawn_at(state(v.buf), top)
+  for i = math.max(first - 1, 1), #layout do
+    if layout[i].start > bottom then
+      break
+    end
+    check(layout[i])
+  end
+  for c, folded in pairs(v.folded) do
+    if folded == "end" and not c.gone then
+      check(c) -- its lines are below the fold, perhaps far below the cell
     end
   end
 end
