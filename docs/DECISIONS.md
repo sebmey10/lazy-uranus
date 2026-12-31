@@ -205,3 +205,9 @@ date, decision, why, what it rules out.
 61. **The comment sign of text cells is never shown and the cursor can't enter it.** Lists go
     on after Enter and pasted lines get the sign by looking at what changed, not with
     mappings: those belong to completion and pairs plugins.
+62. **While a cell runs the notebook stays modified, also after `:w`** (2026-12-31, extends 47).
+    So `:wq`, `:wqa`, `ZZ` and LazyVim's "save and quit" save, and then stay and say why,
+    instead of ending a training run without a word. `:q!` ends it.
+63. **`breakpoint()` stops.** ipykernel loads debugpy, whose hook does nothing without a
+    debugger attached. A silent question after the start puts Python's own hook back; pdb then
+    asks with `input()`, and what it says is shown while one types.

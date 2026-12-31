@@ -86,11 +86,29 @@ do
   c.keys("\\jr]j\\jrjccx = 2<Esc>")
   is(c, 1, "running")
   local started = c.lua("return nb.bufs[buf].cells.cell1.started")
-  c.lua("vim.cmd('silent write | enew | bunload ' .. buf .. ' | buffer ' .. buf)")
+  c.lua("vim.cmd('silent write | enew | bunload! ' .. buf .. ' | buffer ' .. buf)")
   check(c.lua("return nb.bufs[buf].cells.cell1.started") == started, "a cell that runs keeps its clock")
   is(c, 2, "done")
   check(c.lua("return cells.is_stale(cells.layout(buf)[2], nb.bufs[buf].cells.cell2)"), "one that waited ran with the text it had then")
   stop(c)
+end
+
+-- ───────────── leaving while a cell runs ─────────────
+do
+  local c = start({ { "import time; print('go'); time.sleep(3); print('end')" } })
+  c.keys("\\jr")
+  is(c, 1, "running")
+  for _, command in ipairs({ "wqa", "wq", "x", "qa", "q" }) do
+    c.api("input", ":silent! " .. command .. "<CR>")
+    vim.wait(60)
+    check(pcall(c.api, "eval", "1"), (":%s doesn't end a cell that runs"):format(command))
+  end
+  c.keys(":w<CR>")
+  check(c.lua("return vim.fn.getline(1)") == "# %%" and c.find("still running", 1, true) ~= nil, ":w says why")
+  check(is(c, 1, "done"), "it ends by itself")
+  c.api("input", ":wq<CR>")
+  check(vim.wait(3000, function() return not pcall(c.api, "eval", "1") end), "then :wq quits")
+  check(table.concat(vim.fn.readfile(c.path)):find("end%f[%W]") ~= nil, "with all of the output")
 end
 
 -- ───────────── a session with several notebooks after a crash ─────────────

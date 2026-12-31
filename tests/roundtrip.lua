@@ -340,7 +340,7 @@ function M.colors(c)
 end
 -- Not with Treesitter's folds: they remember the lines of an unloaded buffer (E315 in Neovim)
 M.bunload = not LAZY and function(c, s)
-  c.lua("vim.cmd('silent write') vim.cmd('enew') vim.cmd('bunload ' .. ...) vim.cmd('buffer ' .. ...)", s.buf)
+  c.lua("vim.cmd('silent write') vim.cmd('enew') vim.cmd('bunload! ' .. ...) vim.cmd('buffer ' .. ...)", s.buf)
 end or nil
 if vim.env.LU_SERVER then
   function M.server(c)

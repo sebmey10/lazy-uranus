@@ -426,7 +426,8 @@ function M.save(buf, path, force)
     return false
   end
   if own then
-    vim.bo[buf].modified = false
+    -- what a cell is going to print isn't saved yet; and so :wq doesn't end a long run
+    vim.bo[buf].modified = require("uraynus.kernel").is_waiting(st)
     M.bufs[buf].disk, M.bufs[buf].path = stamp(path), path
   end
   return true
@@ -440,7 +441,8 @@ function M.write(buf, path)
   end
   view.sync(buf)
   fire("BufWritePost", buf) -- for linters, gitsigns, …: a BufWriteCmd skips it
-  api.nvim_echo({ { ('"%s" written'):format(vim.fn.fnamemodify(path, ":~:.")) } }, false, {})
+  local running = vim.bo[buf].modified and " (a cell is still running: :q! would stop it)" or ""
+  api.nvim_echo({ { ('"%s" written%s'):format(vim.fn.fnamemodify(path, ":~:."), running) } }, false, {})
 end
 
 -- ───────────────────────────── the buffer ─────────────────────────────
