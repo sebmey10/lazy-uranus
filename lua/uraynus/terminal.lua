@@ -25,6 +25,35 @@ function M.send(data)
   end
 end
 
+--- Is this the terminal's answer to `CSI c`? Every terminal has one.
+local function attributes(ev)
+  local answer = type(ev.data) == "table" and ev.data.sequence or ev.data or ""
+  return answer:match("^\27%[%?([%d;]+)c")
+end
+
+--- Call back when the terminal has dealt with all that was sent so far.
+---@param done fun(took: number) milliseconds
+function M.when_done(done)
+  local start, autocmd = vim.uv.hrtime(), nil
+  local function finish()
+    if autocmd then
+      api.nvim_del_autocmd(autocmd)
+      autocmd = nil
+      done((vim.uv.hrtime() - start) / 1e6)
+    end
+  end
+  autocmd = api.nvim_create_autocmd("TermResponse", {
+    group = api.nvim_create_augroup("uraynus.answer", { clear = false }),
+    callback = function(ev)
+      if attributes(ev) then
+        vim.schedule(finish)
+      end
+    end,
+  })
+  vim.defer_fn(finish, 5000) -- in case the answer got lost
+  M.send("\27[c")
+end
+
 --- Terminals with the Unicode placeholders of the kitty protocol: a picture is made of
 --- characters there, so it scrolls, is covered and is erased like text. WezTerm has the
 --- protocol without them.
@@ -86,13 +115,32 @@ end
 ---@param changed fun()
 function M.setup(changed)
   local group = api.nvim_create_augroup("uraynus.terminal", {})
-  local asked = false
-  local function found(sixel)
+  local asked, sixel = false, false
+  local function found()
     local before = M.protocol
     M.protocol = choose(sixel)
     if M.protocol ~= before then
       changed()
     end
+  end
+  if not vim.env.TMUX then
+    api.nvim_create_autocmd("TermResponse", {
+      group = group,
+      callback = function(ev)
+        local answer = type(ev.data) == "table" and ev.data.sequence or ev.data or ""
+        local name, features = answer:match("^\27P>|(.+)"), attributes(ev)
+        if name then
+          parse(name)
+          found()
+        elseif features then -- of Neovim's own question perhaps, before the name is known
+          if M.name == "" and vim.env.WT_SESSION then
+            M.name = "windows terminal"
+          end
+          sixel = (";" .. features .. ";"):find(";4;", 1, true) ~= nil
+          found()
+        end
+      end,
+    })
   end
   local function ask()
     if #api.nvim_list_uis() == 0 or asked then
@@ -101,23 +149,6 @@ function M.setup(changed)
     asked = true
     cell = nil
     if not vim.env.TMUX then
-      api.nvim_create_autocmd("TermResponse", {
-        group = group,
-        callback = function(ev)
-          local answer = type(ev.data) == "table" and ev.data.sequence or ev.data or ""
-          local name = answer:match("^\27P>|(.+)")
-          if name then
-            parse(name)
-            found(false)
-          elseif answer:find("^\27%[%?[%d;]+c") then
-            if M.name == "" and vim.env.WT_SESSION then
-              M.name = "windows terminal"
-            end
-            found((";" .. answer:match("[%d;]+") .. ";"):find(";4;", 1, true) ~= nil)
-            return true -- the last answer
-          end
-        end,
-      })
       return M.send("\27[>0q\27[c")
     end
     -- tmux keeps the answer of the terminal around it to itself
@@ -129,7 +160,7 @@ function M.setup(changed)
           -- for this pane only
           vim.system({ "tmux", "set", "-p", "allow-passthrough", "on" }):wait(1000)
         end
-        found(false)
+        found()
       end)
     end)
   end
