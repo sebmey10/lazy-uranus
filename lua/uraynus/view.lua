@@ -921,7 +921,7 @@ end
 local function places()
   local out = {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    if api.nvim_win_get_config(win).relative == "" then
+    if M.views[win] or api.nvim_win_get_config(win).relative == "" then
       local info, top = vim.fn.getwininfo(win)[1], vim.fn.line("w0", win) - 1
       local lines = api.nvim_buf_line_count(info.bufnr)
       local range = { start_row = math.min(top, lines - 1), max_height = info.height }
@@ -949,7 +949,7 @@ end
 
 --- Hand the pictures on screen to the terminal.
 local function show_pictures()
-  local shown, everything, narrow = {}, false, false
+  local shown, everything, narrow, with_pictures = {}, false, false, {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local v = M.views[win]
     if v and v.bottom_row then
@@ -960,6 +960,7 @@ local function show_pictures()
         images.fetch(c)
         for _, picture in pairs(v.pictures[c] or {}) do
           shown[#shown + 1] = picture
+          with_pictures[win] = true
           if picture.dropped then
             v.drawn[c] = nil
             M.schedule(v.buf)
@@ -970,7 +971,7 @@ local function show_pictures()
   end
   images.show(shown)
   if images.protocol() == "sixel" then
-    sixel.after(places(), everything, narrow)
+    sixel.after(places(), everything, narrow, with_pictures)
   end
 end
 

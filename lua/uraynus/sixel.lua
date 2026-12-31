@@ -20,7 +20,7 @@ local api = vim.api
 local MARK = 0xA00000 -- a row's "special" colour (that of underlines, which blanks don't have)
 
 local slots = {} ---@type table<integer, uraynus.Picture> 0 … 4095
----@type table<integer, {place: string, rows: table<integer, uraynus.Paint>}> by window
+---@type table<integer, {place: string, rows: table<integer, uraynus.Paint>, height: integer, pictures?: boolean}> by window
 local painted = {}
 
 ---@class uraynus.Paint one screen row of a picture
@@ -79,12 +79,41 @@ function M.forget(picture)
 end
 
 --- The picture and its row that Neovim shows at a place (0-based), if any.
-local function at(row, col)
-  local cell = api.nvim__inspect_cell(1, row, col)
+---@param grid integer 1: the screen, without floating windows. Those have a grid of their own
+local function at(grid, row, col)
+  local cell = api.nvim__inspect_cell(grid, row, col)
   local special = cell[2] and cell[2].special
   if special and special > MARK and special < MARK + 0x100000 then
     local slot, n = math.floor((special - MARK) / 256), special % 256
     return slots[slot], n, cell[2].background
+  end
+end
+
+local grids = {} ---@type table<integer, integer> of floating windows
+
+--- The grid of a floating window with a picture in it. Neovim doesn't tell which it is, but it
+--- has given out about as many numbers for grids as for windows.
+---@param info vim.fn.getwininfo.ret.item
+---@param col integer where pictures start in it
+---@return integer?
+local function grid_of(info, col)
+  local function has_picture(grid)
+    for row = 0, info.height do
+      if at(grid, row, col) then
+        return true
+      end
+    end
+  end
+  local known = grids[info.winid]
+  if known and pcall(at, known, 0, 0) then
+    return known
+  end
+  for grid = 2, info.winid - 1000 + 20 do
+    local ok, found = pcall(has_picture, grid)
+    if ok and found then
+      grids[info.winid] = grid
+      return grid
+    end
   end
 end
 
@@ -95,12 +124,18 @@ local function wipe(row, col, count, background)
   return ("\27[%d;%dH\27[0;48;2;%d;%d;%dm\27[%dX"):format(row + 1, col + 1, r, g, b, count)
 end
 
---- The rectangles that floating windows and the completion menu cover.
-local function covers()
+--- How high a window is: a notebook can be in a floating one itself (zen mode).
+local function height_of(win)
+  local cfg = api.nvim_win_get_config(win)
+  return cfg.relative ~= "" and cfg.zindex or 0
+end
+
+--- The rectangles that floating windows above a height and the completion menu cover.
+local function covers(height)
   local out = {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local cfg = api.nvim_win_get_config(win)
-    if cfg.relative ~= "" and not cfg.hide then
+    if height_of(win) > height and not cfg.hide then
       local pos = api.nvim_win_get_position(win)
       local edge = cfg.border and cfg.border ~= "none" and 2 or 0
       out[#out + 1] = {
@@ -170,18 +205,28 @@ end
 --- Paint what isn't on the screen yet.
 ---@param later? boolean only note what isn't there any more
 function paint(later)
-  local rects, parts = nil, {}
+  local parts = {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local old = painted[win]
     if old then
+      local rects
       local info = vim.fn.getwininfo(win)[1]
       local col = info.wincol - 1 + info.textoff -- where all pictures start
+      local grid, top, left = 1, 0, 0
+      if old.height > 0 then
+        local pos = api.nvim_win_get_position(win)
+        top, left = pos[1], pos[2]
+        grid = old.pictures and grid_of(info, col - left)
+      end
       local right = info.wincol - 1 + info.width
       local rows = {}
       for row = info.winrow - 1, info.winrow + info.height - 1 do
-        local picture, n, background = at(row, col)
+        local picture, n, background
+        if grid then
+          picture, n, background = at(grid, row - top, col - left)
+        end
         if picture and picture.strips then
-          rects = rects or covers()
+          rects = rects or covers(old.height)
           local spans = uncovered(row, col, math.min(col + picture.cols, right), rects)
           local what, data = { picture.id, n }, {}
           for _, span in ipairs(spans) do
@@ -209,8 +254,9 @@ end
 
 --- Take the paint off.
 local function clean()
-  local rects, parts = covers(), {}
+  local parts = {}
   for _, p in pairs(painted) do
+    local rects = covers(p.height)
     for row, paint in pairs(p.rows) do
       for _, span in ipairs(paint.spans) do
         -- not what came on top since then
@@ -239,9 +285,11 @@ end
 ---@param places table<integer, string> see `before`
 ---@param everything boolean it may have sent all of the screen again
 ---@param narrow boolean there are windows next to each other
-function M.after(places, everything, narrow)
+---@param pictures table<integer, boolean> the windows that show pictures
+function M.after(places, everything, narrow, pictures)
   for win, place in pairs(places) do
-    painted[win] = { place = place, rows = painted[win] and not everything and painted[win].rows or {} }
+    local rows = painted[win] and not everything and painted[win].rows or {}
+    painted[win] = { place = place, rows = rows, height = height_of(win), pictures = pictures[win] }
   end
   -- Without margins at the left and right the terminal can't scroll a window next to others:
   -- Neovim writes its text again, after everything else, and that would erase the paint.

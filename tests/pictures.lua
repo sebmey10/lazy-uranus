@@ -129,6 +129,19 @@ if vim.api.nvim_ui_send then
   paint = painted(c.sent())
   check(vim.deep_equal(paint, { top + 2, top + 3 }), "all of the row when that is closed")
 
+  c.lua([[
+    _G.zen = vim.api.nvim_open_win(buf, true, { relative = "editor", row = 1, col = 5, width = 70, height = 25, zindex = 40 })
+    vim.cmd("normal! gg")
+  ]])
+  vim.wait(300)
+  local zen = painted(c.sent())
+  c.keys("<C-e>")
+  local scrolled = painted(c.sent())
+  check(#zen >= 8 and scrolled[1] == zen[1] - 1, "in a floating window (zen mode), which scrolls")
+  c.lua("vim.api.nvim_win_close(_G.zen, true)")
+  vim.wait(100)
+  check(#painted(c.sent()) == 10, "and behind it when that closes")
+
   c.keys(":tabnew<CR>")
   paint, wiped = painted(c.sent())
   check(#paint == 0 and #wiped == 10, "nothing is left on another tab")
