@@ -47,7 +47,7 @@ local function execute(buf, first, last)
     if c.id and c.kind == "code" then
       local cs = st.cells[c.id] or {}
       st.cells[c.id] = cs
-      cs.ran = c.text
+      cs.runs = c.text
       cs.follow = first == last
       ids[#ids + 1] = c.id
     end

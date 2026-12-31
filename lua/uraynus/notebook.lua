@@ -19,6 +19,7 @@ local M = {}
 ---@field started? number
 ---@field elapsed? number seconds
 ---@field ran? string source the output belongs to
+---@field runs? string source it was told to run last: `ran`, once it is its turn
 ---@field folded? boolean output hidden
 ---@field earlier? boolean the kernel that made the output is gone
 ---@field stopping? boolean the interrupt is on its way
@@ -151,7 +152,6 @@ end
 ---@return any result, string? err
 function M.call(buf, method, params)
   local st = M.bufs[buf]
-  params = vim.tbl_extend("force", params or {}, { nb = st.nb })
   for attempt = 1, 2 do
     if st.detached then
       local ok, err = M.reattach(buf)
@@ -159,6 +159,8 @@ function M.call(buf, method, params)
         return nil, err
       end
     end
+    -- another engine may have another name for it
+    params = vim.tbl_extend("force", params or {}, { nb = st.nb })
     local res, err = rpc.request_sync(method, params)
     if attempt == 2 or not is_lost(err) then
       return res, err
@@ -373,16 +375,20 @@ end
 --- Format the code first. That doesn't change what it does: outputs stay up to date.
 local function format(buf)
   local st = M.bufs[buf]
-  local fresh = {}
+  local fresh, waiting = {}, {}
   for _, c in ipairs(cells.layout(buf)) do
-    local cs = c.id and st.cells[c.id]
-    fresh[c.id or c] = cs and cs.ran and not cells.is_stale(c, cs)
+    local cs = c.id and st.cells[c.id] or {}
+    fresh[c.id or c] = cs.ran and not cells.is_stale(c, cs)
+    waiting[c.id or c] = cs.runs == c.text
   end
   require("uraynus.lsp").format_on_save(buf)
   cells.settle(buf)
   for _, c in ipairs(cells.layout(buf)) do
     if c.id and fresh[c.id] then
       st.cells[c.id].ran = c.text
+    end
+    if c.id and waiting[c.id] then
+      st.cells[c.id].runs = c.text
     end
   end
 end

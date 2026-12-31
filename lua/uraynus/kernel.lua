@@ -89,6 +89,11 @@ rpc.handlers.cell = function(p)
   local before = cs.state
   local finished = p.state == "done" or p.state == "error"
   local notify = require("uraynus.notify")
+  if (p.state == "running" or finished) and not cs.started then
+    cs.ran = cs.runs or cs.ran -- from here on the output is that of this text
+  elseif p.state == "aborted" or p.state == "idle" then
+    cs.runs = nil
+  end
   if p.state == "queued" then
     cs.started, cs.elapsed = nil, nil
   elseif p.state == "running" and not cs.started then
