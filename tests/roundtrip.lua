@@ -627,6 +627,7 @@ for seed = first, first + (tonumber(vim.env.LU_RUNS) or 2) - 1 do
   if ran then
     home(c, s)
     pcall(c.api, "command", any({ "qa!", "silent! wqa", "cq" })) -- it is gone before it can answer
+    pcall(c.api, "command", "qa!") -- :wqa stays while a cell runs
   end
   c.stop()
   local left = leftovers(tag, dir, s.path)

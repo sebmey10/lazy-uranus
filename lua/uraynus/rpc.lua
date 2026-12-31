@@ -140,6 +140,7 @@ function M.start()
     end)
   end)
   if not ok then
+    err = tostring(err):gsub("^.-%.lua:%d+: ", "") -- where in Neovim it was noticed
     notify(("could not start %s: %s"):format(bin, err), vim.log.levels.ERROR)
     return false
   end

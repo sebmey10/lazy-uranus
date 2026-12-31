@@ -13,7 +13,7 @@ local api = vim.api
 --- Cells of a notebook buffer, or nil for any other buffer.
 local function cells_of(buf)
   local nb = require("uraynus.notebook")
-  return nb.bufs[buf] and api.nvim_buf_is_valid(buf) and nb.layout(buf)
+  return nb.bufs[buf] and api.nvim_buf_is_loaded(buf) and nb.layout(buf)
 end
 
 local function is_python(buf)
