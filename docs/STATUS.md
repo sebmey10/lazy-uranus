@@ -19,6 +19,7 @@ pictures, variables and tables, sections, kernels on a Jupyter server.
 ## Known gaps
 - Real GPUs have not been tried; Windows and macOS only by the tests in CI.
 - A wrapped line that fills its row covers the right edge there: Neovim has no margin for it.
+- Before Neovim 0.13, a title wider than the window leaves blank rows with a gap in the edge.
 - Interactive charts open in the browser, not in the terminal.
 - Neovim's private `nvim__redraw`, `nvim__ns_set` and `nvim__inspect_cell` are used; without them
   things are slower, and there is no sixel.
