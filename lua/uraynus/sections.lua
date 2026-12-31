@@ -183,6 +183,9 @@ function M.sync(buf)
   end
   local asked = st.asked or changed
   local from, to = math.min(changed.from, asked.from), math.max(changed.to, asked.to)
+  -- and the cells next to them: what Neovim asked for meanwhile may have cut their folds short
+  local before, after = cells.drawn_at(st, from - 1), cells.drawn_at(st, to)
+  from, to = before and before.start or 0, after and after.last + 1 or to
   local same = st.folded_shape == st.sections_shape and vim._foldupdate
   st.refold, st.asked, st.folded_shape = nil, nil, st.sections_shape
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
