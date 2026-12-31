@@ -148,6 +148,12 @@ function M.parse(text, links, maths)
     return out
   end
 
+  local function picture(from, to, hl, p)
+    pictures[#pictures + 1] = p
+    local name = M.is_file_name(p.alt) and vim.fs.basename(p.source):sub(1, 40) or p.alt
+    add(from, to, with(hl, "UraynusMdLink"), { show = M.PICTURE .. name, picture = true })
+  end
+
   local parse
 
   --- Things that start with this character: where they end (nil: it is only a character).
@@ -226,11 +232,7 @@ function M.parse(text, links, maths)
     if not dest or e - 1 > last then
       return nil
     end
-    alt = alt:sub(2, -2)
-    local source = target(dest:sub(2, -2))
-    pictures[#pictures + 1] = { source = source, alt = alt }
-    local name = M.is_file_name(alt) and vim.fs.basename(source):sub(1, 40) or alt
-    add(i, e - 1, with(hl, "UraynusMdLink"), { show = M.PICTURE .. name, picture = true })
+    picture(i, e - 1, hl, { source = target(dest:sub(2, -2)), alt = alt:sub(2, -2) })
     return e - 1
   end
 
@@ -292,9 +294,7 @@ function M.parse(text, links, maths)
       local alt = M.attribute(tag, "alt") or ""
       if source then
         local width = tonumber((M.attribute(tag, "width") or tag:match("width:%s*(%d+)px") or ""):match("^(%d+)p?x?$"))
-        pictures[#pictures + 1] = { source = source, alt = alt, width = width }
-        local label = M.is_file_name(alt) and vim.fs.basename(source):sub(1, 40) or alt
-        add(i, e - 1, with(hl, "UraynusMdLink"), { show = M.PICTURE .. label, picture = true })
+        picture(i, e - 1, hl, { source = source, alt = alt, width = width })
       else
         hide(i, e - 1)
       end

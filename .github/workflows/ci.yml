@@ -102,5 +102,5 @@ jobs:
           done
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
       - name: Engine tests
-        if: runner.os == 'Linux' && hashFiles('tests/engine/run.py') != ''
+        if: runner.os == 'Linux'
         run: python tests/engine/run.py
