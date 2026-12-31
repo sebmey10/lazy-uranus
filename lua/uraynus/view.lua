@@ -234,9 +234,9 @@ end
 ---@return "all"|"end"|nil what of the cell is folded
 ---@return integer? last row of the fold
 function View:fold(c)
-  local first = vim.fn.foldclosed(c.start + 1)
-  if first > 0 and vim.fn.foldclosedend(first) > self:bottom(c) then
-    return "all"
+  local first, last = vim.fn.foldclosed(c.start + 1), vim.fn.foldclosedend(c.start + 1)
+  if first > 0 and last > self:bottom(c) then
+    return "all", last - 1
   end
   local lnum = (self:separator(c) or c.last) + 1
   if vim.fn.foldclosed(lnum) > 0 then
@@ -329,12 +329,14 @@ function View:update(c)
   end
   self.folded[c] = folded
   local row, above = self:separator(c) or c.last, false
-  if folded == "end" and last + 1 < api.nvim_buf_line_count(self.buf) then
+  if folded and last >= row and last + 1 < api.nvim_buf_line_count(self.buf) then
     row, above = last + 1, true -- lines in a closed fold can't have virtual lines
   end
   local lines, parts = {}, {}
   if folded ~= "all" then
     lines, parts = self:lines_after(c)
+  elseif above and last == c.last then -- the fold took the blank line before the next cell too
+    lines, parts = { { { "" } } }, { "gap" }
   end
   if #lines > 0 then
     mark(row, 0, {
