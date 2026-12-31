@@ -33,6 +33,25 @@ end)
 local res = rpc.request_sync("hello", {})
 check(res.version ~= nil and vim.deep_equal(order, { "first" }), "blocking request: " .. table.concat(order, " "))
 
+-- what comes right behind an answer waits until the answer is put to use: a cell can end at
+-- the moment its notebook is read again
+local turns = {}
+engine.freeze(engine.pid())
+local soon = assert(vim.uv.new_timer())
+soon:start(50, 0, function()
+  rpc.request("hello", {}, function()
+    table.insert(turns, "behind")
+  end)
+  soon:start(50, 0, function()
+    engine.thaw(engine.pid())
+    vim.uv.sleep(200) -- then both are there
+  end)
+end)
+res = rpc.request_sync("hello", {})
+table.insert(turns, "used")
+vim.wait(2000, function() return #turns == 2 end)
+check(res and vim.deep_equal(turns, { "used", "behind" }), "nothing comes between an answer and its use: " .. table.concat(turns, " "))
+
 -- a message much bigger than a pipe's buffer
 local lines = { "# %%" }
 for i = 1, 60000 do
