@@ -10,6 +10,8 @@ local PICTURE = "▣ " -- in front of the name of an image
 ---@field marks table[] {col, options}: highlights and hidden characters, drawn with the line
 ---@field inline table[] {col, chunks}: text shown in between the line's own
 ---@field whole? table chunks shown instead of the line
+---@field empty? table chunks for the rows that are left over when the source of a table's
+---  line is longer than what is shown
 ---@field above? table virtual line
 ---@field below? table virtual line
 
@@ -375,6 +377,7 @@ local function table_block(block)
     end
     return { { l .. table.concat(parts, m) .. r, "UraynusMdTable" } }
   end
+  local empty = { { (rule("│", "│", "│")[1][1]:gsub("─", " ")), "UraynusMdTable" } }
   for k, l in ipairs(block) do
     local p = parsed[k]
     local chunks
@@ -393,6 +396,7 @@ local function table_block(block)
       end
     end
     replace(l, chunks)
+    l.empty = empty
   end
   block[1].above = rule("┌", "┬", "┐")
   block[#block].below = rule("└", "┴", "┘")
@@ -551,7 +555,10 @@ function M.draw(buf, ns, row, line, show, width)
     end
   end
   if show == "all" and line.whole and not is_long(line, width) then
-    put(0, { virt_text = line.whole, virt_text_win_col = 0, hl_mode = "combine" })
+    if width and line.empty then
+      put(0, { virt_text = line.empty, virt_text_win_col = 0, virt_text_repeat_linebreak = true, priority = 300 })
+    end
+    put(0, { virt_text = line.whole, virt_text_win_col = 0, hl_mode = "combine", priority = 301 })
   end
 end
 
