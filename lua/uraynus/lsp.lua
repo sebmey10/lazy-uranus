@@ -53,18 +53,31 @@ local function notebook_of(params)
   return buf and cells_of(buf) and buf or nil
 end
 
---- Edits made on the masked text, for the real one.
-local function restore_edits(value, buf)
-  local mask = masked(buf)
-  if type(value) ~= "table" or not mask then
+local function is_import(text)
+  return text:match("^%s*import%s") or text:match("^%s*from%s")
+end
+
+--- Turn an answer about the masked text into one about the buffer, in place.
+local function restore_answer(value, buf, mask)
+  if type(value) ~= "table" then
     return
+  end
+  if vim.islist(value) then
+    -- the masked text has one extra line at the end (names used in hidden lines)
+    local count = api.nvim_buf_line_count(buf)
+    for i = #value, 1, -1 do
+      local line = vim.tbl_get(value[i], "range", "start", "line")
+      if line and line >= count then
+        table.remove(value, i)
+      end
+    end
   end
   if type(value.newText) == "string" then
     value.newText = ipython.restore(value.newText, mask.originals)
     local range = value.range
-    local first = range and range.start.line == range["end"].line and range.start.line
-    if first and range.start.character == 0 and mask.hidden[first] and value.newText:match("^%s*[fi][rm][op][mo]") then
-      -- an automatic import that would land outside a code cell
+    local at_row_start = range and range.start.character == 0 and vim.deep_equal(range.start, range["end"])
+    if at_row_start and mask.hidden[range.start.line] and is_import(value.newText) then
+      -- an automatic import outside a code cell: put it in the first one
       for _, c in ipairs(cells_of(buf)) do
         if c.kind == "code" and c.row then
           range.start.line, range["end"].line = c.first, c.first
@@ -75,15 +88,18 @@ local function restore_edits(value, buf)
     return
   end
   for _, v in pairs(value) do
-    restore_edits(v, buf)
+    restore_answer(v, buf, mask)
   end
 end
 
-local edit_methods = {
+--- Requests whose answer holds edits, or places all over the file.
+local restored_methods = {
   ["textDocument/codeAction"] = true,
   ["codeAction/resolve"] = true,
   ["completionItem/resolve"] = true,
   ["textDocument/rename"] = true,
+  ["textDocument/references"] = true,
+  ["textDocument/documentHighlight"] = true,
 }
 
 local format_methods = {
@@ -128,11 +144,13 @@ local function wrap(client)
       return true, -1
     end
     last_notebook = buf or last_notebook
-    if edit_methods[method] and (buf or method:find("resolve$")) and last_notebook then
-      local target, original = last_notebook, callback
+    local target = buf or (method:find("/resolve$") and last_notebook)
+    if target and restored_methods[method] then
+      local original = callback
       callback = function(err, result)
-        if api.nvim_buf_is_valid(target) then
-          restore_edits(result, target)
+        local mask = api.nvim_buf_is_loaded(target) and masked(target)
+        if mask then
+          restore_answer(result, target, mask)
         end
         original(err, result)
       end
@@ -141,17 +159,10 @@ local function wrap(client)
   end
 
   client.handlers["workspace/applyEdit"] = function(err, params, ctx)
-    for uri, edits in pairs(params.edit.changes or {}) do
-      local buf = notebook_of({ textDocument = { uri = uri } })
-      if buf then
-        restore_edits(edits, buf)
-      end
-    end
-    for _, change in ipairs(params.edit.documentChanges or {}) do
-      local buf = notebook_of(change)
-      if buf then
-        restore_edits(change.edits, buf)
-      end
+    local target = last_notebook
+    local mask = target and api.nvim_buf_is_loaded(target) and masked(target)
+    if mask then
+      restore_answer(params.edit, target, mask)
     end
     return vim.lsp.handlers["workspace/applyEdit"](err, params, ctx)
   end
