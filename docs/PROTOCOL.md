@@ -148,7 +148,8 @@ Each kernel, and each command that prepares an environment, runs in its own proc
 (job object on Windows), which is killed when the kernel ends. On Unix a small `sh`
 waits for the engine's end of a pipe to close and then kills the group, so nothing
 survives a killed engine either. A process that leaves the group on purpose
-(`start_new_session=True`) is left alone.
+(`start_new_session=True`) is left alone. An interrupt is a signal to the group, and on
+Windows a Ctrl-C in the kernel's own invisible console.
 
 The connection file is only readable by the user and is deleted once the kernel is up.
 

@@ -22,7 +22,7 @@ See unchecked items in `docs/ROADMAP.md`. Highest value:
 ## Known gaps
 - A wrapped line that fills its row covers the right edge there: Neovim has no margin for it.
 - e2e "kernelspec recorded" assumes the kernel found is named `python3`.
-- Zero-setup not yet tried on a real GPU, macOS or Windows; poetry/pixi envs not found.
+- Zero-setup not yet tried on a real GPU.
 - ipywidgets are not supported (no comm channel handling).
 - Interactive charts open in the browser, not in the terminal.
 

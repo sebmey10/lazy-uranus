@@ -205,3 +205,15 @@ date, decision, why, what it rules out.
 61. **The comment sign of text cells is never shown and the cursor can't enter it.** Lists go
     on after Enter and pasted lines get the sign by looking at what changed, not with
     mappings: those belong to completion and pairs plugins.
+62. **On Windows a kernel is interrupted by a real Ctrl-C** (2026-12-31), not by Jupyter's
+    event: that one is only noticed when Python code runs again, so `time.sleep` and
+    `!command` went on. Every kernel has an invisible console of its own; the engine starts
+    itself (`uraynus --ctrl-c <pid>`) to press the keys there, because a process can be in
+    one console only. The event is still there for programs without a console.
+63. **`.cargo/config.toml` links the C runtime into the Windows engine**: otherwise it only
+    starts where the Visual C++ Redistributable is installed.
+64. **On Windows a file that another program has open is written in place** after a quarter of
+    a second (extends 31): it can't be replaced, and most programs only read it.
+65. **Neovim has two names for a file behind a link** (`/var` is one on every Mac): commands
+    give the real path, buffers keep what was typed. Compare files with `full_path`
+    (notebook.lua), and talk to the engine with the name it was opened by.
