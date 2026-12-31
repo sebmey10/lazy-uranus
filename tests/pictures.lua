@@ -71,16 +71,18 @@ do
   c.keys("<C-e><C-e>")
   check(c.sent() == "", "scrolling sends nothing")
   -- the same cell shows another picture: the old one stays until the terminal has the new one
-  c.lua([[
+  local now = c.lua([[
     local st = nb.bufs[buf]
     local shown = st.cells.a.rendered.images[1]
     vim.fn.writefile(vim.fn.readfile(shown.path, "b"), shown.path .. "2.png", "b")
     _G.new = vim.tbl_extend("force", shown, { path = shown.path .. "2.png" })
     st.cells.a.rendered.images = { _G.new }
     view.touch(buf, nb.layout(buf)[1])
-  ]])
-  c.lua("vim.cmd.redraw()")
-  check(c.lua("return vim.api.nvim__inspect_cell(1, ...)[2].foreground", c.find("before"), col - 1) == tonumber(id), "the old picture stays at first")
+    view.sync(buf)
+    vim.cmd.redraw()
+    return vim.api.nvim__inspect_cell(1, ...)[2].foreground
+  ]], c.find("before"), col - 1)
+  check(now == tonumber(id), "the old picture stays at first")
   vim.wait(300)
   data = c.sent()
   local new = data:match("a=t,f=100,t=d,i=(%d+)")
