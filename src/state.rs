@@ -228,6 +228,7 @@ impl Doc {
             new.outputs = std::mem::take(&mut old.outputs);
             new.execution_count = old.execution_count;
         }
+        nb.selection = self.nb.selection.take();
         self.queue.retain(|w| nb.cell(&w.cell).is_some());
         for places in self.displays.values_mut() {
             places.retain(|(cell, _)| Some(cell) == running.as_ref());

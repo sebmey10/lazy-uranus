@@ -93,6 +93,21 @@ impl Cell {
         }
     }
 
+    /// What Jupyter had folded: "section" (all below a heading), "source" or "output".
+    pub fn folded(&self) -> Option<&'static str> {
+        let meta = self.extra.get("metadata")?;
+        let jupyter = &meta["jupyter"];
+        match self.kind {
+            CellKind::Markdown => {
+                (meta["jp-MarkdownHeadingCollapsed"] == true).then_some("section")
+            }
+            _ if jupyter["source_hidden"] == true => Some("source"),
+            _ => {
+                (meta["collapsed"] == true || jupyter["outputs_hidden"] == true).then_some("output")
+            }
+        }
+    }
+
     fn from_json(v: Value) -> Result<Self> {
         let Value::Object(mut extra) = v else {
             bail!("it is not an object");
@@ -225,7 +240,12 @@ pub struct Notebook {
     removed: Vec<Cell>,
     /// The empty cell shown for a notebook that has none.
     filler: Option<String>,
+    /// Code that was run without being a cell, with its output. Never saved.
+    pub selection: Option<Cell>,
 }
+
+/// Id of [`Notebook::selection`].
+pub const SELECTION: &str = "selection";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Marker {
@@ -309,6 +329,7 @@ impl Notebook {
             disk: None,
             removed: vec![],
             filler: None,
+            selection: None,
         }
     }
 
@@ -374,6 +395,7 @@ impl Notebook {
             disk: None,
             removed: vec![],
             filler,
+            selection: None,
         })
     }
 
@@ -514,9 +536,14 @@ impl Notebook {
         self.cells
             .iter()
             .chain(self.removed.iter().rev())
+            .chain(&self.selection)
             .find(|c| c.id == id)
     }
+
     pub fn cell_mut(&mut self, id: &str) -> Option<&mut Cell> {
+        if id == SELECTION {
+            return self.selection.as_mut();
+        }
         self.revision += 1;
         self.cells
             .iter_mut()

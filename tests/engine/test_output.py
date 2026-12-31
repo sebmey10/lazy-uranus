@@ -1,9 +1,10 @@
 """Output: a lot of it, late, updated, cleared, and what ends up in the file."""
 
 import json
+import os
 import time
 
-from harness import Engine, Notebook
+from harness import Engine, Notebook, text_of
 
 
 def slowest_answer(e, until):
@@ -105,8 +106,8 @@ def test_help_and_full_output():
         nb = Notebook(e, "len?", "for i in range(100): print(i)", "print('x' * 9_000_000)")
         nb.finish()
         nb.wait_output(0, "Return the number of items")
-        assert nb.call("output_text", cell="cell1")["text"].splitlines()[50] == "50"
-        text = nb.call("output_text", cell="cell2")["text"]
+        assert nb.call("output_text", cell="cell1")["lines"][50][0][0] == "50"
+        text = text_of(nb.call("output_text", cell="cell2"))
         assert len(text) < 5_000_000 and "all of it is in" in text
 
 
@@ -118,3 +119,34 @@ def test_clear():
         saved = nb.saved()["cells"]
         assert saved[0]["outputs"] == [] and saved[0]["execution_count"] is None
         assert saved[1]["outputs"]
+
+
+def test_running_code_that_is_no_cell():
+    with Engine() as e:
+        nb = Notebook(e, "x = 20", "print(x)")
+        nb.finish()
+        before = nb.saved()
+        shown = lambda: [p for p in nb.events("cell") if p["cell"] == "selection"]
+        for code, state, text in [("x + 1", "done", "21"), ("1 / 0", "error", "ZeroDivisionError")]:
+            since = len(e.log)
+            nb.call("execute_code", code=code)
+            nb.run(1)  # goes on after a failure
+            e.wait(lambda: [p for p in nb.events("cell", since) if p["cell"] == "cell1" and p["state"] == "done"])
+            assert shown()[-1]["state"] == state and text in text_of(shown()[-1]["rendered"])
+        assert text_of(nb.call("output_text", cell="selection")).startswith("---")
+        after = nb.saved()
+        assert [c["outputs"] for c in after["cells"]] == [c["outputs"] for c in before["cells"]]
+        # two selections and two cells later: only the cells counted
+        assert after["cells"][1]["execution_count"] == before["cells"][1]["execution_count"] + 2
+
+
+def test_a_moved_notebook_keeps_its_kernel():
+    with Engine() as e:
+        nb = Notebook(e, "x = 5", "print(x)")
+        nb.finish(0)
+        new = nb.path.replace("nb.ipynb", "new.ipynb")
+        os.rename(nb.path, new)
+        nb.call("moved", path=new)
+        assert e.call("open", path=new, reload=True)["nb"] == nb.path
+        nb.finish(1)
+        assert nb.output(1) == "5"

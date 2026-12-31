@@ -496,8 +496,8 @@ pub fn sixel(p: &Value) -> Option<String> {
 }
 
 /// Everything a cell printed, for the full-output viewer (`<leader>jo`): text without
-/// limits, and the original pictures.
-pub fn everything(outputs: &[Value], o: &Opts) -> Value {
+/// limits, whole tracebacks, and the original pictures.
+pub fn everything(outputs: &[Value], o: &Opts) -> Rendered {
     let full = Opts {
         max_lines: 0,
         width: 10_000,
@@ -505,28 +505,68 @@ pub fn everything(outputs: &[Value], o: &Opts) -> Value {
         page: None,
         ..o.clone()
     };
-    let mut lines: Vec<String> = Vec::new();
-    let (mut images, mut files) = (Vec::new(), Vec::new());
+    let mut all = Rendered::default();
     for out in outputs {
         if out["output_type"] == "error" {
             let traceback = out["traceback"].as_array().into_iter().flatten();
             let traceback: Vec<&str> = traceback.filter_map(Value::as_str).collect();
             if !traceback.is_empty() {
-                lines.extend(plain(&traceback.join("\n")).lines().map(String::from));
+                all.lines
+                    .extend(text::ansi_lines(&traceback.join("\n"), OUTPUT));
                 continue;
             }
         }
         if out["name"] == "stderr" {
             // as it came: `render` shortens warnings
-            lines.extend(plain(&data_text(&out["text"])).lines().map(String::from));
+            all.lines
+                .extend(text::ansi_lines(&data_text(&out["text"]), STDERR));
             continue;
         }
         let r = render(std::slice::from_ref(out), &full);
-        lines.extend(r.lines.iter().map(text::line_text));
-        images.extend(r.images);
-        files.extend(r.files);
+        let start = all.lines.len();
+        all.lines.extend(r.lines);
+        all.images.extend(r.images.into_iter().map(|i| Image {
+            line: i.line + start,
+            ..i
+        }));
+        all.files.extend(r.files);
     }
-    json!({"text": lines.join("\n"), "images": images, "files": files})
+    all
+}
+
+impl Rendered {
+    /// Bytes of text.
+    pub fn size(&self) -> usize {
+        self.lines.iter().map(line_size).sum()
+    }
+
+    pub fn text(&self) -> String {
+        let lines: Vec<String> = self.lines.iter().map(text::line_text).collect();
+        lines.join("\n")
+    }
+
+    /// Keep about `keep` bytes at each end, with a note in between. Pictures lose their
+    /// place, so they go too.
+    pub fn drop_middle(&mut self, keep: usize, note: &str) {
+        fn fitting<'a>(lines: impl Iterator<Item = &'a Line>, mut room: usize) -> usize {
+            lines
+                .take_while(|l| {
+                    let fits = line_size(l) <= room;
+                    room = room.saturating_sub(line_size(l));
+                    fits
+                })
+                .count()
+        }
+        let start = fitting(self.lines.iter(), keep);
+        let end = self.lines.len() - fitting(self.lines.iter().rev(), keep);
+        let note = dim(format!("[… {note} …]"));
+        self.lines.splice(start..end.max(start), [note]);
+        self.images.clear();
+    }
+}
+
+fn line_size(line: &Line) -> usize {
+    line.iter().map(|c| c.0.len()).sum::<usize>() + 1
 }
 
 #[cfg(test)]
@@ -664,15 +704,13 @@ mod tests {
         let error = json!({"output_type": "error", "ename": "E", "evalue": "m", "traceback": [
             "E  Traceback (most recent call last)", "Cell In[1], line 1\n----> 1 f()"]});
         let shown = render(&[white.clone(), long.clone()], &o);
-        let all = everything(&[white, long, error], &o);
-        assert_ne!(
-            json!(shown.images[0].path),
-            all["images"][0]["path"],
-            "not recoloured"
-        );
-        let text = all["text"].as_str().unwrap();
+        let mut all = everything(&[white, long, error], &o);
+        assert_ne!(shown.images[0].path, all.images[0].path, "not recoloured");
+        let text = all.text();
         assert_eq!(text.matches("x\n").count(), 50);
         assert!(text.ends_with("----> 1 f()"));
+        all.drop_middle(15, "cut");
+        assert_eq!(all.text(), "[… cut …]\n----> 1 f()");
         std::fs::remove_dir_all(&o.image_dir).unwrap();
     }
 

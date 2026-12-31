@@ -4,7 +4,6 @@ use crate::kernel::picks;
 use crate::kernel::remote::{Server, Target};
 use crate::kernel::spec::{self, KernelSpec};
 use crate::notebook::{self, Marker, Notebook};
-use crate::outputs::drop_middle;
 use crate::recovery::{self, Recovery};
 use crate::render;
 use crate::run;
@@ -71,6 +70,13 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             Ok(json!({ "markers": markers }))
         }
 
+        // another program gave the file a new name; the kernel goes on
+        "moved" => {
+            let path = std::path::absolute(p_str(p, "path")?)?;
+            st.doc(p_str(p, "nb")?)?.nb.path = path;
+            Ok(json!(true))
+        }
+
         // the buffer as it is right now, for the recovery copy only
         "snapshot" => {
             let doc = st.doc(p_str(p, "nb")?)?;
@@ -98,6 +104,11 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             Ok(json!(true))
         }
 
+        "execute_code" => {
+            run::execute_code(app, st, p_str(p, "nb")?, p_str(p, "code")?)?;
+            Ok(json!(true))
+        }
+
         "interrupt" => {
             run::interrupt(app, st, p_str(p, "nb")?)?;
             Ok(json!(true))
@@ -110,6 +121,7 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
                 json!({
                     "name": s.name, "display_name": s.display_name, "language": s.language,
                     "source": s.source, "needs_ipykernel": s.needs_ipykernel,
+                    "path": s.prefix.clone().or_else(|| s.python().map(PathBuf::from)),
                 })
             };
             let specs = spec::discover(&dir);
@@ -131,13 +143,17 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             Ok(json!(true))
         }
 
-        "shutdown" | "close" => {
+        "shutdown" | "disconnect" | "close" => {
             let nb_id = p_str(p, "nb")?;
             if let Some(doc) = st.docs.get_mut(nb_id) {
                 let ending = match req.method.as_str() {
-                    "close" => Ending::Leave,
-                    _ => Ending::Stop,
+                    "shutdown" => Ending::Stop,
+                    _ => Ending::Leave,
                 };
+                if req.method == "disconnect" {
+                    doc.kernel.remote = None;
+                    doc.kernel.spec = None;
+                }
                 stop_kernel(app, doc, nb_id, ending);
                 app.out
                     .event("kernel", json!({ "nb": nb_id, "state": "off" }));
@@ -252,8 +268,12 @@ fn open(st: &mut State, p: &Value) -> Result<Value> {
         })
         .map(|c| cell_payload(doc, &nb_id, &c.id, &st.render))
         .collect();
+    let folds = doc.nb.cells.iter();
+    let folds: serde_json::Map<_, _> = folds
+        .filter_map(|c| Some((c.id.clone(), json!(c.folded()?))))
+        .collect();
     Ok(json!({
-        "nb": nb_id, "lines": lines, "markers": markers,
+        "nb": nb_id, "lines": lines, "markers": markers, "folds": folds,
         "language": language, "filetype": notebook::filetype_for(&language), "comment": doc.comment,
         "cells": cells, "python": python,
         "notice": doc.nb.notice, "recovery": found, "in_use": doc.recovery.other(),
@@ -314,18 +334,15 @@ fn output_text(st: &mut State, p: &Value) -> Result<Value> {
     let opts = st.render.clone();
     let doc = st.doc(p_str(p, "nb")?)?;
     let c = doc.nb.cell(p_str(p, "cell")?).context("no such cell")?;
-    let outputs = doc.widgets.as_text(&c.outputs);
-    let mut all = render::everything(&outputs, &opts);
-    let mut text = all["text"].as_str().unwrap_or("").to_string();
-    if text.len() > MAX {
+    let mut all = render::everything(&doc.widgets.as_text(&c.outputs), &opts);
+    if all.size() > MAX {
         std::fs::create_dir_all(&opts.image_dir)?;
         let file = opts.image_dir.join(format!("output-{}.txt", c.id));
-        std::fs::write(&file, &text)?;
+        std::fs::write(&file, all.text())?;
         let note = format!("the middle is left out; all of it is in {}", file.display());
-        drop_middle(&mut text, MAX / 2, MAX / 2, &note);
+        all.drop_middle(MAX / 2, &note);
     }
-    all["text"] = json!(text);
-    Ok(all)
+    Ok(json!({ "lines": all.lines, "images": all.images, "files": all.files }))
 }
 
 /// Use a kernel on a Jupyter server. Without a name: what there is to choose from.

@@ -1,7 +1,7 @@
 //! Running cells: one at a time, in order, until done, failed, interrupted or cancelled.
 
 use crate::kernel::KernelConn;
-use crate::notebook::{Cell, CellKind};
+use crate::notebook::{Cell, CellKind, SELECTION};
 use crate::start::{Ending, start_kernel, stop_kernel};
 use crate::state::{
     App, Doc, Interrupt, KState, Run, Shared, State, Waiting, cell_payload, kernel_payload,
@@ -36,6 +36,29 @@ pub fn execute(app: &Shared, st: &mut State, nb_id: &str, cells: &[String]) -> a
             cell_event(app, nb_id, id, "queued");
         }
     }
+    run_queue(app, st, nb_id)
+}
+
+/// Run code that isn't a cell: a selection, a line. Its events and output are those of a
+/// cell called "selection".
+pub fn execute_code(app: &Shared, st: &mut State, nb_id: &str, code: &str) -> anyhow::Result<()> {
+    let doc = st.doc(nb_id)?;
+    if doc.running_cell() == Some(SELECTION) || doc.queue.iter().any(|w| w.cell == SELECTION) {
+        anyhow::bail!("the last selection is still running");
+    }
+    let mut cell = Cell::new(CellKind::Code, code.to_string());
+    cell.id = SELECTION.to_string();
+    doc.nb.selection = Some(cell);
+    doc.queue.push_back(Waiting {
+        cell: SELECTION.to_string(),
+        code: code.to_string(),
+    });
+    cell_event(app, nb_id, SELECTION, "queued");
+    run_queue(app, st, nb_id)
+}
+
+fn run_queue(app: &Shared, st: &mut State, nb_id: &str) -> anyhow::Result<()> {
+    let doc = st.doc(nb_id)?;
     match doc.kernel.state {
         KState::Ready => send_next(app, doc, nb_id),
         KState::Starting => {}
@@ -62,10 +85,11 @@ pub fn send_next(app: &App, doc: &mut Doc, nb_id: &str) {
         return;
     };
     while let Some(next) = doc.queue.pop_front() {
-        if !doc.nb.cells.iter().any(|c| c.id == next.cell) {
+        let is_cell = next.cell != SELECTION;
+        if is_cell && !doc.nb.cells.iter().any(|c| c.id == next.cell) {
             continue; // deleted while it waited
         }
-        let Ok(msg_id) = conn.execute(&next.code) else {
+        let Ok(msg_id) = conn.execute(&next.code, is_cell) else {
             // the kernel just died; the event that says so cleans up
             doc.queue.push_front(next);
             return;
@@ -123,8 +147,12 @@ pub fn finish(app: &App, st: &mut State, nb_id: &str, state: &'static str) {
     send_next(app, doc, nb_id);
 }
 
-/// Jupyter's tag for a cell that shows an error on purpose.
+/// Does the rest go on when this fails? Jupyter has a tag for a cell that shows an error on
+/// purpose, and a selection is only a look at something.
 fn may_fail(doc: &Doc, cell: &str) -> bool {
+    if cell == SELECTION {
+        return true;
+    }
     let tags = doc
         .nb
         .cell(cell)
