@@ -1,10 +1,11 @@
 //! Messages from kernels: outputs, execution state, questions to the user.
 
-use crate::kernel::{Channel, KernelEvent, KernelEventKind, Message};
+use crate::kernel::{Channel, KernelConn, KernelEvent, KernelEventKind, Message};
 use crate::outputs;
 use crate::run::{cancel_all, finish};
 use crate::state::{App, Doc, KState, State, cell_payload, kernel_payload};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub fn handle_kernel_event(app: &App, st: &mut State, ev: KernelEvent) {
@@ -20,10 +21,10 @@ pub fn handle_kernel_event(app: &App, st: &mut State, ev: KernelEvent) {
         KernelEventKind::Notice(text) => app.out.log("warn", text),
         KernelEventKind::Msg(Channel::IoPub, m) => iopub(app, st, nb_id, &m),
         KernelEventKind::Msg(Channel::Shell, m) => {
-            if m.msg_type() == "execute_reply" {
-                execute_reply(app, st, nb_id, &m);
-            } else if let Some(waiting) = doc.kernel.replies.remove(m.parent_id()) {
+            if let Some(waiting) = doc.kernel.replies.remove(m.parent_id()) {
                 let _ = waiting.send(m.content);
+            } else if m.msg_type() == "execute_reply" {
+                execute_reply(app, st, nb_id, &m);
             }
         }
         KernelEventKind::Msg(Channel::Stdin, m) => {
@@ -87,11 +88,28 @@ fn clear_if_asked(doc: &mut Doc, msg_id: &str) {
     }
 }
 
+/// The execution a message belongs to. A thread that a cell left running prints under
+/// whatever the kernel was asked last, also when that was a completion or a question about
+/// variables: its output goes to the cell that ran last.
+fn run_of(doc: &Doc, m: &Message) -> String {
+    let id = m.parent_id();
+    let is_output = matches!(
+        m.msg_type(),
+        "stream" | "display_data" | "execute_result" | "error"
+    );
+    let ours = |conn: &Arc<KernelConn>| conn.asked(&m.parent_header);
+    if is_output && !doc.runs.contains_key(id) && doc.kernel.conn.as_ref().is_some_and(ours) {
+        let last = doc.runs.iter().max_by_key(|(_, run)| run.started);
+        return last.map(|(id, _)| id.clone()).unwrap_or_default();
+    }
+    id.to_string()
+}
+
 fn iopub(app: &App, st: &mut State, nb_id: &str, m: &Message) {
     let Some(doc) = st.docs.get_mut(nb_id) else {
         return;
     };
-    let msg_id = m.parent_id();
+    let msg_id = &run_of(doc, m);
     match m.msg_type() {
         "update_display_data" => {
             update_display(doc, m);

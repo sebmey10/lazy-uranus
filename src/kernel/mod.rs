@@ -125,6 +125,11 @@ impl KernelConn {
         Ok(id)
     }
 
+    /// Is this the header of a request from here, not from another program on this kernel?
+    pub fn asked(&self, header: &Value) -> bool {
+        header["session"] == self.session.as_str()
+    }
+
     /// Run code. The caller sends one cell at a time and decides what an error stops, so
     /// the kernel must not drop requests by itself.
     pub fn execute(&self, code: &str) -> Result<String> {
@@ -134,6 +139,21 @@ impl KernelConn {
             json!({
                 "code": code, "silent": false, "store_history": true,
                 "user_expressions": {}, "allow_stdin": true, "stop_on_error": false,
+            }),
+            None,
+        )
+    }
+
+    /// The value of an expression, without a trace: no output, no history, no `In[n]`. The
+    /// reply's `user_expressions.answer` has it.
+    pub fn evaluate(&self, expression: &str) -> Result<String> {
+        self.send(
+            Channel::Shell,
+            "execute_request",
+            json!({
+                "code": "", "silent": true, "store_history": false,
+                "user_expressions": { "answer": expression },
+                "allow_stdin": false, "stop_on_error": false,
             }),
             None,
         )
