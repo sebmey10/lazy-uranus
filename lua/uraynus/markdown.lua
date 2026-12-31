@@ -396,7 +396,10 @@ local function maths_block(lines, first, last, ctx)
   if not shown or #shown == 0 then
     return
   end
-  replace(lines, first, last, function()
+  replace(lines, first, last, function(width)
+    if #shown == 1 then
+      return M.wrap({ { "  " .. shown[1], "UraynusMdMath" } }, width)
+    end
     return vim.tbl_map(function(row)
       return { { "  " .. row, "UraynusMdMath" } }
     end, shown)
