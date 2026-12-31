@@ -292,8 +292,9 @@ end
 ---@param wanted integer rows
 ---@return vim.api.keyset.win_config
 local function place_for(float, parent, wanted)
-  local first = vim.fn.screenpos(parent, float.from + 1, 1).row
-  local last = vim.fn.screenpos(parent, float.to + 1, 1).row
+  local count = api.nvim_buf_line_count(float.notebook) -- lines can be deleted while it runs
+  local first = vim.fn.screenpos(parent, math.min(float.from + 1, count), 1).row
+  local last = vim.fn.screenpos(parent, math.min(float.to + 1, count), 1).row
   local above, below = first - 3, vim.o.lines - vim.o.cmdheight - 1 - last - 2
   local up = first > 0 and wanted > below and above > below
   return {

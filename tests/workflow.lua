@@ -41,7 +41,6 @@ do
   c.settle()
   check(c.find("no output") ~= nil, "and says that it is done")
   c.keys("j jl")
-  selection(c, "queued")
   selection(c)
   c.settle()
   if not check(c.find("│ 21") ~= nil, "its value is shown in a small window") then

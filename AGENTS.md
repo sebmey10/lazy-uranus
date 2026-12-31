@@ -96,6 +96,7 @@ cargo build --release
 tests/run.sh                                            # everything else, ~3 minutes
 nvim --headless -u NONE -c "luafile tests/e2e.lua"      # one suite
 python tests/engine/run.py lifecycle.test_interrupt     # some engine tests
+LU_RUNS=50 tests/run.sh tests/roundtrip.lua             # random work, for longer
 ```
 
 They need Python with the packages that `.github/workflows/ci.yml` installs; parts whose

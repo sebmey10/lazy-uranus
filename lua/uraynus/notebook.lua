@@ -19,6 +19,7 @@ local M = {}
 ---@field started? number
 ---@field elapsed? number seconds
 ---@field ran? string source the output belongs to
+---@field runs? string source it was told to run last: `ran`, once it is its turn
 ---@field folded? boolean output hidden
 ---@field earlier? boolean the kernel that made the output is gone
 ---@field stopping? boolean the interrupt is on its way
@@ -140,7 +141,8 @@ function M.reattach(buf)
       end
     end
     for id, cs in pairs(st.cells) do
-      if live[id] and cs.rendered and cs.count ~= (known[id] or {}).count then
+      local copy = known[id] or {}
+      if live[id] and cs.rendered and not (cs.count == copy.count and vim.deep_equal(cs.rendered, copy.rendered)) then
         lost = lost + 1
       elseif not live[id] and not known[id] then
         st.cells[id] = nil -- undo brings the cell back, but not its output
@@ -164,7 +166,6 @@ end
 ---@return any result, string? err
 function M.call(buf, method, params)
   local st = M.bufs[buf]
-  params = vim.tbl_extend("force", params or {}, { nb = st.nb })
   for attempt = 1, 2 do
     if st.detached then
       local ok, err = M.reattach(buf)
@@ -172,6 +173,8 @@ function M.call(buf, method, params)
         return nil, err
       end
     end
+    -- another engine may have another name for it
+    params = vim.tbl_extend("force", params or {}, { nb = st.nb })
     local res, err = rpc.request_sync(method, params)
     if attempt == 2 or not is_lost(err) then
       return res, err
@@ -185,6 +188,7 @@ end
 ---@param failed? fun(err: string)
 function M.send(buf, method, params, done, failed)
   local st = M.bufs[buf]
+  local again = not st.detached
   if st.detached then
     local ok, err = M.reattach(buf)
     if not ok then
@@ -194,7 +198,10 @@ function M.send(buf, method, params, done, failed)
   params = vim.tbl_extend("force", params or {}, { nb = st.nb })
   rpc.request(method, params, function(err, res)
     vim.schedule(function()
-      if err and failed then
+      if again and is_lost(err) and M.bufs[buf] == st then
+        st.detached = true -- the engine died just before
+        M.send(buf, method, params, done, failed)
+      elseif err and failed then
         failed(err)
       elseif err then
         ui.notify(err, "ERROR")
@@ -246,7 +253,8 @@ local function stamp(path)
 end
 
 --- Put the text and outputs of an opened notebook in its buffer.
-local function fill(buf, res)
+---@param old? uraynus.Buf what was known before it was loaded again
+local function fill(buf, res, old)
   local st = M.bufs[buf]
   local lines = res.lines
   if #lines == 0 or lines[#lines]:find("^%s*" .. vim.pesc(st.comment) .. "%s*%%%%") then
@@ -274,10 +282,17 @@ local function fill(buf, res)
       cs.ran = c.text -- saved outputs are taken to match the saved code
     end
   end
+  for id, before in pairs(old and old.cells or {}) do
+    local cs = st.cells[id]
+    if cs and (cs.state == "running" or cs.state == "queued") then
+      cs.runs, cs.ran, cs.started = before.runs, before.ran, before.started -- the code and the clock it runs with
+    end
+  end
 end
 
 --- The file of an open notebook got another name (a file explorer, `git mv`), and this is
 --- it: the kernel goes on with it.
+---@return uraynus.Buf? moved
 local function follow_move(path)
   local now = stamp(path)
   for _, st in pairs(M.bufs) do
@@ -285,7 +300,7 @@ local function follow_move(path)
       rpc.request_sync("moved", { nb = st.nb, path = path })
       -- a buffer with the old name that stays open is another notebook from now on
       st.nb, st.detached = st.nb .. " (moved away)", true
-      return
+      return st
     end
   end
 end
@@ -300,8 +315,12 @@ function M.read(buf, path, recover)
   require("uraynus.prose").set_options(buf, "code")
   -- LazyVim loads nvim-lspconfig on BufReadPre; a BufReadCmd suppresses it
   fire("BufReadPre", buf)
-  follow_move(path)
-  local res, err = rpc.request_sync("open", { path = path, reload = true, recover = recover }, 30000)
+  local moved = follow_move(path)
+  local params = { path = path, reload = true, recover = recover }
+  local res, err = rpc.request_sync("open", params, 30000)
+  if is_lost(err) then -- it died a moment ago: that says nothing about the file
+    res, err = rpc.request_sync("open", params, 30000)
+  end
   if not res then
     M.detach(buf)
     return recovery.open_raw(buf, path, err)
@@ -318,7 +337,7 @@ function M.read(buf, path, recover)
     folds = res.folds,
   }
   cells.init(M.bufs[buf]) -- language servers ask for the cells while the text is put in
-  fill(buf, res)
+  fill(buf, res, old or moved)
   if old and old.nb ~= res.nb and not M.by_path(old.nb) then
     rpc.request("close", { nb = old.nb }) -- `:file other.ipynb | edit`
   end
@@ -354,7 +373,7 @@ function M.read(buf, path, recover)
   end)
 end
 
---- Does the file hold the buffer's text? `:noautocmd write` goes past us and puts it there.
+--- Does the file hold the buffer's text?
 local function holds_text(buf, path)
   local f = io.open(path, "rb")
   local text = f and f:read("*a")
@@ -365,18 +384,27 @@ local function holds_text(buf, path)
   return text == table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
 end
 
+--- A write that went past us left the buffer's text in the file: `:noautocmd write`, or
+--- `autocmd InsertLeave * write` without `++nested`. Put the notebook back.
+---@return boolean mended
+function M.mend(buf)
+  local st = M.bufs[buf]
+  local path = api.nvim_buf_get_name(buf)
+  return st.disk ~= nil and stamp(path) ~= st.disk and holds_text(buf, path) and M.save(buf, path, true)
+end
+
 --- Load the notebook again when another program changed the file (git checkout, Jupyter in
 --- a browser, …).
 function M.check_disk(buf)
   local st = M.bufs[buf]
   local path = api.nvim_buf_get_name(buf)
   local now = stamp(path)
-  if not st.disk or not now or now == st.disk then
+  if not st.disk or not now or now == st.disk or M.mend(buf) then
     return
   end
   st.disk = now
-  if holds_text(buf, path) and M.save(buf, path, true) then
-    return
+  if not st.detached and M.call(buf, "changed_on_disk") == false then
+    return -- only its date is new: nothing to load, and undo stays
   end
   local name = vim.fn.fnamemodify(path, ":~:.")
   if vim.bo[buf].modified then
@@ -396,10 +424,11 @@ end
 --- Format the code first. That doesn't change what it does: outputs stay up to date.
 local function format(buf)
   local st = M.bufs[buf]
-  local fresh = {}
+  local fresh, waiting = {}, {}
   for _, c in ipairs(cells.layout(buf)) do
-    local cs = c.id and st.cells[c.id]
-    fresh[c.id or c] = cs and cs.ran and not cells.is_stale(c, cs)
+    local cs = c.id and st.cells[c.id] or {}
+    fresh[c.id or c] = cs.ran and not cells.is_stale(c, cs)
+    waiting[c.id or c] = cs.runs == c.text
   end
   require("uraynus.lsp").format_on_save(buf)
   cells.settle(buf)
@@ -407,12 +436,21 @@ local function format(buf)
     if c.id and fresh[c.id] then
       st.cells[c.id].ran = c.text
     end
+    if c.id and waiting[c.id] then
+      st.cells[c.id].runs = c.text
+    end
   end
 end
 
 ---@return boolean ok
 function M.save(buf, path, force)
   local own = is_own(buf, path)
+  local st = M.bufs[buf]
+  if own and st.detached and not force and stamp(path) and stamp(path) ~= st.disk then
+    -- a new engine would take the file as it finds it for the one that was loaded
+    ui.notify("Not saved: the file was changed on disk by another program (:w! writes yours over it, :e! loads the other one)", "ERROR")
+    return false
+  end
   path = known_path(buf, path)
   local res, err = M.sync(buf, "save", { path = path, force = force, rename = own })
   if not res then
@@ -420,7 +458,8 @@ function M.save(buf, path, force)
     return false
   end
   if own then
-    vim.bo[buf].modified = false
+    -- what a cell is going to print isn't saved yet; and so :wq doesn't end a long run
+    vim.bo[buf].modified = require("uraynus.kernel").is_waiting(st)
     M.bufs[buf].disk, M.bufs[buf].path = stamp(path), path
   end
   return true
@@ -434,7 +473,8 @@ function M.write(buf, path)
   end
   view.sync(buf)
   fire("BufWritePost", buf) -- for linters, gitsigns, …: a BufWriteCmd skips it
-  api.nvim_echo({ { ('"%s" written'):format(vim.fn.fnamemodify(path, ":~:.")) } }, false, {})
+  local running = vim.bo[buf].modified and " (a cell is still running: :q! would stop it)" or ""
+  api.nvim_echo({ { ('"%s" written%s'):format(vim.fn.fnamemodify(path, ":~:."), running) } }, false, {})
 end
 
 -- ───────────────────────────── the buffer ─────────────────────────────
@@ -481,6 +521,14 @@ function M.attach(buf)
         complete_first(buf)
       end
       require("uraynus.sections").sync(buf)
+    end)
+    -- when autosaves happen
+    on({ "InsertLeave", "TextChanged", "BufLeave", "FocusLost" }, function()
+      vim.schedule(function()
+        if M.bufs[buf] and api.nvim_buf_is_loaded(buf) then
+          M.mend(buf)
+        end
+      end)
     end)
     on({ "CursorMoved", "CursorMovedI" }, function()
       view.cursor_moved(api.nvim_get_current_win())

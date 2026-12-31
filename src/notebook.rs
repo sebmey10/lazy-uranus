@@ -486,6 +486,16 @@ impl Notebook {
         Ok(())
     }
 
+    /// Does the file hold something else than what we last read or wrote? (A `touch`, or
+    /// `git checkout` there and back, doesn't count.)
+    pub fn changed_on_disk(&self) -> bool {
+        let meta = std::fs::metadata(&self.path);
+        match (&self.disk, meta) {
+            (Some(stamp), Ok(meta)) => stamp.differs(&self.path, &meta),
+            _ => true,
+        }
+    }
+
     /// Write the cells as a script in the percent format.
     pub fn export(&self, path: &Path, comment: &str, force: bool) -> Result<()> {
         if !force {

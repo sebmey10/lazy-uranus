@@ -20,6 +20,9 @@ use zeromq::{DealerSocket, SocketOptions, SubSocket, ZmqMessage};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long to wait for an answer before connecting afresh.
+const PATIENCE: Duration = Duration::from_secs(5);
+
 pub struct Local {
     signer: Signer,
     shell: mpsc::UnboundedSender<ZmqMessage>,
@@ -174,6 +177,13 @@ impl Tail {
         self.0.lock().unwrap().clear();
     }
 
+    /// Wait until it says that another program was faster to take one of its ports.
+    async fn port_is_taken(&self) {
+        while !port_is_taken(&String::from_utf8_lossy(&self.0.lock().unwrap())) {
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     fn text(&self) -> String {
         let kept = self.0.lock().unwrap();
         let text = String::from_utf8_lossy(&kept);
@@ -222,9 +232,9 @@ fn free_ports<const N: usize>() -> Result<[u16; N]> {
     Ok(ports)
 }
 
-async fn connect_dealer(port: u16, session: &str) -> Result<DealerSocket> {
+async fn connect_dealer(port: u16, identity: &str) -> Result<DealerSocket> {
     let mut opts = SocketOptions::default();
-    let identity = zeromq::util::PeerIdentity::try_from(session.as_bytes().to_vec())
+    let identity = zeromq::util::PeerIdentity::try_from(identity.as_bytes().to_vec())
         .map_err(|e| anyhow!("{e}"))?;
     opts.peer_identity(identity);
     let mut socket = DealerSocket::with_options(opts);
@@ -320,10 +330,13 @@ async fn try_launch(
     }
 
     let signer = Signer::new(&key);
-    let connect = async {
-        let shell = connect_dealer(shell_port, session).await?;
-        let stdin = connect_dealer(stdin_port, session).await?;
-        let control = connect_dealer(control_port, session).await?;
+    let connect = async |attempt: usize| {
+        // The kernel finds our stdin by the name of our shell, and ignores a second one of the
+        // same name.
+        let identity = format!("{session}-{attempt}");
+        let shell = connect_dealer(shell_port, &identity).await?;
+        let stdin = connect_dealer(stdin_port, &identity).await?;
+        let control = connect_dealer(control_port, &identity).await?;
         let mut iopub = SubSocket::new();
         iopub
             .connect(&format!("tcp://127.0.0.1:{iopub_port}"))
@@ -334,14 +347,29 @@ async fn try_launch(
         let info = handshake(&signer, session, &shell_tx, &mut shell_rx, &mut iopub).await?;
         Ok::<_, anyhow::Error>((shell_tx, shell_rx, stdin, control, iopub, info))
     };
+    // Until the kernel is there, one of its ports can belong to another program for a moment
+    // (a second engine that looks for free ports). Then nobody ever answers: connect afresh.
+    let connected = async {
+        for attempt in 0.. {
+            match timeout(PATIENCE, connect(attempt)).await {
+                Ok(Ok(link)) => return Some(link),
+                Ok(Err(_)) => sleep(Duration::from_millis(100)).await,
+                Err(_) => {}
+            }
+        }
+        None
+    };
     let (shell_tx, shell_rx, stdin, control, iopub, info) = tokio::select! {
-        ready = timeout(STARTUP_TIMEOUT, connect) => ready
-            .map_err(|_| anyhow!(tail.explain("it did not answer in time")))?
-            .map_err(|e| anyhow!(tail.explain(&format!("{e:#}"))))?,
+        ready = timeout(STARTUP_TIMEOUT, connected) => ready
+            .ok()
+            .flatten()
+            .with_context(|| tail.explain("it did not answer in time"))?,
         status = child.wait() => {
             sleep(Duration::from_millis(100)).await; // for the last of its stderr
             bail!(tail.explain(&format!("it {}", describe_exit(status))));
         }
+        // it wants to exit then, but can hang on the way out
+        () = tail.port_is_taken() => bail!(tail.explain("one of its ports is taken")),
     };
     drop(file);
     tail.forget(); // warnings about its start don't explain a death later on

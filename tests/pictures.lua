@@ -84,6 +84,7 @@ do
     vim.fn.writefile(vim.fn.readfile(shown.path, "b"), shown.path .. "2.png", "b")
     _G.new = vim.tbl_extend("force", shown, { path = shown.path .. "2.png" })
     st.cells.a.rendered.images = { _G.new }
+    -- and all of this before anything else happens
     view.touch(buf, nb.layout(buf)[1])
     view.sync(buf)
     vim.cmd.redraw()

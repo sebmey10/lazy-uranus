@@ -45,6 +45,7 @@ local M = {}
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
 ---@field room table<uraynus.Cell, integer> virtual lines a running cell had before
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
+---@field fold_end table<uraynus.Cell, integer> how far that fold reaches, from the cell's last line
 ---@field visual boolean text is being selected
 ---@field pictures table<uraynus.Cell, table<any, uraynus.Picture>> the pictures in its virtual lines
 ---@field spots table<uraynus.Cell, string> where in those lines they are
@@ -454,7 +455,7 @@ function View:update(c)
       folded, last = self:fold(c)
     end)
   end
-  self.folded[c] = folded
+  self.folded[c], self.fold_end[c] = folded, last and last - c.last
   local row, above = self:separator(c) or c.last, false
   if folded and last >= row and last + 1 < api.nvim_buf_line_count(self.buf) then
     row, above = last + 1, true -- lines in a closed fold can't have virtual lines
@@ -667,15 +668,25 @@ function View:catch_up(layout, first, last, deadline)
   return true
 end
 
---- Were folds opened or closed over the end of a cell? For the current window.
+--- Were folds opened or closed over the end of a cell? Then its lines have another place.
+--- For the current window.
 ---@param top integer first row on screen
 ---@return boolean
 function View:check_folds(top)
   local changed = false
-  for c in self:cells_on_screen(top) do
-    if self:fold(c) ~= self.folded[c] then
+  local function check(c)
+    local folded, last = self:fold(c)
+    if folded ~= self.folded[c] or folded and last - c.last ~= self.fold_end[c] then
       self.drawn[c] = nil
       changed = true
+    end
+  end
+  for c in self:cells_on_screen(top) do
+    check(c)
+  end
+  for c, folded in pairs(self.folded) do
+    if folded == "end" and not c.gone then
+      check(c) -- its lines are below the fold, perhaps far below the cell
     end
   end
   return changed
@@ -706,6 +717,7 @@ function View:sync()
           api.nvim_buf_del_extmark(self.buf, self.ns, self.titles[c])
           self.titles[c] = nil
         end
+        self.folded[c], self.fold_end[c] = nil, nil
         self.parts[c], self.drawn[c], self.shown[c], self.pictures[c], self.spots[c] = nil, nil, nil, nil, nil
       end
     end
@@ -912,6 +924,7 @@ function M.attach(win)
     parts = {},
     room = {},
     folded = {},
+    fold_end = {},
     pictures = {},
     spots = {},
     titles = {},
@@ -956,6 +969,7 @@ function M.reset(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
     v.marks, v.titles, v.placed, v.drawn, v.parts, v.room, v.pictures = {}, {}, {}, {}, {}, {}, {}
+    v.folded, v.fold_end = {}, {}
     v.cell, v.row = nil, nil
     v:sync()
   end

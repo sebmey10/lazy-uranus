@@ -7,6 +7,7 @@ local ui = require("uraynus.ui")
 
 local M = {}
 
+local api = vim.api
 local NOT_RUNNING = "the notebook engine is not running"
 
 local proc = nil ---@type vim.SystemObj?
@@ -54,7 +55,9 @@ local function deliver(msg)
   last = last + 1
   inbox[last] = msg
   if first == last then
-    vim.schedule(handle_inbox)
+    vim.schedule(function()
+      handle_inbox()
+    end)
   end
 end
 
@@ -135,6 +138,7 @@ function M.start()
     end)
   end)
   if not ok then
+    err = tostring(err):gsub("^.-%.lua:%d+: ", "") -- where in Neovim it was noticed
     ui.notify(("Could not start the notebook engine (%s): %s"):format(bin, err), "ERROR")
     return false
   end
@@ -217,9 +221,16 @@ function M.request_sync(method, params, timeout)
   local id = M.request(method, params, function(e, r)
     err, result = e, r
   end)
-  if id and not vim.wait(timeout or 10000, function()
+  local function answered()
     return arrived[id]
-  end, 1, true) then
+  end
+  if id and not vim.wait(1000, answered, 1, true) then
+    api.nvim_echo({ { "Waiting for the notebook engine…  <C-c> stops waiting" } }, false, {})
+    vim.cmd.redraw()
+    vim.wait((timeout or 10000) - 1000, answered, 1, true)
+    api.nvim_echo({ { "" } }, false, {})
+  end
+  if id and not answered() then
     callbacks[id] = nil
     return nil, "the notebook engine does not answer"
   end

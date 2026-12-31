@@ -69,7 +69,7 @@ local function show_output(buf, id, cs, rendered)
   if empty and cs.rendered and cs.state == "running" then
     cs.next = rendered
     vim.defer_fn(function()
-      if cs.next == rendered then
+      if cs.next == rendered and notebook().bufs[buf] then
         cs.rendered, cs.next = rendered, nil
         view.touch(buf, cells.by_id(buf, id))
       end
@@ -89,6 +89,11 @@ rpc.handlers.cell = function(p)
   local before = cs.state
   local finished = p.state == "done" or p.state == "error"
   local notify = require("uraynus.notify")
+  if (p.state == "running" or finished) and not cs.started then
+    cs.ran, cs.runs = cs.runs or cs.ran, nil -- from here on the output is that of this text
+  elseif p.state == "aborted" or p.state == "idle" then
+    cs.runs = nil
+  end
   if p.state == "queued" then
     cs.started, cs.elapsed = nil, nil
   elseif p.state == "running" and not cs.started then

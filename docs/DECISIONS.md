@@ -255,3 +255,13 @@ date, decision, why, what it rules out.
     folds and the look of text cells are kept per cell and line. Folds are only worked out as a
     whole when cells or headings come or go. In a large notebook a letter costs about 1 ms of
     ours; Treesitter and language servers take as long as in any large Python file.
+75. **While a cell runs the notebook stays modified, also after `:w`** (2026-12-31, extends 47).
+    So `:wq`, `:wqa`, `ZZ` and LazyVim's "save and quit" save, and then stay and say why,
+    instead of ending a training run without a word. `:q!` ends it.
+76. **`breakpoint()` stops.** ipykernel loads debugpy, whose hook does nothing without a
+    debugger attached. A silent question after the start puts Python's own hook back; pdb then
+    asks with `input()`, and what it says is shown while one types.
+77. **A write that went past us is put right at once** (2026-12-31, extends 39). `autocmd
+    InsertLeave * write` without `++nested` runs no other autocommand, so Neovim itself puts the
+    buffer's text in the .ipynb, and the outputs are gone from it. Nothing can stop that write;
+    on the events autosaves use we look whether the file holds the buffer's text, and save again.

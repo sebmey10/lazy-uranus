@@ -45,10 +45,10 @@ local function execute(buf, first, last)
   local ids = {}
   for i = math.max(first, 1), math.min(last, #layout) do
     local c = layout[i]
-    if c.id and c.kind == "code" then
+    if c.id and c.kind == "code" and c.text ~= "" then
       local cs = st.cells[c.id] or {}
       st.cells[c.id] = cs
-      cs.ran = c.text
+      cs.runs = c.text
       cs.follow = first == last
       ids[#ids + 1] = c.id
     end

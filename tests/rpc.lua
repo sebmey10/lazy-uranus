@@ -115,8 +115,8 @@ check(engine.pid() ~= old, "in a new process")
 -- an engine that hangs
 engine.freeze(engine.pid())
 start = vim.uv.hrtime()
-res, err = rpc.request_sync("sync", { nb = id }, 300)
-check(res == nil and err:find("does not answer") ~= nil and (vim.uv.hrtime() - start) / 1e6 < 1000, "a hanging engine doesn't hang Neovim")
+res, err = rpc.request_sync("sync", { nb = id }, 1300)
+check(res == nil and err:find("does not answer") ~= nil and (vim.uv.hrtime() - start) / 1e6 < 2000, "a hanging engine doesn't hang Neovim")
 engine.thaw(engine.pid())
 check(rpc.request_sync("hello", {}) ~= nil, "and it can come back")
 

@@ -46,6 +46,7 @@ vim.api.nvim_create_autocmd("BufReadCmd", {
 vim.api.nvim_create_autocmd("BufWriteCmd", {
   group = group,
   pattern = "*.ipynb",
+  nested = true, -- an autosave can come while a formatter works, and must end up here as well
   callback = function(ev)
     if is_url(ev.match) then
       return

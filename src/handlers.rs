@@ -74,6 +74,11 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             Ok(json!({ "markers": markers }))
         }
 
+        "changed_on_disk" => {
+            let doc = st.doc(p_str(p, "nb")?)?;
+            Ok(json!(doc.nb.changed_on_disk()))
+        }
+
         // another program gave the file a new name; the kernel goes on
         "moved" => {
             let path = std::path::absolute(p_str(p, "path")?)?;
@@ -273,12 +278,15 @@ fn open(st: &mut State, p: &Value) -> Result<Value> {
                 .and_then(|s| s.python())
         }
     };
+    let is_busy = |id: &str| matches!(doc.cell_state(id), "running" | "queued");
+    let selection = doc.nb.selection.iter().filter(|c| is_busy(&c.id));
     let cells: Vec<Value> = doc
         .nb
         .known_cells()
         .filter(|c| {
             !c.outputs.is_empty() || c.execution_count.is_some() || doc.cell_state(&c.id) != "idle"
         })
+        .chain(selection)
         .map(|c| cell_payload(doc, &nb_id, &c.id, &st.render))
         .collect();
     let folds = doc.nb.cells.iter();

@@ -26,7 +26,7 @@ impl Stamp {
     }
 
     /// Does the file hold something else now? (A `touch` doesn't count.)
-    fn differs(&self, path: &Path, meta: &Metadata) -> bool {
+    pub fn differs(&self, path: &Path, meta: &Metadata) -> bool {
         if meta.len() == self.len && meta.modified().ok() == self.modified {
             return false;
         }

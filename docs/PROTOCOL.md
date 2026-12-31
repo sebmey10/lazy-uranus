@@ -34,6 +34,7 @@ and `picture` and `for_terminal`, which take a moment.
 | `set_kernel` | `nb`, `name` | `true`; remembered for this notebook on this machine |
 | `connect` | `nb`, `url`, `name?` | see "Remote kernels" |
 | `shutdown` / `disconnect` / `close` | `nb` | `true`. `disconnect` leaves a remote kernel running and goes back to local ones; `close` does too, and forgets the notebook |
+| `changed_on_disk` | `nb` | does the file hold something else than when it was last read or written? |
 | `moved` | `nb`, `path` | `true`: the file has another name now, the kernel stays |
 | `clear` | `nb`, `cells?` | `{cells: [id]}` |
 | `input_reply` | `nb`, `value` | `true` (answer to `input()`; ignored when nothing asks any more) |
@@ -72,7 +73,7 @@ What isn't given stays as it was.
   `"source"` or `"output"`.
 - `cells` holds the cells that have something to show, as in `cell` events; `state` is
   `idle`, `running` or `queued`. With `lines`, also those of the file that aren't in the
-  buffer: undo can bring them back.
+  buffer: undo can bring them back. `selection` is one of them while it runs or waits.
 - `python` is the interpreter that running a cell would use, or null.
 
 ## Events (engine → Neovim)

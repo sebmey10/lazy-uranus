@@ -108,6 +108,25 @@ check(on_disk(c.path):find("^mine = 1\n2 → out") ~= nil, "it can be edited and
 check(c.errors() == "", "no errors " .. c.errors())
 c.stop()
 
+-- only the date is new: nothing is loaded, and undo stays
+c = open()
+c.type("mine = 1")
+c.ex("w")
+vim.uv.fs_utime(c.path, os.time() + 5, os.time() + 5)
+c.ex("doautocmd FocusGained")
+c.keys("u")
+check(c.lua("return vim.fn.getline(2)") == "a = 1", "a touched file keeps the undo history")
+c.keys("<C-r>")
+-- changed for real, while there is no engine that knows
+vim.uv.kill(c.engine(), "sigkill")
+vim.wait(5000, function() return c.lua("return nb.bufs[buf].detached == true") end)
+vim.fn.writefile({ (text(c.path):gsub("mine = 1", "theirs = 1")) }, c.path)
+c.ex("w")
+check(on_disk(c.path):find("^theirs = 1") ~= nil, "after a crash of the engine, too, :w doesn't write over the changes of others")
+c.ex("w!")
+check(on_disk(c.path):find("^mine = 1") ~= nil, ":w! does")
+c.stop()
+
 -- a save that fails keeps the buffer, whatever command it came from
 for _, command in ipairs({ "wq", "x", "wqa", "xa", "wa | qa" }) do
   c = open()

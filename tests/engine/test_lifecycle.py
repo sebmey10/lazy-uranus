@@ -1,7 +1,11 @@
 """Kernels starting, stopping, failing, and what happens to the cells meanwhile."""
 
+import json
 import os
+import sys
+import tempfile
 import time
+from pathlib import Path
 
 from harness import SLEEPER, WINDOWS, Engine, Notebook, wait_dead
 
@@ -154,6 +158,19 @@ def test_interrupt_during_input():
         nb.call("input_reply", value="you")
         nb.wait_state(2, "done")
         assert nb.output(2) == "hi you"
+
+
+def test_breakpoint_asks():
+    with Engine() as e:
+        nb = Notebook(e, "a = 41\nbreakpoint()\nprint('on')", "print(sorted(n for n in globals() if 'sys' in n))")
+        nb.run(0)
+        for n, command in enumerate(("p a + 1", "c")):
+            e.wait(lambda: len(nb.events("input_request")) > n)
+            nb.call("input_reply", value=command)
+        nb.wait_state(0, "done")
+        assert "\n42\n" in nb.output(0) and nb.output(0).endswith("on"), nb.output(0)
+        nb.finish(1)
+        assert nb.output(1) == "[]"
 
 
 def test_interrupt_during_startup():
@@ -345,6 +362,28 @@ def test_a_port_taken_by_another_program():
             nb.run()
         for nb in nbs:
             nb.wait_output(0, "up", timeout=60)
+
+
+def test_a_kernel_that_lost_its_port_and_hangs():
+    """ipykernel says that the address is in use, and then doesn't always manage to exit."""
+    folder = Path(tempfile.mkdtemp(prefix="uraynus-test-"))
+    script = f"""if True:
+        import pathlib, runpy, sys, time
+        tried = pathlib.Path({str(folder / "tried")!r})
+        if not tried.exists():
+            tried.touch()
+            print("Address already in use", file=sys.stderr, flush=True)
+            time.sleep(100)
+        sys.argv[1:] = ["-f", sys.argv[1]]
+        runpy.run_module("ipykernel_launcher", run_name="__main__")"""
+    (folder / "kernels/slow").mkdir(parents=True)
+    spec = {"argv": [sys.executable, "-c", script, "{connection_file}"], "display_name": "Slow", "language": "python"}
+    (folder / "kernels/slow/kernel.json").write_text(json.dumps(spec))
+    with Engine({"JUPYTER_PATH": str(folder)}) as e:
+        nb = Notebook(e, "print('up')")
+        nb.call("set_kernel", name="slow")
+        nb.finish(timeout=15)
+        assert nb.output(0) == "up"
 
 
 def test_unusual_bytes_from_the_editor():
