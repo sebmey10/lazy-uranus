@@ -42,6 +42,7 @@ local M = {}
 ---@field titles table<uraynus.Cell, integer> extmark that hides the text under a long title
 ---@field shown table<uraynus.Cell, table> the extmark with its virtual lines, as it was set
 ---@field placed table<uraynus.Cell, table<uraynus.MarkdownLine, uraynus.PlacedLine>> extmarks of a text cell's lines
+---@field placed_tick table<uraynus.Cell, integer> 'changedtick' when they were set or looked at
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
 ---@field room table<uraynus.Cell, integer> virtual lines a running cell had before
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
@@ -361,24 +362,34 @@ end
 function View:place_text(c)
   local before, now = self.placed[c] or {}, {}
   local placed
-  local function is_at(m, row)
-    return vim.deep_equal(api.nvim_buf_get_extmark_by_id(self.buf, self.ns, m[1], {}), { row, m[2] })
+  local tick = api.nvim_buf_get_changedtick(self.buf)
+  local edited = self.placed_tick[c] ~= tick
+  self.placed_tick[c] = tick
+  --- Are its marks as they were set? Text that goes away and comes back leaves them empty.
+  local function is_whole(row)
+    for _, m in ipairs(placed) do
+      local at = api.nvim_buf_get_extmark_by_id(self.buf, self.ns, m.id, { details = true })
+      if at[1] ~= row or at[2] ~= m.col or at[3].end_col ~= m.end_col then
+        return false
+      end
+    end
+    return true
   end
   local function start(line, row, look)
     placed = before[line]
-    if placed and placed.look == look and #line.pictures == 0 then
-      if #placed == 0 or is_at(placed[1], row) and is_at(placed[#placed], row) then
-        before[line], now[line] = nil, placed
-        return placed, true
-      end
+    if placed and placed.look == look and #line.pictures == 0 and (not edited or is_whole(row)) then
+      before[line], now[line] = nil, placed
+      return placed, true
     end
-    placed = { look = look }
+    placed = { look = look, size = #line.whole }
     now[line] = placed
     return placed, false
   end
   local function set(row, col, opts)
     opts.undo_restore = false
-    placed[#placed + 1] = { api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts), col }
+    local id = api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts)
+    local end_col = opts.end_col and math.min(opts.end_col, placed.size) or opts.end_row and 0 or nil
+    placed[#placed + 1] = { id = id, col = col, end_col = end_col }
   end
   local function picture(line, i)
     return self:text_pictures(c, line, i)
@@ -393,7 +404,7 @@ end
 function View:clear_text(lines)
   for _, placed in pairs(lines or {}) do
     for _, m in ipairs(placed) do
-      api.nvim_buf_del_extmark(self.buf, self.ns, m[1])
+      api.nvim_buf_del_extmark(self.buf, self.ns, m.id)
     end
   end
 end
@@ -712,7 +723,7 @@ function View:sync()
       if c.gone then
         self:clear_marks(c)
         self:clear_text(self.placed[c])
-        self.placed[c] = nil
+        self.placed[c], self.placed_tick[c] = nil, nil
         if self.titles[c] then
           api.nvim_buf_del_extmark(self.buf, self.ns, self.titles[c])
           self.titles[c] = nil
@@ -930,6 +941,7 @@ function M.attach(win)
     titles = {},
     shown = {},
     placed = {},
+    placed_tick = {},
     below = {},
   }, View)
   if api.nvim__ns_set then -- else a notebook in two windows shows the outputs of both in each

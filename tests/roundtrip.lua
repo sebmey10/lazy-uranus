@@ -443,7 +443,7 @@ local function same_picture(c)
           for k = 1, at.width do t[k] = vim.fn.screenstring(at.winrow + r - 1, at.wincol + k - 1) end
           rows[r] = table.concat(t):gsub("%s+$", ""):gsub("%d+%.?%d* ?m?s", "")
           if vim.fn.has("nvim-0.13") == 0 then
-            rows[r] = rows[r]:gsub("^ *%d+ ", "") -- it numbers the first line wrong below virtual lines
+            rows[r] = rows[r]:gsub("^ *%d+%f[%D]", "") -- it numbers the first line wrong below virtual lines
           end
         end
         out[i] = rows

@@ -644,7 +644,8 @@ end
 ---@class uraynus.PlacedLine
 ---@field look string
 ---@field below integer virtual lines under it
----@field [integer] {[1]: integer, [2]: integer} its extmarks: id and column
+---@field size integer bytes
+---@field [integer] {id: integer, col: integer, end_col?: integer} its extmarks
 
 --- Set the marks of a text cell.
 ---@param lines uraynus.MarkdownLine[]
