@@ -1174,7 +1174,7 @@ mod tests {
             .flatten()
             .find(|c| c.1 != "UraynusPx_none_none")
             .expect("the thin line survives");
-        let red = u8::from_str_radix(&line.1[9..11], 16).unwrap();
+        let red = u8::from_str_radix(&line.1[10..12], 16).unwrap();
         assert!(red > 100, "and stays strong: {}", line.1);
         // a black photo keeps its black
         let img = image::RgbaImage::from_pixel(40, 40, image::Rgba([0, 0, 0, 255]));
