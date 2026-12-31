@@ -114,7 +114,8 @@ end
 ---@return table[] virtual lines
 function M.lines(cs, width, pad, picture)
   local r = cs.rendered
-  local arrow = { pad .. (cs.folded and "  ▸" or "  ▾") .. (" "):rep(GUTTER - 3), "UraynusFaint" }
+  local sign = cs.folded and "  ▸" or "  ▾"
+  local arrow = { pad .. sign .. (" "):rep(GUTTER - width_of(sign)), "UraynusFaint" }
   if cs.folded then
     return { { arrow, { summary(r), "UraynusFaint" } } }
   end

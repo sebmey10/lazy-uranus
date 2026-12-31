@@ -150,18 +150,22 @@ function View:draw_right(c, row)
     return edge(0, size)
   end
   local text = text_at(self.buf, row)
-  --- Is there text in this column? A line that is broken at a word leaves some free at the
-  --- end of the row; to Neovim they belong to the character before them.
+  --- Is there text in this column, the last one of a row? A line that is broken at a word
+  --- leaves some free at the end of the row; to Neovim they belong to the character before them.
+  --- So does a wide character that has no room there and goes to the next row.
   local function taken(virtcol)
     local col = vim.fn.virtcol2col(self.win, lnum, virtcol)
     local char = vim.fn.strcharpart(text:sub(col), 0, 1)
-    local start = vim.fn.virtcol({ lnum, col }, true, self.win)[1]
-    return not char:find("^%s") and start + vim.fn.strdisplaywidth(char) > virtcol
+    local start, cols = vim.fn.virtcol({ lnum, col }, true, self.win)[1], vim.fn.strdisplaywidth(char)
+    return not char:find("^%s") and start + cols > virtcol and not (cols == 2 and start >= virtcol)
   end
   for from = 1, size, width do
     local to = from + width - 1
     if to > size or not taken(to) then
-      edge(vim.fn.virtcol2col(self.win, lnum, from) - 1, math.min(size - from + 1, width))
+      -- not at the first character of the row: when that is a wide one which had no room on the
+      -- row above, Neovim would draw the edge up there
+      local col = from == 1 and 0 or from + 2 > size and #text or vim.fn.virtcol2col(self.win, lnum, from + 2) - 1
+      edge(col, math.min(size - from + 1, width))
     end
   end
 end

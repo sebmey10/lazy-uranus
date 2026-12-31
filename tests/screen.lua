@@ -117,6 +117,25 @@ do
   c.stop()
 end
 
+do -- wide characters that have no room at the end of a row
+  local c = child.new({ columns = 40, lines = 30 })
+  c.open({ { "s = '日本語のテキスト、とても長い文字列' + '🎉🎊 emoji' + 'x'  # コメント" } })
+  local open = {}
+  for width = 24, 60 do
+    c.lua("vim.o.columns = ...", width)
+    c.settle()
+    for _, line in ipairs(vim.list_slice(c.screen(), 1, 28)) do
+      if (line:find("┃") or line:find("│")) and vim.api.nvim_strwidth(line) < width then
+        open[#open + 1] = width .. ": " .. line
+      end
+    end
+  end
+  check(#open == 0, "boxes with wide characters are closed at every width " .. table.concat(open, "\n"))
+  c.keys(":set ambiwidth=double<CR>")
+  check(c.find("+--") and not c.find("┏"), "where lines are two columns wide, boxes are made of others")
+  c.stop()
+end
+
 -- ───────────── moving the cursor moves nothing else ─────────────
 do
   local c = child.new({ lines = 50 })
