@@ -5,13 +5,15 @@ local M = {}
 
 M.root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
 
----@param size? {columns?: integer, lines?: integer, setup?: string}
+---@param size? {columns?: integer, lines?: integer, setup?: string, env?: table, own_config?: boolean}
+---  own_config: with the user's configuration ($NVIM_APPNAME), which loads the plugin itself
 function M.new(size)
   size = size or {}
   local c = {}
+  local clean = { "-u", "NONE", "-n", "--cmd", "set rtp^=" .. M.root }
   local job = vim.fn.jobstart(
-    { vim.v.progpath, "--embed", "--headless", "-u", "NONE", "-i", "NONE", "-n", "--cmd", "set rtp^=" .. M.root },
-    { rpc = true }
+    vim.list_extend({ vim.v.progpath, "--embed", "--headless", "-i", "NONE" }, size.own_config and {} or clean),
+    { rpc = true, env = size.env }
   )
 
   function c.api(name, ...)
@@ -86,7 +88,7 @@ function M.new(size)
   end
 
   --- Open a notebook with these cells: {source}, {source, kind} or {source, kind, output}.
-  function c.open(list)
+  function c.open(list, path)
     local json = { cells = {}, metadata = { language_info = { name = "python" }, kernelspec = { name = "python3", display_name = "Python 3", language = "python" } }, nbformat = 4, nbformat_minor = 5 }
     for i, item in ipairs(list) do
       local cell = { id = "cell" .. i, cell_type = item[2] or "code", metadata = vim.empty_dict(), source = item[1] }
@@ -96,7 +98,7 @@ function M.new(size)
       end
       json.cells[i] = cell
     end
-    c.path = vim.fn.tempname() .. ".ipynb"
+    c.path = path or vim.fn.tempname() .. ".ipynb"
     vim.fn.writefile({ vim.json.encode(json) }, c.path)
     c.lua("vim.cmd.edit(vim.fn.fnameescape(...)) vim.cmd('1')", c.path) -- the cursor in line 1
     c.settle()
@@ -118,6 +120,12 @@ function M.new(size)
     vim.fn.jobwait({ job }, 3000)
   end
 
+  if size.own_config then
+    c.lua("vim.o.columns, vim.o.lines = ... vim.api.nvim_exec_autocmds('UIEnter', {})", size.columns or 80, size.lines or 30)
+    vim.wait(300) -- LazyVim loads the rest of itself then
+    c.lua(size.setup or "")
+    return c
+  end
   c.lua(([[
     vim.o.columns, vim.o.lines = %d, %d
     vim.o.termguicolors, vim.o.number, vim.o.cursorline, vim.o.hidden = true, true, true, true

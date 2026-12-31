@@ -1,0 +1,139 @@
+-- Things that go wrong only where two parts meet: found by tests/stress.lua, kept small here.
+-- nvim --headless -u NONE -c "luafile tests/seams.lua"
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+package.path = root .. "/tests/lib/?.lua;" .. package.path
+local child = require("child")
+local check, finish = child.report()
+
+local setup = [[
+  _G.told = {}
+  vim.notify = function(m) told[#told + 1] = m end
+  vim.env.XDG_STATE_HOME = vim.fn.tempname()
+]]
+
+local function start(list, size)
+  local c = child.new(vim.tbl_extend("force", { columns = 90, lines = 40, setup = setup }, size or {}))
+  c.open(list)
+  return c
+end
+
+local function wait(c, condition, ms)
+  return vim.wait(ms or 20000, function()
+    return c.lua("return " .. condition) == true
+  end, 10)
+end
+
+local function is(c, i, state)
+  return wait(c, ("(nb.bufs[buf].cells[cells.layout(buf)[%d].id] or {}).state == %q"):format(i, state))
+end
+
+local function stop(c)
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+--- Give the cursor's line, the screen row of a text, … a name in the output of a failure.
+local function see(c, ok, message)
+  if not check(ok, message) then
+    c.show()
+  end
+end
+
+-- ───────────── the engine, and what Neovim knows ─────────────
+do
+  local c = start({ { "import time\nfor i in range(40):\n    print(i, flush=True)\n    time.sleep(0.02)" }, { "print('b')" } })
+  c.keys("\\jr")
+  is(c, 1, "running")
+  c.lua("vim.cmd('silent write')")
+  for _ = 1, 40 do -- events come between the answer to `open` and the moment it is shown
+    c.lua("nb.read(buf, vim.api.nvim_buf_get_name(buf))")
+    vim.wait(20)
+  end
+  check(is(c, 1, "done") and wait(c, "nb.bufs[buf].kernel.state == 'idle'", 3000), "loading again and again while a cell runs misses nothing")
+
+  c.lua("vim.cmd('silent saveas! ' .. ...)", c.path .. "2.ipynb")
+  local pid = vim.fn.system({ "pgrep", "-P", c.lua("return vim.fn.getpid()"), "uraynus" })
+  vim.uv.kill(tonumber(pid), "sigkill")
+  wait(c, "nb.bufs[buf].detached == true")
+  c.lua("told = {} vim.cmd('silent write')")
+  check(c.lua("return #told") == 0, "after :saveas and a crash of the engine :w works " .. c.lua("return table.concat(told, '\\n')"))
+  stop(c)
+end
+
+-- ───────────── code that isn't what ran ─────────────
+do
+  local c = start({ { "import time; time.sleep(0.6); 1/0" }, { "x = 1", "code", "old\n" } })
+  c.keys("\\jr]jccx = 2<Esc>\\jr")
+  is(c, 2, "aborted")
+  local function stale()
+    return c.lua("local x = cells.layout(buf)[2] return cells.is_stale(x, nb.bufs[buf].cells[x.id])")
+  end
+  check(stale(), "a cell that was skipped still has the output of its old text")
+  c.lua("vim.cmd('1') vim.api.nvim_buf_set_lines(buf, 1, 2, false, { 'time.sleep(0.3)' })")
+  c.keys("2\\jr")
+  is(c, 2, "done")
+  check(not stale(), "and not once it ran")
+  stop(c)
+end
+
+-- ───────────── lines that go away under something ─────────────
+do
+  local c = start({ { "import time\nx = 1" }, { "y = 2" }, { "time.sleep(0.5); print('peek')" } })
+  c.keys("\\jr")
+  is(c, 1, "done")
+  c.keys("G\\jl:%d<CR>")
+  wait(c, "nb.bufs[buf].cells.selection.state == 'done'")
+  c.settle()
+  check(c.lua("return #told") == 0, "the lines that run are deleted meanwhile " .. c.lua("return table.concat(told, '\\n')"))
+
+  c.keys("u")
+  c.lua([[
+    local viewer = require("uraynus.viewer")
+    local ask = viewer.ask
+    viewer.ask = function(b, what, args, done)
+      ask(b, what, args, function(...)
+        vim.cmd("noautocmd bdelete! " .. b)
+        nb.detach(b)
+        done(...)
+      end)
+    end
+    require("uraynus.variables").open()
+  ]])
+  vim.wait(400)
+  check(c.errors() == "", "a notebook is closed before the kernel says what variables it has")
+  stop(c)
+end
+
+-- ───────────── drawing ─────────────
+do
+  local long = "import threading, time; threading.Thread(target=lambda: [time.sleep(0.2), print('late')]).start()"
+  local c = start({ { "a = 1" }, { long }, { "b = 1\nc = 2\nd = 3" }, { "e = 5" } })
+  c.keys(":5<CR>ztGkkkkkJ")
+  local _, _, row = c.find(".start()")
+  see(c, row and row:find("│$"), "a wrapped line keeps its right edge when lines below go away")
+
+  --- Is the screen the same when everything is drawn anew?
+  local function right(message)
+    c.settle()
+    local before = c.screen()
+    c.lua("view.reset_all()")
+    c.settle()
+    local same = vim.deep_equal(before, c.screen())
+    if not check(same, message) then
+      print("\n" .. table.concat(before, "\n"))
+      c.show()
+    end
+  end
+  c.keys("gg:vsplit<CR>zM<C-w>wzMGzo")
+  right("folds in two windows")
+  c.keys("Go<CR># %%<CR>f = 6<Esc>\\jtu")
+  right("a cell more")
+  c.keys("gg<C-w>w3\\jt")
+  right("cells change their kind")
+  c.keys("<C-w>w:only<CR>zRzM:undo 0<CR>")
+  right("undo under closed folds")
+  c.keys("ggzjddzjzoddzku")
+  right("a fold loses its blank line")
+  stop(c)
+end
+finish()
