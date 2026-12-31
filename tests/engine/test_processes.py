@@ -101,6 +101,16 @@ def test_guards_go_with_their_kernels():
 
 
 def test_connection_files_are_private_and_temporary():
+    with Engine() as e:
+        nb = Notebook(e, "print('up')")
+        nb.finish()  # makes the folder
+        dir = Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".local/share", "lazy-uraynus")
+        left = dir / "kernel-left-by-a-crash.json"
+        left.write_text("{}")
+        os.utime(left, (1, 1))
+        nb.call("restart")
+        nb.finish()
+        assert not left.exists()
     before = set(connection_files())
     with Engine() as e:
         nb = Notebook(e, "print('up')")

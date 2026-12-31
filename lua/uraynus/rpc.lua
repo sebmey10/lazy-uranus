@@ -1,105 +1,151 @@
--- JSON-lines RPC with the `uraynus` engine process.
+-- JSON-lines RPC with the `uraynus` engine process (docs/PROTOCOL.md).
+--
+-- Messages are read as they come but handled one after the other on the main loop, in
+-- order. A blocking request waits without running anything else, so nothing changes
+-- under the code that makes it.
 local M = {}
 
-local job = nil ---@type integer?
-local partial = ""
+local NOT_RUNNING = "the notebook engine is not running"
+
+local proc = nil ---@type vim.SystemObj?
 local next_id = 0
 local callbacks = {} ---@type table<integer, fun(err?: string, result?: any)>
+local arrived = {} ---@type table<integer, true> ids of requests whose answer is in the inbox
+local inbox, first, last = {}, 1, 0 -- messages read but not handled yet
 M.handlers = {} ---@type table<string, fun(params: table)>
 M.version = nil
 
-local function dispatch(line)
-  if line == "" then
-    return
-  end
-  local ok, msg = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-  if not ok or type(msg) ~= "table" then
-    return
-  end
+local leaving = false -- Neovim is quitting: don't start another engine
+
+local function notify(msg, level)
+  vim.notify("lazy-uraynus: " .. msg, level, { title = "lazy-uraynus" })
+end
+
+local function handle(msg)
   if msg.id ~= nil then
     local cb = callbacks[msg.id]
-    callbacks[msg.id] = nil
+    callbacks[msg.id], arrived[msg.id] = nil, nil
     if cb then
       cb(msg.error, msg.result)
     end
-  elseif msg.event and not M.stopping then
-    -- (while Neovim quits, the engine reports kernels going away: nothing to show)
-    local h = M.handlers[msg.event]
-    if h then
-      local okh, err = pcall(h, msg.params or {})
-      if not okh then
-        vim.notify("lazy-uraynus: " .. tostring(err), vim.log.levels.ERROR)
+  elseif msg.event then
+    local handler = M.handlers[msg.event]
+    if handler then
+      handler(msg.params or {})
+    end
+  end
+end
+
+local function handle_inbox()
+  while first <= last do
+    local msg = inbox[first]
+    inbox[first] = nil
+    first = first + 1
+    local ok, err = xpcall(handle, debug.traceback, msg)
+    if not ok then
+      notify(tostring(err), vim.log.levels.ERROR)
+    end
+  end
+end
+
+local function deliver(msg)
+  last = last + 1
+  inbox[last] = msg
+  if first == last then
+    vim.schedule(handle_inbox)
+  end
+end
+
+--- Splits what the engine writes into messages. Runs outside the main loop.
+local function reader(is_current)
+  local parts = {} -- of a line that hasn't ended yet
+  return function(_, data)
+    if not is_current() then
+      return
+    end
+    local from = 1
+    while data do
+      local nl = data:find("\n", from, true)
+      if not nl then
+        table.insert(parts, data:sub(from))
+        return
+      end
+      table.insert(parts, data:sub(from, nl - 1))
+      local ok, msg = pcall(vim.json.decode, table.concat(parts), { luanil = { object = true, array = true } })
+      parts, from = {}, nl + 1
+      if ok and type(msg) == "table" then
+        if msg.id ~= nil then
+          arrived[msg.id] = true
+        end
+        deliver(msg)
       end
     end
   end
 end
 
-local function on_stdout(_, data)
-  if not data then
-    return
-  end
-  data[1] = partial .. data[1]
-  partial = data[#data]
-  for i = 1, #data - 1 do
-    dispatch(data[i])
+--- Whoever still waits for an answer gets an error instead.
+local function fail_all()
+  for id in pairs(callbacks) do
+    if not arrived[id] then
+      arrived[id] = true
+      deliver({ id = id, error = NOT_RUNNING })
+    end
   end
 end
 
 function M.running()
-  return job ~= nil
+  return proc ~= nil
 end
 
 ---@return boolean ok
 function M.start()
-  if job then
-    return true
+  if proc or leaving then
+    return proc ~= nil
   end
   local bin = require("uraynus.install").bin()
   if not bin then
     return false
   end
-  partial = ""
-  local stderr = {}
-  local id = vim.fn.jobstart({ bin }, {
-    on_stdout = on_stdout,
-    on_stderr = function(_, data)
-      for _, l in ipairs(data or {}) do
-        if l ~= "" then
-          table.insert(stderr, l)
-        end
-      end
+  local stderr = ""
+  local this
+  local function is_current()
+    return proc == this
+  end
+  local ok, err = pcall(vim.system, { bin }, {
+    stdin = true,
+    stdout = reader(is_current),
+    stderr = function(_, data)
+      stderr = (stderr .. (data or "")):sub(-2000)
     end,
-    on_exit = function(_, code)
-      job = nil
-      local cbs = callbacks
-      callbacks = {}
-      for _, cb in pairs(cbs) do
-        cb("engine exited", nil)
-      end
-      if code ~= 0 and code ~= 143 and code ~= 129 then
-        vim.notify(
-          ("lazy-uraynus engine exited (%d)\n%s"):format(code, table.concat(stderr, "\n")),
-          vim.log.levels.ERROR
-        )
-      end
+  }, function(done)
+    if not is_current() then
+      return -- stopped on purpose
+    end
+    proc = nil
+    fail_all()
+    vim.schedule(function()
+      local how = done.signal ~= 0 and ("signal %d"):format(done.signal) or ("exit code %d"):format(done.code)
+      local msg = "the notebook engine stopped (%s), and the kernels with it. Your text is safe.\n%s"
+      notify(vim.trim(msg:format(how, stderr)), vim.log.levels.ERROR)
       if M.handlers._exit then
-        M.handlers._exit({ code = code })
+        M.handlers._exit()
       end
-    end,
-  })
-  if id <= 0 then
-    vim.notify("lazy-uraynus: could not start " .. bin, vim.log.levels.ERROR)
+    end)
+  end)
+  if not ok then
+    notify(("could not start %s: %s"):format(bin, err), vim.log.levels.ERROR)
     return false
   end
-  job = id
+  this = err --[[@as vim.SystemObj]]
+  proc = this
   M.configure()
   M.request("hello", {}, function(_, res)
     M.version = res and res.version
     local want = require("uraynus.install").version()
     if M.version and want and M.version ~= want and not M._warned then
       M._warned = true
-      vim.notify(
-        ("lazy-uraynus: engine v%s does not match the plugin (v%s). Run :Uraynus build (or :Lazy build lazy-uraynus)."):format(
+      notify(
+        ("engine v%s does not match the plugin (v%s). Run :Uraynus build (or :Lazy build lazy-uraynus)."):format(
           M.version,
           want
         ),
@@ -112,7 +158,7 @@ end
 
 --- Send the display options to a running engine.
 function M.configure()
-  if not job then
+  if not proc then
     return
   end
   local cfg = require("uraynus.config")
@@ -124,49 +170,59 @@ function M.configure()
 end
 
 --- Close the engine's stdin: it shuts every kernel down and exits.
----@param wait? integer ms to wait for it (used when Neovim exits)
+---@param wait? integer ms to wait for it, when Neovim exits
 function M.stop(wait)
-  local j = job
-  if j then
-    M.stopping = wait ~= nil
-    pcall(vim.fn.chanclose, j, "stdin")
-    if wait then
-      vim.fn.jobwait({ j }, wait)
-    end
+  local p = proc
+  if not p then
+    return
+  end
+  proc = nil
+  p:write(nil)
+  if wait then
+    leaving = true
+    p:wait(wait)
+    return
+  end
+  fail_all()
+  if M.handlers._exit then
+    M.handlers._exit()
   end
 end
 
 ---@param method string
 ---@param params table
 ---@param cb? fun(err?: string, result?: any)
+---@return integer? id nil if the engine can't be started
 function M.request(method, params, cb)
-  if not job and not M.start() then
+  if not proc and not M.start() then
     if cb then
-      cb("engine not available", nil)
+      cb(NOT_RUNNING, nil)
     end
-    return
+    return nil
   end
   next_id = next_id + 1
-  if cb then
-    callbacks[next_id] = cb
-  end
-  local line = vim.json.encode({ id = next_id, method = method, params = params }) .. "\n"
-  vim.fn.chansend(job, line)
+  callbacks[next_id] = cb
+  proc:write(vim.json.encode({ id = next_id, method = method, params = params }) .. "\n")
+  return next_id
 end
 
---- Blocking request (used for open / save / sync, which are fast).
+--- Blocking request, for what the editor can't go on without (open, sync, save) and the
+--- engine answers at once.
+---@param timeout? integer ms
 ---@return any result, string? err
 function M.request_sync(method, params, timeout)
-  local done, err, res = false, nil, nil
-  M.request(method, params, function(e, r)
-    done, err, res = true, e, r
+  local result, err
+  local id = M.request(method, params, function(e, r)
+    err, result = e, r
   end)
-  if not vim.wait(timeout or 10000, function()
-    return done
-  end, 2) then
-    return nil, "timed out waiting for the engine"
+  if id and not vim.wait(timeout or 10000, function()
+    return arrived[id]
+  end, 1, true) then
+    callbacks[id] = nil
+    return nil, "the notebook engine does not answer"
   end
-  return res, err
+  handle_inbox() -- what came before the answer first, then the answer
+  return result, err
 end
 
 return M

@@ -48,13 +48,16 @@ fn append(text: &mut String, new: &str) {
         text.push_str(new);
     }
     if text.len() > MAX_STREAM {
-        let from = boundary(text, KEEP_START);
-        let to = boundary(text, text.len() - KEEP_END);
-        text.replace_range(
-            from..to,
-            "\n[… lazy-uraynus dropped the middle of this very long output …]\n",
-        );
+        let note = "lazy-uraynus dropped the middle of this very long output";
+        drop_middle(text, KEEP_START, KEEP_END, note);
     }
+}
+
+/// Keep about `start` bytes at the start and `end` at the end, with a note in between.
+pub fn drop_middle(text: &mut String, start: usize, end: usize, note: &str) {
+    let from = boundary(text, start);
+    let to = boundary(text, text.len() - end);
+    text.replace_range(from..to, &format!("\n[… {note} …]\n"));
 }
 
 fn boundary(text: &str, mut at: usize) -> usize {

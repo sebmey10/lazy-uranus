@@ -2,6 +2,7 @@
 
 use crate::kernel::spec::{self, KernelSpec};
 use crate::notebook::{self, Cell, CellKind, Marker, Notebook};
+use crate::outputs::drop_middle;
 use crate::render;
 use crate::run;
 use crate::start::{start_kernel, stop_kernel};
@@ -265,18 +266,8 @@ fn output_text(st: &mut State, p: &Value) -> Result<Value> {
         std::fs::create_dir_all(&opts.image_dir)?;
         let file = opts.image_dir.join(format!("output-{}.txt", c.id));
         std::fs::write(&file, &text)?;
-        let cut = |from: usize| {
-            text.bytes()
-                .skip(from)
-                .position(|b| b == b'\n')
-                .map_or(from, |i| from + i)
-        };
-        let (head, tail) = (cut(MAX / 2), cut(text.len() - MAX / 2));
-        let note = format!(
-            "\n\n[… the middle is left out; all of it is in {} …]\n",
-            file.display()
-        );
-        text.replace_range(head.min(tail)..tail, &note);
+        let note = format!("the middle is left out; all of it is in {}", file.display());
+        drop_middle(&mut text, MAX / 2, MAX / 2, &note);
     }
     Ok(json!({ "text": text, "images": r.images, "files": r.files }))
 }

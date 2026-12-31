@@ -89,6 +89,7 @@ impl ConnectionFile {
             .unwrap_or_else(std::env::temp_dir)
             .join("lazy-uraynus");
         std::fs::create_dir_all(&dir)?;
+        remove_old_files(&dir);
         let path = dir.join(format!("kernel-{}.json", uuid::Uuid::new_v4().simple()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -99,6 +100,21 @@ impl ConnectionFile {
             .with_context(|| format!("could not write {}", path.display()))?;
         serde_json::to_writer_pretty(file, conn)?;
         Ok(ConnectionFile(path))
+    }
+}
+
+/// Files of engines that were killed while a kernel was starting.
+fn remove_old_files(dir: &Path) {
+    let old = |entry: &std::fs::DirEntry| {
+        let age = entry.metadata().and_then(|m| m.modified());
+        let age = age.ok().and_then(|t| t.elapsed().ok());
+        age.is_some_and(|age| age > 2 * STARTUP_TIMEOUT)
+    };
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for entry in entries.filter(old) {
+        if entry.file_name().to_string_lossy().starts_with("kernel-") {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -252,8 +268,9 @@ async fn try_launch(
         "transport": "tcp", "signature_scheme": "hmac-sha256", "kernel_name": spec.name,
     }))?;
     let mut cmd = command(spec, cwd, &file.0)?;
+    let by_signal = spec.interrupt_mode != "message";
     #[cfg(windows)]
-    let interrupts = process::win::InterruptEvent::new();
+    let interrupts = process::win::InterruptEvent::new().filter(|_| by_signal);
     #[cfg(windows)]
     if let Some(event) = &interrupts {
         cmd.env("JPY_INTERRUPT_EVENT", event.value());
@@ -310,7 +327,7 @@ async fn try_launch(
     let (stop_tx, stop_rx) = oneshot::channel();
     let (gone_tx, gone) = watch::channel(false);
     #[cfg(unix)]
-    let interrupts = (spec.interrupt_mode != "message").then(|| group.clone());
+    let interrupts = by_signal.then(|| group.clone());
     tokio::spawn(own(child, group, stop_rx, gone_tx, tail, events));
     let local = Local {
         signer,
