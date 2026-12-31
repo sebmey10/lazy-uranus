@@ -15,7 +15,7 @@ pub struct Group {
     #[cfg(unix)]
     pgid: i32,
     #[cfg(unix)]
-    guard: Option<std::process::Child>,
+    _guard: Option<Guard>,
     #[cfg(windows)]
     job: win::Job,
 }
@@ -29,20 +29,28 @@ pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     cmd.process_group(0);
     #[cfg(windows)]
     cmd.creation_flags(win::CREATION_FLAGS);
+    #[cfg(unix)]
+    let guard = Guard::new(); // first: this process can be killed at any moment
     let child = cmd
         .spawn()
         .with_context(|| format!("could not run {program}"))?;
+    #[cfg(unix)]
+    let group = Group::new(&child, guard.ok())?;
+    #[cfg(windows)]
     let group = Group::new(&child)?;
     Ok((child, group))
 }
 
 #[cfg(unix)]
 impl Group {
-    fn new(child: &Child) -> Result<Self> {
+    fn new(child: &Child, mut guard: Option<Guard>) -> Result<Self> {
         let pgid = child.id().context("the process is already gone")? as i32;
+        if let Some(guard) = &mut guard {
+            guard.say(&pgid.to_string());
+        }
         Ok(Group {
             pgid,
-            guard: guard(pgid).ok(),
+            _guard: guard,
         })
     }
 
@@ -62,38 +70,51 @@ impl Group {
     }
 }
 
-/// A shell that kills the group when our end of its stdin closes without a word,
-/// which is what happens when the engine dies.
+/// A shell that is told about a group and kills it when our end of its stdin closes
+/// without a word, which is what happens when the engine dies.
 #[cfg(unix)]
-fn guard(pgid: i32) -> std::io::Result<std::process::Child> {
-    use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
-    std::process::Command::new("/bin/sh")
-        .args([
-            "-c",
-            r#"trap "" INT TERM HUP; read -r _ || kill -9 "-$1""#,
-            "notebook-kernel-guard",
-            &pgid.to_string(),
-        ])
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
+struct Guard(std::process::Child);
+
+#[cfg(unix)]
+impl Guard {
+    fn new() -> std::io::Result<Self> {
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"trap "" INT TERM HUP; read -r group && { read -r _ || kill -9 "-$group"; }"#,
+                "notebook-kernel-guard",
+            ])
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map(Guard)
+    }
+
+    fn say(&mut self, line: &str) {
+        use std::io::Write;
+        if let Some(stdin) = &mut self.0.stdin {
+            let _ = writeln!(stdin, "{line}");
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.say("");
+        let _ = self.0.wait(); // closes its stdin
+    }
 }
 
 #[cfg(unix)]
 impl Drop for Group {
     fn drop(&mut self) {
         self.kill();
-        if let Some(mut guard) = self.guard.take() {
-            use std::io::Write;
-            if let Some(mut stdin) = guard.stdin.take() {
-                let _ = stdin.write_all(b"done\n");
-            }
-            let _ = guard.wait();
-        }
     }
 }
 
