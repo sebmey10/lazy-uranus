@@ -155,6 +155,30 @@ do
   c.stop()
 end
 
+-- ───────────── running a cell again doesn't make the rest jump ─────────────
+do
+  local c = child.new()
+  c.open({ { "a = 1", "code", "one\ntwo\nthree\n" }, { "b = 2" } })
+  local function becomes(run, lines)
+    c.lua([[
+      local run, lines = ...
+      local x = nb.layout(buf)[1]
+      local cs = nb.bufs[buf].cells[x.id]
+      cs.state, cs.count = run, 1
+      cs.rendered = { lines = vim.tbl_map(function(l) return { { l } } end, lines), images = {}, files = {}, truncated = 0 }
+      view.touch(buf, x)
+    ]], run, lines)
+    c.settle()
+    return (c.find("b = 2"))
+  end
+  local before = c.find("b = 2")
+  check(becomes("running", {}) == before and not c.find("two"), "it starts: the old output goes, its room stays")
+  check(becomes("running", { "new" }) == before and c.find("▾   new") ~= nil, "the first line comes")
+  check(becomes("running", { "1", "2", "3", "4" }) == before + 1, "more than last time makes room")
+  check(becomes("done", { "new" }) == before - 2, "done: as long as it is")
+  c.stop()
+end
+
 -- ───────────── outputs follow their cells ─────────────
 do
   local c = child.new({ lines = 40 })

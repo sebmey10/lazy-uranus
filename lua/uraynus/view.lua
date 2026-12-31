@@ -33,6 +33,7 @@ local M = {}
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
 ---@field drawn table<uraynus.Cell, integer> `rev` of the cell when those were made
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
+---@field room table<uraynus.Cell, integer> virtual lines a running cell had before
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
 ---@field visual boolean text is being selected
 local View = {}
@@ -264,7 +265,13 @@ function View:lines_after(c)
       lines[#lines + 1], parts[#parts + 1] = line, i == 1 and "fold" or "output"
     end
   end
-  if c.last + 1 < api.nvim_buf_line_count(self.buf) then
+  local gap = c.last + 1 < api.nvim_buf_line_count(self.buf) and 1 or 0
+  -- a cell that runs again keeps the room of its last output: what is below doesn't jump up
+  -- and down again
+  for _ = #lines + gap + 1, self.room[c] or 0 do
+    add("output")
+  end
+  if gap > 0 then
     add("gap")
   end
   return lines, parts
@@ -279,6 +286,11 @@ end
 
 --- Rebuild the virtual lines of one cell.
 function View:update(c)
+  if self:state_of(c).state ~= "running" then
+    self.room[c] = nil
+  elseif not self.room[c] then
+    self.room[c] = #(self.parts[c] or {})
+  end
   self:clear(c)
   local marks = {}
   local function mark(row, col, opts)
@@ -622,6 +634,7 @@ function M.attach(win)
     marks = {},
     drawn = {},
     parts = {},
+    room = {},
     folded = {},
   }, View)
   api.nvim__ns_set(v.ns, { wins = { win } })
@@ -644,7 +657,7 @@ end
 function M.reset(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
-    v.marks, v.drawn, v.parts, v.cell, v.row = {}, {}, {}, nil, nil
+    v.marks, v.drawn, v.parts, v.room, v.cell, v.row = {}, {}, {}, {}, nil, nil
     v:sync()
   end
 end
