@@ -14,7 +14,7 @@ about a second. When it is killed instead, its kernels die with it (see "Process
 Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 `nb` is the notebook's id: the absolute path it was opened with. It stays the same after
 `:saveas`, so always use the `nb` that `open` returned. Everything is answered at once, in
-order, except `inspect`, `complete` and `connect`, which wait for somebody else.
+order, except `inspect`, `complete`, `connect` and `explore`, which wait for somebody else.
 
 | method | params | result |
 |---|---|---|
@@ -36,6 +36,7 @@ order, except `inspect`, `complete` and `connect`, which wait for somebody else.
 | `input_reply` | `nb`, `value` | `true` (answer to `input()`; ignored when nothing asks any more) |
 | `inspect` | `nb`, `code`, `cursor_pos` | `{found, text}` |
 | `complete` | `nb`, `code`, `cursor_pos` | the kernel's `complete_reply` content |
+| `explore` | `nb`, `what`, `args?`, `cell?` | see "Variables and tables" |
 | `output_text` | `nb`, `cell` | `{text, images, files}`: full output for `<leader>jo`. Text over 4 MB loses its middle; a line in it names the file that has all of it |
 | `sixel` | `path`, `width`, `height` (pixels), `bg?` (`"#rrggbb"`) | `{data}`: the picture file as sixel, ready to write to the terminal |
 | `export` | `nb`, `path`, `force?` | `true`: write a percent-format script; an error when the file exists, unless `force` |
@@ -163,6 +164,29 @@ one". `connect {nb, url, name}` then uses that one: `true`, and `kernel` events 
   never shut down; `restart` restarts it in place.
 - A lost connection is picked up again for 30 minutes. The server keeps the output
   meanwhile.
+
+## Variables and tables
+
+`explore {nb, what, args}` asks a Python kernel about the user's variables. The answers come
+from `src/explore.py`, which runs in the kernel as the value of an expression in a silent, empty
+execution (`user_expressions`): nothing is added to the user's names, `In` / `Out` or output. It
+stays there as a module under a name of its own.
+
+| what | args | result |
+|---|---|---|
+| `variables` | – | `{variables: [{name, type, info, size, table}], total, memory}`, the one changed last first. `memory`: `{device, tensors, kernel?, used?, total?}` per GPU this kernel uses, in bytes |
+| `details` | `name` | `{about: [words], size, text}` |
+| `delete` | `name` | null |
+| `tables_of` | `count`, `code` | `[{title, target}]`: what of a cell's output can be a table |
+| `table` | `target: {name: expression} \| {out: n}`, `rows: [from, to]`, `cols: [from, to]`, `small?`, `sort?: {col, descending}`, `filter?: {col, text}`, `index?: [0, ":", ":"]`, `reload?` | `{type, shape, index, array, filtered, all_rows, rows, cols, first, left, labels, columns: [{name, dtype, right, cells, nulls}]}`: text ready to show. With at most `small` cells, all of it |
+| `table_stats` / `table_cell` / `table_row` | `col` / `row`, `col` / `row` | about the table of the last `table`: `[[word, value]]` / `{copy, text}` / tab-separated text |
+| `close` | – | forget that table |
+| `stop` | – | interrupt a question that takes long. Never touches a cell |
+
+- While a cell runs or waits, everything but `close` and `stop` is refused ("The kernel is
+  busy."): a question is never in the way of a cell.
+- With `cell`, the question is refused unless the running kernel ran that cell.
+- There is no time limit; a big table can take seconds to sort.
 
 ## Buffer text
 

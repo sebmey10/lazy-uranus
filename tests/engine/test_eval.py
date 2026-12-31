@@ -1,8 +1,13 @@
 """Questions about variables (`explore`): the panel and the table viewer."""
 
 import importlib.util
+import json
+import sys
+import tempfile
 import time
+from pathlib import Path
 
+import test_remote
 from harness import Engine, Notebook
 
 HAS = {name: importlib.util.find_spec(name) is not None for name in ("numpy", "pandas", "torch", "polars")}
@@ -137,6 +142,39 @@ def test_a_busy_kernel_is_left_alone():
         nb.call("explore", what="stop")
         nb.wait_state(1, "done")
         assert "x" in variables(nb)
+
+
+def test_other_languages():
+    folder = Path(tempfile.mkdtemp(prefix="uraynus-test-"))
+    script = folder / "kernel.py"
+    script.write_text("""
+from ipykernel.kernelapp import IPKernelApp
+from ipykernel.kernelbase import Kernel
+class Other(Kernel):
+    implementation, implementation_version, banner = "other", "1", "other"
+    language_info = {"name": "other", "mimetype": "text/plain", "file_extension": ".txt"}
+    def do_execute(self, code, silent, *_, **__):
+        return {"status": "ok", "execution_count": 1, "payload": [], "user_expressions": {}}
+IPKernelApp.launch_instance(kernel_class=Other)
+""")
+    spec = {"argv": [sys.executable, str(script), "-f", "{connection_file}"], "display_name": "Other", "language": "other"}
+    (folder / "kernels/other").mkdir(parents=True)
+    (folder / "kernels/other/kernel.json").write_text(json.dumps(spec))
+    with Engine({"JUPYTER_PATH": str(folder)}) as e:
+        nb = Notebook(e, "x")
+        nb.call("set_kernel", name="other")
+        nb.wait_kernel("idle")
+        assert "Python kernels only" in refused(nb, "variables")
+
+
+def test_a_kernel_on_a_server():
+    if test_remote.MISSING:
+        return test_remote.MISSING
+    with test_remote.Server() as server, Engine() as e:
+        nb = Notebook(e, "x = 5")
+        nb.call("connect", url=server.url, name="python3")
+        nb.finish()
+        assert variables(nb)["x"]["info"] == "5"
 
 
 def test_output_of_a_thread_still_arrives():

@@ -44,8 +44,8 @@ an item is done when it is tested.
 - [x] Outline of the markdown headings (`<leader>jO`)
 - [ ] Sixel images for foot (prototype first: Neovim doesn't track them when scrolling)
 - [ ] Collapsible sections (fold everything under a heading)
-- [ ] Variables panel
-- [ ] Table viewer for DataFrames (sort, filter, all rows)
+- [x] Variables panel
+- [x] Table viewer for DataFrames, arrays and tensors (sort, filter, all rows)
 
 ## Controls
 - [x] Winbar toolbar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear, kernel picker
