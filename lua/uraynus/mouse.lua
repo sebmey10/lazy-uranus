@@ -2,6 +2,7 @@
 -- front of an output. Everything else is a normal click.
 local api = vim.api
 local actions = require("uraynus.actions")
+local box = require("uraynus.box")
 local cells = require("uraynus.cells")
 local column = require("uraynus.column")
 local kernel = require("uraynus.kernel")
@@ -62,23 +63,16 @@ local function target(view, pos)
   local textoff = vim.fn.getwininfo(view.win)[1].textoff
   local col = pos.wincol - textoff - 1 -- column of the text area
   local in_column = col < 0 and col >= -column.WIDTH
-  local bottom = view:bottom(c)
-  local part = n and (view.parts[c] or {})[n - (c.kind ~= "code" and view:rules_below(c) or 0)]
+  local separator = view:separator(c)
+  local part = n and (view.parts[c] or {})[n - (row == c.anchor and view:rules_below(c) or 0)]
   local function select()
     api.nvim_win_set_cursor(view.win, { math.min(c.first, api.nvim_buf_line_count(view.buf) - 1) + 1, 0 })
   end
-  local function add(kind)
-    return function()
-      select()
-      actions.insert("below", kind)
-      vim.cmd("startinsert!")
-    end
-  end
 
-  if n and (row ~= bottom and not view.folded[c] or not part) then
+  if n and (row ~= (separator or c.last) and not view.folded[c] or not part) then
     return nil -- a virtual line of another plugin
   end
-  if in_column and c.kind == "code" and (part == "body" or part == "edge" or not n and row <= bottom) then
+  if in_column and c.kind == "code" and (not n or part == "body" or part == "edge") then
     return function()
       local state = view:state_of(c).state
       select()
@@ -93,8 +87,7 @@ local function target(view, pos)
       actions.toggle_output(c)
     end, true
   elseif row == c.row and not n then
-    local _, spots = view:actions(c)
-    local name = button_at(spots, col)
+    local name = button_at(box.actions(view, c).spots, col)
     return name
       and function()
         select()
@@ -104,11 +97,14 @@ local function target(view, pos)
           actions.run(name)
         end
       end
-  elseif part == "bar" or not n and row == view:bar_row(c) then
-    local _, spots = view:insert_bar()
-    local kind = button_at(spots, col)
+  elseif part == "edge" or not n and row == separator then
+    local kind = button_at(box.adding(view, c).spots, col)
     if kind then
-      return add(kind)
+      return function()
+        select()
+        actions.insert("below", kind)
+        vim.cmd("startinsert!")
+      end
     end
     return n and function() end
   elseif part == "body" then
@@ -119,8 +115,8 @@ local function target(view, pos)
     end
   elseif part then
     return function() -- outputs aren't text; a click selects their cell
-      if screen_rows(view, bottom) then
-        api.nvim_win_set_cursor(view.win, { bottom + 1, 0 })
+      if screen_rows(view, row) then
+        api.nvim_win_set_cursor(view.win, { view:bottom(c) + 1, 0 })
       end
     end
   end

@@ -9,6 +9,7 @@
 local api = vim.api
 local config = require("uraynus.config")
 local cells = require("uraynus.cells")
+local box = require("uraynus.box")
 local column = require("uraynus.column")
 local output = require("uraynus.output")
 local markdown = require("uraynus.markdown")
@@ -26,7 +27,7 @@ local M = {}
 ---@field pad string blanks as wide as the user's part of the status column
 ---@field row integer cursor row
 ---@field cell? uraynus.Cell the selected cell: the one the cursor is in
----@field last integer last row of the selected cell's box
+---@field open boolean the selected cell has no separator to show its bottom edge on
 ---@field inserting boolean typing in this window
 ---@field wrap boolean
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
@@ -47,195 +48,37 @@ local function state(buf)
   return require("uraynus.notebook").bufs[buf]
 end
 
--- ───────────────────────────── the box ─────────────────────────────
-
-local BORDERS = {
-  heavy = { tl = "┏", tr = "┓", bl = "┗", br = "┛", h = "━", v = "┃", td = "┳", tu = "┻" },
-  rounded = { tl = "╭", tr = "╮", bl = "╰", br = "╯", h = "─", v = "│", td = "┬", tu = "┴" },
-}
-
----@return table characters, string highlight
-function View:box(c)
-  local selected = c == self.cell
-  local b = BORDERS[config.border] or (selected and BORDERS.heavy or BORDERS.rounded)
-  return b, selected and "UraynusCellBorderActive" or "UraynusCellBorder"
-end
-
---- Last row inside a cell's box. The selected cell also takes in the blank lines at its
---- end down to the cursor, so the line being typed is never below its own output.
-function View:bottom(c)
-  return c == self.cell and self.last or c.anchor
-end
+-- ───────────────────────── where a box ends ─────────────────────────
+--
+-- A box is made of the cell's own lines: its top edge is drawn on the `# %%` line, its
+-- bottom edge on the blank line in front of the next cell. So the cursor is in or on a box
+-- wherever it goes, and moving it never moves anything on the screen. While something is
+-- typed on that blank line, or where there is none, the bottom edge is a virtual line.
 
 ---@return uraynus.CellState
 function View:state_of(c)
   return c.id and state(self.buf).cells[c.id] or {}
 end
 
-local function is_busy(cs)
-  return cs.state == "running" or cs.state == "queued"
+--- The blank line that separates a cell from the next one: it shows the bottom edge.
+---@return integer? row
+function View:separator(c)
+  local typing = self.inserting and self.row == c.last
+  if c.last > c.anchor and not typing and c.last + 1 < api.nvim_buf_line_count(self.buf) then
+    return c.last
+  end
 end
 
---- The button in the left column. Every cell has one, but only the selected cell and
---- cells that are running show it.
----@return string text, string highlight
-function View:button(c)
-  if is_busy(self:state_of(c)) then
-    return " ■ ", "UraynusStripStop"
-  elseif c == self.cell then
-    return " ▶ ", "UraynusStripRun"
-  end
-  return "   ", "UraynusStrip"
-end
-
-local function seconds(s)
-  if s < 1 then
-    return ("%dms"):format(math.floor(s * 1000 + 0.5))
-  elseif s < 59.95 then
-    return ("%.1fs"):format(s)
-  elseif s < 3600 then
-    return ("%dm%02ds"):format(math.floor(s / 60), math.floor(s % 60))
-  end
-  return ("%dh%02dm"):format(math.floor(s / 3600), math.floor(s % 3600 / 60))
-end
-
---- The text on a box's top edge. Quiet unless something needs attention.
----@return table[] chunks
-function View:label(c)
-  local cs = self:state_of(c)
-  local out = {}
-  local function add(text, hl)
-    out[#out + 1] = { (#out > 0 and "  " or "") .. text, hl }
-  end
-  if cs.state == "running" then
-    local so_far = cs.started and math.floor(vim.uv.hrtime() / 1e9 - cs.started) or 0
-    add(so_far < 1 and "● running" or "● " .. (seconds(so_far):gsub("%.0s", "s")), "UraynusPromptRunning")
-  elseif cs.state == "queued" then
-    add("queued", "UraynusPromptQueued")
-  elseif cs.state == "aborted" then
-    add("skipped, an earlier cell failed", "UraynusStale")
-  else
-    local failed = cs.state == "error"
-    if cs.count then
-      add(tostring(cs.count), failed and "UraynusPromptError" or "UraynusQuiet")
-    end
-    if failed then
-      add(cs.elapsed and "failed after " .. seconds(cs.elapsed) or "failed", "UraynusPromptError")
-    elseif cs.elapsed and cs.state == "done" then
-      add(seconds(cs.elapsed), "UraynusFaint")
-    end
-    if cells.is_stale(c, cs) then
-      add("edited since run", "UraynusStale")
-    end
-  end
-  if c.title ~= "" then
-    add(c.title, "UraynusQuiet")
-  end
-  return out
-end
-
-local function width_of(chunks)
-  local w = 0
-  for _, chunk in ipairs(chunks) do
-    w = w + api.nvim_strwidth(chunk[1])
-  end
-  return w
-end
-
---- Cut chunks to at most `width` columns.
-local function cut(chunks, width)
-  if width_of(chunks) <= width then
-    return chunks
-  end
-  local out, room = {}, width - 1
-  for _, chunk in ipairs(chunks) do
-    local w = api.nvim_strwidth(chunk[1])
-    if w > room then
-      out[#out + 1] = { vim.fn.strcharpart(chunk[1], 0, math.max(room, 0)) .. (width > 0 and "…" or ""), chunk[2] }
-      break
-    end
-    out[#out + 1] = chunk
-    room = room - w
-  end
-  return out
-end
-
-local ACTIONS = {
-  { name = "above", icon = "↑", text = "Run above" },
-  { name = "below", icon = "↓", text = "Run below" },
-  { name = "delete", icon = "×", text = "Delete" },
-}
-local ADD = {
-  { name = "code", icon = "+", text = "Code" },
-  { name = "markdown", icon = "+", text = "Text" },
-}
-
----@param room integer columns there are
----@param between string
----@return table[] chunks, {name: string, s: integer, e: integer}[] buttons, integer width
-local function buttons(list, hl, room, between, between_hl)
-  for _, long in ipairs({ true, false }) do
-    local chunks, spots, col = {}, {}, 0
-    for i, b in ipairs(list) do
-      if i > 1 then
-        chunks[#chunks + 1] = { between, between_hl }
-        col = col + api.nvim_strwidth(between)
-      end
-      local text = (" %s%s "):format(b.icon, long and " " .. b.text or "")
-      chunks[#chunks + 1] = { text, hl }
-      spots[i] = { name = b.name, s = col, e = col + api.nvim_strwidth(text) }
-      col = spots[i].e
-    end
-    if col <= room then
-      return chunks, spots, col
-    end
-  end
-  return {}, {}, 0
-end
-
---- "Run above / Run below / Delete" on the selected cell's `# %%` row, at the right.
---- Columns are relative to the text area.
----@return table[] chunks, table[] buttons, integer start
-function View:actions(c)
-  if c ~= self.cell or not config.cell_actions then
-    return {}, {}, self.width
-  end
-  local b, border = self:box(c)
-  local code = c.kind == "code"
-  local right = self.width - (code and 2 or 0)
-  local taken = code and width_of(self:label(c)) + 4 or 10
-  local chunks, spots, w = buttons(ACTIONS, "UraynusCellAction", right - taken, code and b.h or " ", border)
-  for _, s in ipairs(spots) do
-    s.s, s.e = s.s + right - w, s.e + right - w
-  end
-  return chunks, spots, right - w
-end
-
---- The "+ Code  + Text" bar under the selected cell, centred.
----@return table chunks, table[] buttons
-function View:insert_bar()
-  local chunks, spots, w = buttons(ADD, "UraynusInsertButton", self.width, "   ")
-  local left = math.floor((self.width - w) / 2)
-  for _, s in ipairs(spots) do
-    s.s, s.e = s.s + left, s.e + left
-  end
-  table.insert(chunks, 1, { (" "):rep(left) })
-  chunks[#chunks + 1] = { (" "):rep(self.width - left - w) }
-  return chunks, spots
+--- Last row inside a cell's box.
+function View:bottom(c)
+  return self:separator(c) and c.last - 1 or c.last
 end
 
 --- How many virtual lines of its own a text cell has below its last line (a heading's rule,
---- a table's border): they come before those in `parts`.
+--- a table's border).
 function View:rules_below(c)
-  local line = c.markdown and c.markdown[self:bottom(c) - c.first + 1]
+  local line = c.markdown and c.markdown[c.anchor - c.first + 1]
   return line and line.below and 1 or 0
-end
-
---- The blank buffer line after the selected cell that shows the insert bar, if there is one.
-function View:bar_row(c)
-  if config.insert_buttons and c == self.cell and self.last < c.last then
-    return self.last + 1
-  end
 end
 
 -- ─────────────────────── drawn with the line ───────────────────────
@@ -251,41 +94,37 @@ local function text_at(buf, row)
 end
 
 function View:draw_top(c)
-  local b, border = self:box(c)
+  local corner = box.border(self, c).tr
+  local actions = box.actions(self, c)
+  if self.inserting and c.row == self.row then -- the line stays readable while one types
+    local used = vim.fn.strdisplaywidth(text_at(self.buf, c.row)) + 1
+    local edge = box.edge(self, c, {}, used, actions, corner)
+    return put(self.buf, c.row, 0, { virt_text = edge, virt_text_pos = "eol" })
+  end
+  local label = box.cut(box.label(self, c), self.width - 3)
+  if #label > 0 then
+    label[#label + 1] = { " " }
+  end
+  self:draw_edge(c.row, box.edge(self, c, label, box.width_of(label), actions, corner))
   local line = text_at(self.buf, c.row)
-  local typing = self.inserting and c.row == self.row -- then the line stays readable
-  local chunks, used
-  if typing then
-    chunks, used = {}, vim.fn.strdisplaywidth(line) + 1
-  else
-    chunks = cut(self:label(c), self.width - 3)
-    if #chunks > 0 then
-      chunks[#chunks + 1] = { " " }
-    end
-    used = width_of(chunks)
-  end
-  local actions, _, start = self:actions(c)
-  if #actions > 0 and used < start then
-    chunks[#chunks + 1] = { b.h:rep(start - used), border }
-    vim.list_extend(chunks, actions)
-    used = self.width - 2
-  end
-  chunks[#chunks + 1] = { b.h:rep(self.width - 1 - used) .. b.tr, border }
-  put(self.buf, c.row, 0, {
-    virt_text = chunks,
-    virt_text_pos = typing and "eol" or nil,
-    virt_text_win_col = not typing and 0 or nil,
-    hl_mode = self.visual and "combine" or "replace", -- show that it is selected
-  })
-  if not typing and #line > self.width then
+  if #line > self.width then
     put(self.buf, c.row, 0, { end_col = #line, conceal = "" }) -- a long title would show on the next row
   end
+end
+
+--- Draw over a whole line.
+function View:draw_edge(row, chunks)
+  put(self.buf, row, 0, {
+    virt_text = chunks,
+    virt_text_win_col = 0,
+    hl_mode = self.visual and "combine" or "replace", -- show that it is selected
+  })
 end
 
 --- The right edge, on every screen row of a line that has room for it: a wrapped line of
 --- code goes through the edge instead of losing a character to it.
 function View:draw_right(c, row)
-  local b, border = self:box(c)
+  local b, border = box.border(self, c)
   local function edge(col, gap)
     put(self.buf, row, col, { virt_text = { { gap .. b.v, border } }, virt_text_win_col = self.width - #gap - 1 })
   end
@@ -305,17 +144,18 @@ function View:draw_right(c, row)
   end
 end
 
---- Why the cell failed, next to the line that did.
+--- Point at the line that failed. The message is in the output below; with that hidden, here.
 function View:draw_error(c, row)
   local cs = self:state_of(c)
   local err = cs.state == "error" and cs.rendered and cs.rendered.error
   if not err or err.count ~= cs.count or c.first + err.line - 1 ~= row or cells.is_stale(c, cs) then
     return
   end
-  local room = self.width - vim.fn.strdisplaywidth(text_at(self.buf, row)) - 7
-  if room >= 12 then
+  local room = self.width - vim.fn.strdisplaywidth(text_at(self.buf, row)) - 3
+  if room > 0 then
+    local text = "  ←" .. (cs.folded and " " .. err.message or "")
     put(self.buf, row, 0, {
-      virt_text = cut({ { "   ← " .. err.message, "UraynusError" } }, room + 5),
+      virt_text = box.cut({ { text, "UraynusPromptError" } }, room),
       virt_text_pos = "eol",
       priority = 90,
     })
@@ -329,9 +169,9 @@ function View:draw_folded(c)
     first = first:gsub("^" .. vim.pesc(state(self.buf).comment) .. "[%s#]*", "")
   end
   local count = ("  %d lines"):format(c.last - c.start + 1)
-  local text = cut({ { "▸ " .. vim.trim(first), "UraynusQuiet" } }, self.width - #count - 1)
+  local text = box.cut({ { "▸ " .. vim.trim(first), "UraynusQuiet" } }, self.width - #count - 1)
   text[#text + 1] = { count, "UraynusFaint" }
-  text[#text + 1] = { (" "):rep(math.max(self.width - width_of(text), 0)) }
+  text[#text + 1] = { (" "):rep(math.max(self.width - box.width_of(text), 0)) }
   put(self.buf, c.row, 0, { virt_text = text, virt_text_win_col = 0, hl_mode = "combine" })
 end
 
@@ -340,10 +180,7 @@ function View:draw_markdown(c, row)
     if self.inserting and row == self.row then
       return
     end
-    local actions_, _, start = self:actions(c)
-    local line = { { (" "):rep(start) } }
-    put(self.buf, row, 0, { virt_text = vim.list_extend(line, actions_), virt_text_win_col = 0, hl_mode = "combine" })
-    return
+    return put(self.buf, row, 0, { virt_text = box.bare(box.actions(self, c)), virt_text_win_col = 0, hl_mode = "combine" })
   end
   local line = c.markdown and c.markdown[row - c.first + 1]
   if line then
@@ -360,15 +197,22 @@ function View:draw_line(row)
   if not c then
     return
   end
-  if row == c.row and self.folded[c] == "all" then
-    self:draw_folded(c)
-  elseif row == self:bar_row(c) then
-    put(self.buf, row, 0, { virt_text = self:insert_bar(), virt_text_win_col = 0 })
-  elseif c.kind ~= "code" then
+  local code = c.kind == "code"
+  if self.folded[c] == "all" then
+    if row == c.row then
+      self:draw_folded(c)
+    end
+  elseif row == self:separator(c) then
+    if code then
+      self:draw_edge(row, box.bottom_edge(self, c))
+    elseif c == self.cell then
+      put(self.buf, row, 0, { virt_text = box.bare(box.adding(self, c)), virt_text_win_col = 0, hl_mode = "combine" })
+    end
+  elseif not code then
     self:draw_markdown(c, row)
   elseif row == c.row then
     self:draw_top(c)
-  elseif row <= self:bottom(c) then
+  else
     self:draw_right(c, row)
     self:draw_error(c, row)
   end
@@ -376,55 +220,53 @@ end
 
 -- ─────────────────────── lines between lines ───────────────────────
 
---- Is the end of a cell in a closed fold of the current window?
+--- Is a cell, or the end of it, in a closed fold of the current window?
 ---@return "all"|"end"|nil what of the cell is folded
----@return integer last row of the fold
+---@return integer? last row of the fold
 function View:fold(c)
-  local lnum = self:bottom(c) + 1
-  local first = vim.fn.foldclosed(lnum)
-  if first > 0 then
-    return first - 1 <= c.start and "all" or "end", vim.fn.foldclosedend(lnum) - 1
+  local first = vim.fn.foldclosed(c.start + 1)
+  if first > 0 and vim.fn.foldclosedend(first) > self:bottom(c) then
+    return "all"
   end
-  return nil, 0
+  local lnum = (self:separator(c) or c.last) + 1
+  if vim.fn.foldclosed(lnum) > 0 then
+    return "end", vim.fn.foldclosedend(lnum) - 1
+  end
 end
 
 --- The virtual lines after a cell, and what each of them is.
 function View:lines_after(c)
   local lines, parts = {}, {}
-  local function add(part, line)
+  local function add(part, ...)
+    local line = { { self.pad } }
+    for _, chunks in ipairs({ ... }) do
+      vim.list_extend(line, chunks)
+    end
     lines[#lines + 1], parts[#parts + 1] = line, part
   end
-  local bottom = self:bottom(c)
-  local blank = self.pad .. (" "):rep(column.WIDTH)
-  if c.kind == "code" then
-    local b, border = self:box(c)
-    if bottom < c.first then
-      -- nothing under the `# %%` line yet: show the empty box all the same
-      local button, hl = self:button(c)
-      add("body", {
-        { self.pad },
-        { b.v, border },
-        { button, hl },
-        { b.v, border },
-        { (" "):rep(self.width) },
-        { b.v, border },
-      })
+  local separator = self:separator(c)
+  if c.kind ~= "code" then
+    if not separator and c == self.cell then
+      add("edge", { { (" "):rep(column.WIDTH) } }, box.bare(box.adding(self, c)))
     end
-    add("edge", { { self.pad }, { b.bl .. b.h:rep(3) .. b.tu .. b.h:rep(self.width) .. b.br, border } })
-    local cs = self:state_of(c)
-    if output.has(cs) then
-      for i, line in ipairs(output.lines(cs, self.width, self.pad)) do
-        add(i == 1 and "fold" or "output", line)
-      end
+    return lines, parts
+  end
+  if c.last < c.first then
+    -- nothing under the `# %%` line yet: show the empty box all the same
+    local b, border = box.border(self, c)
+    add("body", box.side(self, c, true), { { (" "):rep(self.width - 1) }, { b.v, border } })
+  end
+  if not separator then
+    add("edge", box.bottom_left(self, c), box.bottom_edge(self, c))
+  end
+  local cs = self:state_of(c)
+  if output.has(cs) then
+    for i, line in ipairs(output.lines(cs, self.width, self.pad)) do
+      lines[#lines + 1], parts[#parts + 1] = line, i == 1 and "fold" or "output"
     end
   end
-  -- there is always a gap before the next cell, and the insert bar is in it
-  if bottom == c.last then
-    if c == self.cell and config.insert_buttons then
-      add("bar", vim.list_extend({ { blank } }, (self:insert_bar())))
-    elseif c.kind == "code" then
-      add("gap", { { "" } })
-    end
+  if c.last + 1 < api.nvim_buf_line_count(self.buf) then
+    add("gap")
   end
   return lines, parts
 end
@@ -465,11 +307,14 @@ function View:update(c)
     end)
   end
   self.folded[c] = folded
-  local row, above = self:bottom(c), false
+  local row, above = self:separator(c) or c.last, false
   if folded == "end" and last + 1 < api.nvim_buf_line_count(self.buf) then
     row, above = last + 1, true -- lines in a closed fold can't have virtual lines
   end
-  local lines, parts = self:lines_after(c)
+  local lines, parts = {}, {}
+  if folded ~= "all" then
+    lines, parts = self:lines_after(c)
+  end
   if #lines > 0 then
     mark(row, 0, {
       virt_lines = lines,
@@ -519,25 +364,23 @@ end
 function View:follow()
   local row = api.nvim_win_get_cursor(self.win)[1] - 1
   local c = cells.cell_at(self.buf, row)
-  local last = c and (row > c.anchor and row <= c.last and row or c.anchor) or 0
-  local old = self.cell
-  local moved = row ~= self.row
+  local old, moved = self.cell, row ~= self.row
+  self.row, self.cell = row, c
+  local open = c ~= nil and not self:separator(c)
   local changed = {}
-  if c ~= old or last ~= self.last then
+  if c ~= old then
     changed = { old and not old.gone and old or nil }
-    if c and c ~= old then
-      changed[#changed + 1] = c
+    changed[#changed + 1] = c
+    if old then
+      self:state_of(old).follow = nil
     end
-  elseif moved and c and c.kind ~= "code" then
-    changed = { c } -- the cursor's line shows its source
+  elseif c and (open ~= self.open or moved and c.kind ~= "code") then
+    changed = { c } -- in a text cell the cursor's line shows its source
   end
+  self.open = open
   for _, x in ipairs(changed) do
     self.drawn[x] = nil
   end
-  if old and c ~= old then
-    self:state_of(old).follow = nil
-  end
-  self.row, self.cell, self.last = row, c, last
   return changed
 end
 
@@ -556,15 +399,19 @@ function View:reveal()
   elseif cs.follow ~= top then
     cs.follow = nil -- the user scrolled: leave the window alone
   end
+  local last = self:separator(c) or c.last
   local parts = #(self.parts[c] or {})
   if not cs.follow and c ~= layout[#layout] then
-    parts = self.row == self.last and math.min(parts, 1) or 0 -- just the bottom edge
+    if self.row < self:bottom(c) then
+      return
+    end
+    parts = self.open and 1 or 0 -- just the bottom edge
   end
   local line = vim.fn.winline()
-  local below = api.nvim_win_text_height(self.win, { start_row = self.row, end_row = self.last }).all - 1 + parts
+  local below = api.nvim_win_text_height(self.win, { start_row = self.row, end_row = last }).all - 1 + parts
   local missing = below - (vim.fn.winheight(self.win) - line)
   local scroll = math.min(missing, line - 1 - vim.wo[self.win].scrolloff)
-  if parts > 0 and scroll > 0 then
+  if scroll > 0 then
     vim.cmd.normal({ args = { scroll .. vim.keycode("<C-e>") }, bang = true })
     local after = vim.fn.winsaveview()
     cs.follow = cs.follow and after.topline .. ":" .. after.topfill
@@ -699,7 +546,7 @@ function M.cursor_moved(win)
     v:update(c)
     v:redraw_cell(c)
   end
-  if v.row == v.last then
+  if v.cell and v.row >= v:bottom(v.cell) then
     v:reveal()
   end
 end
@@ -711,9 +558,11 @@ function M.mode_changed(win, inserting)
     return
   end
   v.inserting = inserting
-  if v.cell and (v.cell.kind ~= "code" or v.row == v.cell.row) then
-    v:update(v.cell)
-    redraw(win, v.row, v.row + 1)
+  local c = v.cell
+  if c and (c.kind ~= "code" or v.row == c.row or v.row == c.last) then
+    v:follow()
+    v:update(c)
+    v:redraw_cell(c)
   end
 end
 
@@ -796,7 +645,7 @@ end
 function M.reset(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
-    v.marks, v.drawn, v.parts, v.cell, v.row, v.last = {}, {}, {}, nil, nil, nil
+    v.marks, v.drawn, v.parts, v.cell, v.row = {}, {}, {}, nil, nil
     v:sync()
   end
 end

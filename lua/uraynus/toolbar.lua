@@ -22,13 +22,13 @@ end
 
 -- Only what a reader reaches for all the time. Running one cell is the ▶ on the cell;
 -- restarting, clearing and changing the kernel are in the kernel menu on the right.
----@type {icon: string, label: string, hl: string, busy?: boolean, fn: fun()}[]
+---@type {long: string, short: string, hl: string, busy?: boolean, fn: fun()}[]
 M.buttons = {
-  { icon = "▶", label = "Run all", hl = "UraynusButtonRun", fn = function() require("uraynus.actions").run("all") end },
-  { icon = "+", label = "Code", hl = "UraynusButton", fn = add_cell("code") },
-  { icon = "¶", label = "Text", hl = "UraynusButton", fn = add_cell("markdown") },
-  { icon = "≡", label = "Outline", hl = "UraynusButton", fn = function() require("uraynus.actions").outline() end },
-  { icon = "■", label = "Stop", hl = "UraynusButtonStop", busy = true, fn = function() require("uraynus.kernel").interrupt() end },
+  { long = "▶ Run all", short = "▶", hl = "UraynusButtonRun", fn = function() require("uraynus.actions").run("all") end },
+  { long = "+ Code", short = "+", hl = "UraynusButton", fn = add_cell("code") },
+  { long = "+ Text", short = "¶", hl = "UraynusButton", fn = add_cell("markdown") },
+  { long = "≡ Outline", short = "≡", hl = "UraynusButton", fn = function() require("uraynus.actions").outline() end },
+  { long = "■ Stop", short = "■", hl = "UraynusButtonStop", busy = true, fn = function() require("uraynus.kernel").interrupt() end },
 }
 local KERNEL = 99 -- number of the kernel's click region
 
@@ -63,7 +63,7 @@ function M.render()
     local parts, used = {}, 0
     for i, b in ipairs(M.buttons) do
       if busy or not b.busy then
-        local text = labels and (" %s %s "):format(b.icon, b.label) or (" %s "):format(b.icon)
+        local text = (" %s "):format(labels and b.long or b.short)
         used = used + api.nvim_strwidth(text) + 1
         parts[#parts + 1] = ("%%#%s#%%%d@UraynusClick@%s%%X"):format(b.hl, i, text)
       end

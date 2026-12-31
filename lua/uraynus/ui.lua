@@ -19,14 +19,40 @@ function M.blend(a, b, t)
   return ("#%02x%02x%02x"):format(r[1], r[2], r[3])
 end
 
+--- Contrast of two colours, 1 to 21 (WCAG: text wants 4.5).
+local function contrast(a, b)
+  local function luminance(x)
+    local sum = 0
+    for i, weight in ipairs({ 0.2126, 0.7152, 0.0722 }) do
+      local v = math.floor(x / 256 ^ (3 - i)) % 256 / 255
+      sum = sum + weight * (v <= 0.04045 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4)
+    end
+    return sum
+  end
+  local la, lb = luminance(a), luminance(b)
+  return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
+end
+
+--- The colour nearest to `from`, on the way to `to`, that can be read on `bg`: "#rrggbb".
+local function readable(from, to, bg, ratio)
+  for t = 0, 1, 0.02 do
+    local mixed = M.blend(from, to, t)
+    if contrast(tonumber(mixed:sub(2), 16), bg) >= ratio then
+      return mixed
+    end
+  end
+  return ("#%06x"):format(to)
+end
+
 local function get_hl(name)
   local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
   return ok and hl or {}
 end
 
 --- The plugin's colours, made from the colorscheme's own. Few on purpose: one accent for
---- the selected cell, red for failures, and two greys for everything one doesn't need to
---- read. `default = true`: a colorscheme or the user can set any of them.
+--- the selected cell, one for what is running, red for failures, and two greys for what one
+--- doesn't need to read. The greys have the same contrast in every colorscheme.
+--- `default = true`: a colorscheme or the user can set any of them.
 function M.setup_highlights()
   local function set(name, opts)
     opts.default = true
@@ -45,69 +71,84 @@ function M.setup_highlights()
   -- transparent themes have no Normal background: assume the terminal's is near black/white
   local bg = normal.bg or (dark and 0x101010 or 0xf8f8f8)
   local fg = normal.fg or (dark and 0xe0e0e0 or 0x202020)
-  local accent = get_hl("Function").fg or get_hl("Title").fg or fg
-  local red = get_hl("DiagnosticError").fg or get_hl("ErrorMsg").fg
-  local green = get_hl("DiagnosticOk").fg or get_hl("String").fg
   M.page = { bg = ("#%06x"):format(bg), fg = ("#%06x"):format(fg) }
 
+  --- A colour of the colorscheme, with enough contrast for text.
+  local function colour(...)
+    local hl = get_hl(first(...) or "Normal")
+    return { fg = readable(hl.fg or fg, fg, bg, 4.5), ctermfg = hl.ctermfg }
+  end
+  --- cterm: for 'notermguicolors', from the 24 greys of a 256 colour terminal
+  local function grey(ratio, on_dark, on_light)
+    return { fg = readable(bg, fg, bg, ratio), ctermfg = dark and on_dark or on_light }
+  end
+  local function bold(hl)
+    return vim.tbl_extend("force", hl, { bold = true })
+  end
+  local accent = colour("Function", "Title")
+  local running = colour("DiagnosticWarn", "WarningMsg")
+  local failed = colour("DiagnosticError", "ErrorMsg")
+  local run = colour("DiagnosticOk", "String")
+
   -- labels and buttons: there, but quieter than code and results
-  set("UraynusQuiet", { fg = M.blend(bg, fg, 0.62) })
-  set("UraynusFaint", { fg = M.blend(bg, fg, 0.42) })
+  set("UraynusQuiet", grey(5.8, 248, 240))
+  set("UraynusFaint", grey(4.5, 245, 242))
 
   -- boxes
-  set("UraynusCellBorder", { fg = M.blend(bg, fg, 0.28) })
-  set("UraynusCellBorderActive", { fg = accent })
+  set("UraynusCellBorder", grey(1.9, 239, 250))
+  set("UraynusCellBorderActive", accent)
   set("UraynusStrip", {})
-  set("UraynusStripRun", { fg = green, bold = true })
-  set("UraynusStripStop", { fg = red, bold = true })
+  set("UraynusStripRun", run)
+  set("UraynusPromptRunning", running)
+  set("UraynusPromptError", failed)
+  set("UraynusErrorTitle", bold(failed))
   for name, link in pairs({
+    UraynusStripStop = "UraynusPromptRunning",
     UraynusCellAction = "UraynusQuiet",
-    UraynusInsertButton = "UraynusQuiet",
     UraynusPlaceholder = "UraynusFaint",
-    UraynusStale = "DiagnosticWarn",
+    UraynusStale = "UraynusQuiet",
     UraynusPromptQueued = "UraynusQuiet",
-    UraynusPromptRunning = "DiagnosticWarn",
-    UraynusPromptDone = "DiagnosticOk",
-    UraynusPromptError = "DiagnosticError",
+    UraynusPromptDone = "UraynusStripRun",
     -- toolbar
     UraynusToolbar = "WinBar",
     UraynusButton = "UraynusQuiet",
-    UraynusButtonRun = "DiagnosticOk",
-    UraynusButtonStop = "DiagnosticError",
+    UraynusButtonRun = "UraynusStripRun",
+    UraynusButtonStop = "UraynusPromptRunning",
     -- output (the engine names these)
     UraynusOutput = "Normal",
     UraynusStderr = "UraynusQuiet",
-    UraynusWarning = "DiagnosticWarn",
-    UraynusError = "DiagnosticError",
-    UraynusDim = "Comment",
+    UraynusWarning = "UraynusPromptRunning",
+    UraynusError = "UraynusPromptError",
+    UraynusDim = "UraynusFaint",
     UraynusImage = "Special",
-    UraynusRule = "WinSeparator",
+    UraynusRule = "UraynusCellBorder",
     UraynusAnsiBold = "Bold",
   }) do
     set(name, { link = link })
   end
-  set("UraynusErrorTitle", { fg = red, bold = true })
   for i, name in ipairs(ansi) do
-    set("UraynusAnsi" .. name, { fg = vim.g["terminal_color_" .. (i - 1)] or fallback[i] })
-    set("UraynusAnsiBright" .. name, { fg = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8] })
+    set("UraynusAnsi" .. name, { fg = vim.g["terminal_color_" .. (i - 1)] or fallback[i], ctermfg = i - 1 })
+    set("UraynusAnsiBright" .. name, { fg = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8], ctermfg = i + 7 })
   end
 
   -- Text cells. nocombine: they are comments underneath, whose italic must not show.
   -- Heading levels differ by weight and colour, as a terminal has one font size.
-  set("UraynusMarkdown", { fg = normal.fg, nocombine = true })
-  set("UraynusRaw", { link = "Comment" })
-  set("UraynusMdH1", { fg = accent, bold = true })
-  set("UraynusMdH1Rule", { fg = accent })
-  set("UraynusMdH2", { fg = fg, bold = true })
+  set("UraynusMarkdown", { fg = normal.fg, ctermfg = normal.ctermfg, nocombine = true })
+  set("UraynusRaw", { link = "UraynusQuiet" })
+  set("UraynusMdH1", bold(accent))
+  set("UraynusMdH1Rule", accent)
+  set("UraynusMdH2", { fg = fg, ctermfg = normal.ctermfg, bold = true })
   for i = 3, 6 do
-    set("UraynusMdH" .. i, { fg = M.blend(bg, fg, 0.62), bold = true, italic = i > 3 })
+    local quiet = bold(grey(5.8, 248, 240))
+    quiet.italic = i > 3
+    set("UraynusMdH" .. i, quiet)
   end
   set("UraynusMdBold", { bold = true })
   set("UraynusMdItalic", { italic = true })
   set("UraynusMdStrike", { strikethrough = true })
   set("UraynusMdUnderline", { underline = true })
   set("UraynusMdTable", { link = "UraynusCellBorder" })
-  set("UraynusMdFence", { link = "Comment" })
+  set("UraynusMdFence", { link = "UraynusFaint" })
   set("UraynusMdCode", { link = first("@markup.raw.markdown_inline", "@markup.raw", "String") })
   set("UraynusMdLink", { link = first("@markup.link.label.markdown_inline", "@markup.link", "Underlined") })
   set("UraynusMdBullet", { link = first("@markup.list.markdown", "@markup.list", "Special") })

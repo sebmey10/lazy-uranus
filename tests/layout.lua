@@ -41,8 +41,8 @@ local verify = [[
     for _, mark in ipairs(v.marks[x] or {}) do
       local m = vim.api.nvim_buf_get_extmark_by_id(buf, v.ns, mark, { details = true })
       count = count + 1
-      if m[3].virt_lines_leftcol and m[1] ~= v:bottom(x) then
-        return ("the lines after cell %s are at row %d, it ends at %d"):format(x.id, m[1], v:bottom(x))
+      if m[3].virt_lines_leftcol and m[1] ~= (v:separator(x) or x.last) then
+        return ("the lines after cell %s are at row %d, it ends at %d"):format(x.id, m[1], v:separator(x) or x.last)
       end
     end
   end

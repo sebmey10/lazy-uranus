@@ -287,6 +287,10 @@ local script_only = {
   F404 = true, -- `from __future__` not at the top
   D100 = true, -- module without docstring
   INP001 = true, -- not part of a package
+  I001 = true, -- imports not sorted: cells import what they need; format on save still sorts
+  W391 = true, -- blank lines at the end of the file
+  E302 = true, -- two blank lines around functions: the edges of a cell do that
+  E305 = true,
 }
 
 local unused_value = {

@@ -1,8 +1,9 @@
--- The left side of the cell boxes, in 'statuscolumn': ┃ ▶ ┃
+-- The left side of the cell boxes, in 'statuscolumn': ┃ ▶
 --
 -- It isn't text and it isn't in the text: the cursor can't enter it, every wrapped line and
 -- foreign virtual line gets it, and the columns of the code are the real ones. The user's
 -- own status column (line numbers, signs, folds) is kept in front of it.
+local box = require("uraynus.box")
 local cells = require("uraynus.cells")
 
 local M = {}
@@ -27,25 +28,29 @@ local function user_column(win, format)
   return "%C%s" .. (numbers or "")
 end
 
-local function box_part(view, st, row, virtual)
+--- Chunks as text for 'statuscolumn'.
+local function format(chunks)
+  local out = {}
+  for i, chunk in ipairs(chunks) do
+    out[i] = ("%%#%s#%s"):format(chunk[2], chunk[1])
+  end
+  return table.concat(out) .. "%*"
+end
+
+local function box_part(view, st, row, virtnum)
   local c = cells.drawn_at(st, row)
-  if not c or c.kind ~= "code" then
+  if not c or c.kind ~= "code" or view.folded[c] == "all" then
     return BLANK
   end
-  local bottom = view:bottom(c)
-  if row > bottom or (virtual and row == bottom) then
-    return BLANK
-  end
-  local b, border = view:box(c)
+  local virtual = virtnum < 0
   if row == c.row and not virtual then
-    local label = #view:label(c) > 0
-    return ("%%#%s#%s%s"):format(border, b.tl .. b.h:rep(3) .. b.td, label and " " or b.h)
+    return format(box.top_left(view, c))
+  elseif row == view:separator(c) then
+    return virtual and BLANK or format(box.bottom_left(view, c))
+  elseif virtual and row == c.last then
+    return BLANK -- below the bottom edge
   end
-  local button, hl = "   ", "UraynusStrip"
-  if row == c.first and vim.v.virtnum == 0 then
-    button, hl = view:button(c)
-  end
-  return ("%%#%s#%s%%#%s#%s%%#%s#%s%%* "):format(border, b.v, hl, button, border, b.v)
+  return format(box.side(view, c, row == c.first and virtnum == 0))
 end
 
 function M.render()
@@ -59,7 +64,7 @@ function M.render()
   if not user:find("%=", 1, true) then
     user = user .. "%=" -- ours stays at the right, next to the text
   end
-  return user .. box_part(view, st, vim.v.lnum - 1, vim.v.virtnum < 0)
+  return user .. box_part(view, st, vim.v.lnum - 1, vim.v.virtnum)
 end
 
 return M
