@@ -346,12 +346,12 @@ end
 --- server), in a scratch buffer next to the notebook so the project's settings apply.
 ---@return string[]? lines, string? err
 local function run_formatter(buf, lines)
-  local dir = vim.fs.dirname(api.nvim_buf_get_name(buf))
+  local path = vim.fs.joinpath(vim.fs.dirname(api.nvim_buf_get_name(buf)), ("uraynus-cells-%d.py"):format(vim.uv.os_getpid()))
   local ignored = vim.o.eventignore
   vim.o.eventignore = "all"
   local scratch = api.nvim_create_buf(false, false)
   local ok, err = pcall(function()
-    api.nvim_buf_set_name(scratch, vim.fs.joinpath(dir, ("cells-%d.py"):format(scratch)))
+    api.nvim_buf_set_name(scratch, path)
     vim.bo[scratch].swapfile = false
     vim.bo[scratch].filetype = "python"
     vim.bo[scratch].expandtab, vim.bo[scratch].shiftwidth = vim.bo[buf].expandtab, vim.bo[buf].shiftwidth
@@ -363,6 +363,11 @@ local function run_formatter(buf, lines)
     api.nvim_buf_call(scratch, function()
       local has_conform, conform = pcall(require, "conform")
       if has_conform then
+        for _, f in ipairs(conform.list_formatters(scratch)) do
+          if f.name == "isort" then
+            vim.fn.writefile({}, path) -- it leaves the text alone when there is no such file
+          end
+        end
         local failed
         conform.format({ bufnr = scratch, async = false, quiet = true, timeout_ms = 3000, lsp_format = "fallback" }, function(e)
           failed = e
@@ -377,6 +382,7 @@ local function run_formatter(buf, lines)
   end)
   local result = ok and api.nvim_buf_get_lines(scratch, 0, -1, false) or nil
   pcall(api.nvim_buf_delete, scratch, { force = true })
+  vim.uv.fs_unlink(path)
   vim.o.eventignore = ignored
   return result, not ok and tostring(err) or nil
 end

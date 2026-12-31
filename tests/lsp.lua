@@ -257,7 +257,7 @@ else
   vim.cmd.write()
   check(not vim.bo[buf].modified, "and it saves")
   check(#vim.fn.getbufinfo({ buflisted = 0 }) == #vim.tbl_filter(function(b)
-    return not b.name:find("cells%-")
+    return not b.name:find("uraynus%-cells")
   end, vim.fn.getbufinfo({ buflisted = 0 })), "no scratch buffers left")
 
   -- an ordinary Python file next to it
