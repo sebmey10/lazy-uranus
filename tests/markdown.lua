@@ -142,10 +142,32 @@ type_in("9. nine", 1, { "o", "ten" }, { "# 9. nine", "# 10. ten" }, "numbers cou
 type_in("- [x] a b", 1, { "$i", "<CR>" }, { "# - [x] a ", "# - [ ] b" }, "an item is split in two tasks")
 type_in("> a", 1, { "A", "<CR>", "b" }, { "# > a", "# > b" }, "quotes go on")
 type_in("text", 1, { "0ix" }, { "# xtext" }, "the cursor doesn't enter the comment sign")
-type_in("a\n- b", 2, { "I", "<BS>", "<BS>", "<BS>" }, { "# a- b" }, "<BS> joins with the line above")
+type_in("a\n- b", 2, { "I", "<BS>" }, { "# a- b" }, "<BS> joins with the line above")
+type_in("a\n\nb", 2, { "A", "<BS>", "c" }, { "# ac", "# b" }, "and takes an empty line away")
+type_in("a", 1, { "I", "<BS>", "<C-w>", "b" }, { "# ba" }, "but not the cell's edge")
+type_in("a\nb", 2, { "cc", "## H" }, { "# a", "# ## H" }, "a line that was emptied stays text")
+type_in("a b", 1, { "A", "<C-u>", "<C-u>", "#", " H" }, { "# # H" }, "also with <C-u>")
+type_in("a b", 1, { "0D", "i", "c" }, { "# c" }, "typing starts behind the comment sign")
+type_in("a", 2, { "i", "## H" }, { "# a", "# ## H" }, "so does what is typed on the blank line below it")
+type_in("a", 1, { "O", "x" }, { "# x", "# a" }, "O makes a line of text")
+type_in("a", 0, { "o", "## H" }, { "# ## H", "# a" }, "and o on the cell's edge")
 type_in("a", 1, { ":let @a = \"## H\\n\\nb\\n\"<CR>", "\"ap" }, { "# a", "# ## H", "#", "# b" }, "pasted lines become text")
 type_in("a", 1, { ":let @a = \"## H\\n\\nb\\n\"<CR>", "\"ap", "u" }, { "# a" }, "with one undo")
 type_in("- " .. ("word "):rep(8) .. "end", 1, { ":set tw=30<CR>", "gww" }, { "# - word word word word word", "#   word word word end" }, "gw keeps items lined up")
+
+do
+  local c = child.new()
+  c.open({ { "x = 1" }, { "text", "markdown" } })
+  c.keys("4GOy = 2<Esc>")
+  check(c.lua("return vim.api.nvim_buf_get_lines(0, 3, 4, false)[1]") == "y = 2", "O on a text cell's edge writes code in the cell above")
+  for _, k in ipairs({ "G", "o", "<CR>", "# %%", "<CR>", "z" }) do
+    c.keys(k)
+  end
+  local new = c.lua("local new = nb.layout(buf)[3] return new and { kind = new.kind, text = new.text } or false")
+  check(new and new.kind == "code" and new.text == "z", "a cell can be started by hand below text")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
 
 do
   local c = child.new()

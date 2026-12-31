@@ -1,5 +1,6 @@
 -- Typing in text cells. Their lines are comments in the buffer; this keeps the comment sign
--- out of the way: the cursor doesn't enter it, new and pasted lines get it, lists go on.
+-- out of the way: the cursor doesn't enter it, new and pasted lines get it, lists go on. And
+-- in all cells <BS> stops at the box.
 local cells = require("uraynus.cells")
 
 local M = {}
@@ -67,7 +68,7 @@ local function continued(text)
   return (quote or "") .. indent .. bullet .. gap .. (box and "[ ] " or "")
 end
 
---- After <CR> in a list item: start the next one.
+--- A new line: after <CR> in a list item the next one starts.
 local function go_on(st, buf)
   local row, col = unpack(api.nvim_win_get_cursor(0))
   row = row - 1
@@ -117,10 +118,63 @@ local function add_signs(st, buf, first, last)
   end
 end
 
+--- The cursor's line, one key ago. `edge`: the `# %%` line right above it.
+local before = {} ---@type {row?: integer, line?: string, edge?: string, tick?: integer}
+
+local function remember(buf)
+  local row = api.nvim_win_get_cursor(0)[1] - 1
+  local c = cells.cell_at(buf, row)
+  before = {
+    row = row,
+    line = line_at(buf, row),
+    edge = c and c.row == row - 1 and line_at(buf, row - 1) or nil,
+    tick = api.nvim_buf_get_changedtick(buf),
+  }
+end
+
+--- <BS> at the start of a cell joined its first line with the `# %%` line. Part them again.
+---@return boolean? done
+local function keep_edge(buf)
+  local row = api.nvim_win_get_cursor(0)[1] - 1
+  if before.edge and row == before.row - 1 and line_at(buf, row) == before.edge .. before.line then
+    api.nvim_buf_set_lines(buf, row, row + 1, false, { before.edge, before.line })
+    api.nvim_win_set_cursor(0, { row + 2, 0 })
+    return true
+  end
+end
+
+--- The comment sign can't be seen, so typing must not take it away: <BS> behind it joins the
+--- line with the one above, and a line that was emptied (cc, <C-u>) gets it back.
+local function keep_sign(st, buf)
+  local row, col = unpack(api.nvim_win_get_cursor(0))
+  row = row - 1
+  if row ~= before.row or not text_cell(buf, row) then
+    return
+  end
+  local sign, line = st.comment .. " ", line_at(buf, row)
+  local width = sign_width(st, before.line)
+  local rest = before.line:sub(width + 1)
+  if col < width and #line < #before.line and line:sub(col + 1) == rest then
+    if text_cell(buf, row - 1) then
+      local above = line_at(buf, row - 1)
+      above = sign_width(st, above) > 0 and above or sign .. above
+      api.nvim_buf_set_lines(buf, row - 1, row + 1, false, { above .. rest })
+      api.nvim_win_set_cursor(0, { row, #above })
+    else
+      api.nvim_buf_set_lines(buf, row, row + 1, false, { before.line })
+      api.nvim_win_set_cursor(0, { row + 1, width })
+    end
+  elseif line == sign .. st.comment .. " %%" then -- not a text: this starts a cell
+    api.nvim_buf_set_text(buf, row, 0, row, #sign, {})
+  elseif line:find("%S") and (not before.line:find("%S") or sign_width(st, line) == 0) then
+    api.nvim_buf_set_text(buf, row, 0, row, 0, { sign })
+  end
+end
+
 local own_options = {} ---@type table<integer, {formatoptions: string, comments: string, place: string, set: string}>
 
---- New lines are comments in a text cell, and must not be after a code cell's `# %%` line,
---- which is a comment itself (LazyVim has `r` and `o` in 'formatoptions'). Vim only has these
+--- New lines are comments in a text cell, and must not be next to a `# %%` line, which is a
+--- comment itself (LazyVim has `r` and `o` in 'formatoptions'). Vim only has these
 --- options by buffer, so they follow the cursor.
 ---@param place "text"|"edge"|"code" what the cursor is in
 local function use_options(st, buf, place)
@@ -151,7 +205,7 @@ end
 
 local function place_of(buf, row)
   local c = cells.cell_at(buf, row)
-  if c and c.kind == "code" and c.row == row then
+  if c and c.row == row then
     return "edge"
   end
   return text_cell(buf, row) and "text" or "code"
@@ -174,10 +228,10 @@ function M.setup(buf)
     api.nvim_create_autocmd(events, {
       group = group,
       buffer = buf,
-      callback = function()
+      callback = function(ev)
         local st = state(buf)
         if st and vim.bo[buf].modifiable then
-          callback(st)
+          callback(st, ev)
         end
       end,
     })
@@ -192,7 +246,7 @@ function M.setup(buf)
       added = new_last > last and { first = first + (last > first and 1 or 0), last = new_last } or nil
     end,
   })
-  on({ "CursorMoved", "CursorMovedI", "InsertEnter", "BufEnter" }, function(st)
+  on({ "CursorMoved", "CursorMovedI", "InsertEnter", "BufEnter" }, function(st, ev)
     if api.nvim_get_current_buf() ~= buf then
       return
     end
@@ -200,18 +254,33 @@ function M.setup(buf)
     if not api.nvim_get_mode().mode:find("^[vV\22no]") or api.nvim_get_mode().mode == "n" then
       push_cursor(st, buf)
     end
+    if ev.event == "InsertEnter" and api.nvim_get_current_line() == st.comment .. " " then
+      local row, col = unpack(api.nvim_win_get_cursor(0))
+      if col == #st.comment and text_cell(buf, row - 1) then
+        -- `i` on an emptied line: in normal mode the cursor can't be behind the last blank
+        api.nvim_feedkeys(vim.keycode("<C-g>U<Right>"), "ni", false)
+      end
+    end
+    if ev.event ~= "CursorMovedI" or before.tick == api.nvim_buf_get_changedtick(buf) then
+      remember(buf) -- else TextChangedI is about to come
+    end
   end)
   on({ "TextChanged", "TextChangedI" }, function(st)
     local new = added
     added = nil
     local tree = vim.fn.undotree()
-    if not new or tree.seq_cur < tree.seq_last then
-      return -- nothing new, or it came back by undo
+    local typing = api.nvim_get_mode().mode == "i"
+    if new and tree.seq_cur == tree.seq_last then -- it didn't come back by undo
+      if typing and new.last - new.first == 1 then
+        go_on(st, buf)
+      else
+        add_signs(st, buf, new.first, new.last)
+      end
+    elseif typing and not keep_edge(buf) then
+      keep_sign(st, buf)
     end
-    if api.nvim_get_mode().mode == "i" and new.last - new.first == 1 then
-      go_on(st, buf)
-    else
-      add_signs(st, buf, new.first, new.last)
+    if typing then
+      remember(buf)
     end
   end)
 end
