@@ -31,6 +31,8 @@ local M = {}
 ---@field cell? uraynus.Cell the selected cell: the one the cursor is in
 ---@field open boolean the selected cell has no separator to show its bottom edge on
 ---@field inserting boolean typing in this window
+---@field folding? boolean a fold was closed over the cursor, or opened again
+---@field left? {first: integer, cursor: integer[]} where the cursor was in the closed fold it is on
 ---@field wrap boolean
 ---@field conceal boolean 'conceallevel' lets text be hidden
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
@@ -446,6 +448,28 @@ local function selection(win)
   end
 end
 
+--- In a closed fold with virtual lines above it, Neovim draws the cursor too high unless it
+--- is in the first line. So it waits there, and goes back when the fold is opened.
+function View:enter_fold()
+  if self.win ~= api.nvim_get_current_win() or api.nvim_get_mode().mode ~= "n" then
+    return
+  end
+  local cursor = api.nvim_win_get_cursor(self.win)
+  local first, left = vim.fn.foldclosed(cursor[1]), self.left
+  if first > 0 and first < cursor[1] then
+    local c = cells.drawn_at(state(self.buf), first - 1)
+    if c and c.start == first - 1 then
+      self.left = { first = first, cursor = cursor }
+      api.nvim_win_set_cursor(self.win, { first, 0 })
+    end
+  elseif left and first < 0 then
+    self.left = nil
+    if left.cursor[1] <= api.nvim_buf_line_count(self.buf) then
+      api.nvim_win_set_cursor(self.win, left.cursor)
+    end
+  end
+end
+
 --- Follow the cursor. Cells that look different now lose their `drawn`.
 ---@return uraynus.Cell[] changed
 function View:follow()
@@ -453,6 +477,9 @@ function View:follow()
   local c = cells.cell_at(self.buf, row)
   local old, before_row = self.cell, self.row
   self.row, self.cell = row, c
+  if self.left and self.left.first ~= row + 1 then
+    self.left = nil
+  end
   local open = c ~= nil and not self:separator(c)
   local changed = {}
   local before, selected = self.selected, selection(self.win)
@@ -563,6 +590,10 @@ end
 function View:sync()
   local st = state(self.buf)
   cells.settle(self.buf)
+  if self.folding then
+    self.folding = nil
+    self:enter_fold()
+  end
   if self:measure() then
     self.drawn = {}
     redraw(self.win, 0, api.nvim_buf_line_count(self.buf))
@@ -845,16 +876,22 @@ local function on_win(_, win, buf, top, bottom)
     v.drawn = {}
     M.schedule(buf)
   end
-  if v.row ~= api.nvim_win_get_cursor(win)[1] - 1 then
+  local lnum = api.nvim_win_get_cursor(win)[1]
+  if v.row ~= lnum - 1 then
     M.schedule(buf) -- it moves without an event while one searches, jumps with labels, …
   end
   v.drawing, v.top, v.bottom_row, v.lines_drawn, v.drew_top = true, top, bottom, 0, false
   v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
   if win == api.nvim_get_current_win() then
+    local first = vim.fn.foldclosed(lnum)
+    if first > 0 and first < lnum or v.left and first < 0 then
+      v.folding = true
+      M.schedule(buf)
+    end
     -- was a fold opened or closed over the end of a cell?
     local st = state(buf)
-    local _, first = cells.drawn_at(st, top)
-    for i = math.max(first, 1), #st.layout do
+    local _, index = cells.drawn_at(st, top)
+    for i = math.max(index, 1), #st.layout do
       local c = st.layout[i]
       if c.start > bottom then
         break

@@ -193,11 +193,13 @@ function M.send(buf, method, params, done, failed)
 end
 
 --- Text above the first `# %%` is a cell too: give it a line of its own, for its top edge and
---- to keep its id on.
+--- to keep its id on. Blank lines there are nothing.
 local function complete_first(buf)
   local first = cells.layout(buf)[1]
   if first and not first.row then
     api.nvim_buf_set_lines(buf, 0, 0, false, { M.bufs[buf].comment .. " %%" })
+  elseif first and first.start > 0 then
+    api.nvim_buf_set_lines(buf, 0, first.start, false, {})
   end
 end
 

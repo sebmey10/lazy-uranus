@@ -133,6 +133,8 @@ do -- text above the first cell, a long title, a cursor that moves without an ev
   check(c.lua("return vim.api.nvim_buf_get_lines(buf, 0, 3, false)[2]") == "top = 1", "it got an edge")
   c.keys("u")
   check(c.lua("return vim.api.nvim_buf_get_lines(buf, 0, 3, false)[2]") == "a = 1", "one undo takes it back")
+  c.keys("ggO<Esc>")
+  check(c.lua("return vim.fn.getline(1)") == "# %%", "a blank line above it goes away")
   c.keys("4GJ")
   boxes_closed(c, "a title longer than the window")
   c.keys("A x<Esc>")
@@ -207,6 +209,7 @@ do
     c.settle()
     return (c.find("b = 2"))
   end
+  vim.wait(400) -- the engine lays the outputs out for this width once more
   local before = c.find("b = 2")
   check(becomes("running", {}) == before and not c.find("two"), "it starts: the old output goes, its room stays")
   check(becomes("running", { "new" }) == before and c.find("▾   new") ~= nil, "the first line comes")
@@ -219,6 +222,7 @@ do -- an output above pushes the cell one types in down
   local c = child.new({ lines = 20 })
   c.open({ { "a = 1" }, { "b = 2" } })
   c.keys("GA3")
+  vim.wait(400)
   c.lua([[
     local x = nb.layout(buf)[1]
     nb.bufs[buf].cells[x.id] = { state = "done", count = 1, rendered = { lines = {}, images = {}, files = {}, truncated = 0 } }
@@ -237,6 +241,19 @@ do -- LazyVim's 'splitkeep': a panel that opens below must not cover the cursor
   c.lua("vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, { split = 'below', win = -1, height = 12 })")
   c.settle()
   check(c.lua("return vim.fn.winline() <= vim.fn.winheight(0)") and c.find("last = 1") ~= nil, "the cursor stays in a window that gets smaller")
+  c.stop()
+end
+
+do -- the cursor in a closed fold is drawn on it
+  local c = child.new({ lines = 30 })
+  c.open({ { "a = 1", "code", "one\ntwo\n" }, { "b = 2\nc = 3" }, { "d = 4" } })
+  c.keys("/c = 3<CR>zc")
+  c.settle()
+  check(c.find("▸   b = 2") == c.cursor(), "the cursor is on the closed fold")
+  c.keys("zo")
+  c.settle()
+  check(c.lua("return vim.fn.getline('.')") == "c = 3", "and back in its line when that opens")
+  check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
 
