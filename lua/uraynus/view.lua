@@ -126,7 +126,9 @@ end
 function View:draw_over(row, chunks)
   local c = cells.drawn_at(state(self.buf), row)
   local bare = c.kind ~= "code" and self.folded[c] ~= "all" -- a box or a fold shows the cursor well enough
-  local combine = self.visual or bare and row == self.row
+  local selected = self.visual and self.selected
+  selected = selected and selected[1] <= row and row <= selected[2]
+  local combine = selected or bare and row == self.row
   put(self.buf, row, 0, { virt_text = chunks, virt_text_win_col = 0, hl_mode = combine and "combine" or "replace" })
 end
 

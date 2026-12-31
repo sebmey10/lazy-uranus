@@ -40,7 +40,7 @@ local slow = false -- the last one took long
 local still = assert(vim.uv.new_timer())
 
 local paint ---@type fun(later?: boolean)
-local waiting = false -- to paint when Neovim has written everything
+local waiting = false -- to paint later, when Neovim has written everything or the screen is still
 
 local function pixels(cells, size)
   return math.floor(cells * size + 0.5)
@@ -181,7 +181,7 @@ end
 --- Paint what isn't on the screen yet.
 ---@param later? boolean only note what isn't there any more
 function paint(later)
-  later = later or behind
+  later = later or behind or waiting
   local rects, parts = nil, {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local old = painted[win]
@@ -282,7 +282,9 @@ function M.after(places, narrow)
   -- Neovim writes its text again, after everything else, and that would erase the paint.
   paint(narrow or slow)
   if slow then
+    waiting = true
     still:start(STILL, 0, vim.schedule_wrap(function()
+      waiting = false
       paint()
     end))
   elseif narrow and not waiting then
