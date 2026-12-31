@@ -5,7 +5,7 @@ use crate::outputs;
 use crate::run::{cancel_all, finish};
 use crate::state::{App, Doc, KState, State, cell_payload, kernel_payload};
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub fn handle_kernel_event(app: &App, st: &mut State, ev: KernelEvent) {
     let nb_id = ev.nb.as_str();
@@ -17,6 +17,7 @@ pub fn handle_kernel_event(app: &App, st: &mut State, ev: KernelEvent) {
     }
     match ev.kind {
         KernelEventKind::Died(why) => died(app, st, nb_id, &why),
+        KernelEventKind::Notice(text) => app.out.log("warn", text),
         KernelEventKind::Msg(Channel::IoPub, m) => iopub(app, st, nb_id, &m),
         KernelEventKind::Msg(Channel::Shell, m) => {
             if m.msg_type() == "execute_reply" {
@@ -46,7 +47,9 @@ fn died(app: &App, st: &mut State, nb_id: &str, why: &str) {
     let Some(doc) = docs.get_mut(nb_id) else {
         return;
     };
-    doc.kernel.conn = None;
+    if let Some(conn) = doc.kernel.conn.take() {
+        drop(conn.stop(Duration::ZERO)); // a server would keep a dead one
+    }
     doc.kernel.state = KState::Off;
     doc.kernel.replies.clear();
     doc.kernel.input = None;

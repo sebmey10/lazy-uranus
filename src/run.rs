@@ -2,7 +2,7 @@
 
 use crate::kernel::KernelConn;
 use crate::notebook::{Cell, CellKind};
-use crate::start::{start_kernel, stop_kernel};
+use crate::start::{Ending, start_kernel, stop_kernel};
 use crate::state::{
     App, Doc, Interrupt, KState, Run, Shared, State, Waiting, cell_payload, kernel_payload,
 };
@@ -47,7 +47,7 @@ pub fn execute(app: &Shared, st: &mut State, nb_id: &str, cells: &[String]) -> a
 
 fn start_kernel_keeping_queue(app: &Shared, st: &mut State, nb_id: &str) {
     let queue = st.docs.get_mut(nb_id).map(|d| std::mem::take(&mut d.queue));
-    start_kernel(app, st, nb_id);
+    start_kernel(app, st, nb_id, false);
     if let (Some(doc), Some(queue)) = (st.docs.get_mut(nb_id), queue) {
         doc.queue = queue;
     }
@@ -137,7 +137,7 @@ pub fn interrupt(app: &App, st: &mut State, nb_id: &str) -> anyhow::Result<()> {
     let doc = st.doc(nb_id)?;
     if doc.kernel.state == KState::Starting {
         // nothing of value is lost: give up on the start (or the installation)
-        stop_kernel(app, doc, nb_id);
+        stop_kernel(app, doc, nb_id, Ending::Stop);
         app.out.event("kernel", kernel_payload(nb_id, doc, "off"));
         return Ok(());
     }

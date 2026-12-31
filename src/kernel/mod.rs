@@ -5,6 +5,7 @@ mod local;
 pub mod picks;
 mod process;
 pub mod pyenv;
+pub mod remote;
 pub mod spec;
 mod wire;
 
@@ -28,6 +29,8 @@ pub enum Channel {
 #[derive(Debug)]
 pub enum KernelEventKind {
     Msg(Channel, Message),
+    /// news about the connection, for the user
+    Notice(String),
     /// the kernel is gone, and why
     Died(String),
 }
@@ -66,7 +69,12 @@ pub struct KernelConn {
     /// content of its `kernel_info_reply`
     pub info: Value,
     session: String,
-    link: local::Local,
+    link: Link,
+}
+
+enum Link {
+    Local(local::Local),
+    Remote(remote::Remote),
 }
 
 impl KernelConn {
@@ -78,8 +86,27 @@ impl KernelConn {
         Ok(KernelConn {
             info,
             session,
-            link,
+            link: Link::Local(link),
         })
+    }
+
+    /// The same with a kernel on a Jupyter server. `restart` clears one that runs already.
+    pub async fn connect(
+        target: &remote::Target,
+        restart: bool,
+        events: Events,
+    ) -> Result<KernelConn> {
+        let session = uuid::Uuid::new_v4().to_string();
+        let (link, info) = remote::launch(target, restart, &session, events).await?;
+        Ok(KernelConn {
+            info,
+            session,
+            link: Link::Remote(link),
+        })
+    }
+
+    pub fn is_remote(&self) -> bool {
+        matches!(self.link, Link::Remote(_))
     }
 
     fn send(
@@ -91,7 +118,10 @@ impl KernelConn {
     ) -> Result<String> {
         let msg = Message::new(&self.session, msg_type, content, parent);
         let id = msg.id().to_string();
-        self.link.send(channel, &msg)?;
+        match &self.link {
+            Link::Local(kernel) => kernel.send(channel, &msg)?,
+            Link::Remote(kernel) => kernel.send(channel, &msg)?,
+        }
         Ok(id)
     }
 
@@ -127,8 +157,12 @@ impl KernelConn {
     }
 
     pub fn interrupt(&self) -> Result<()> {
-        if !self.link.interrupt() {
-            self.send(Channel::Control, "interrupt_request", json!({}), None)?;
+        match &self.link {
+            Link::Remote(kernel) => kernel.interrupt(),
+            Link::Local(kernel) if kernel.interrupt() => {}
+            Link::Local(_) => {
+                self.send(Channel::Control, "interrupt_request", json!({}), None)?;
+            }
         }
         Ok(())
     }
@@ -136,12 +170,15 @@ impl KernelConn {
     /// Ask the kernel to exit, and kill whatever is left after `grace`. The returned
     /// future resolves when it is gone; the kernel stops whether or not it is awaited.
     pub fn stop(self: Arc<Self>, grace: Duration) -> impl Future<Output = ()> + Send + 'static {
-        let content = json!({ "restart": false });
-        let _ = self.send(Channel::Control, "shutdown_request", content, None);
-        let gone = self.link.stop(grace);
         let stopping = tokio::spawn(async move {
-            gone.await;
-            drop(self); // not earlier: the request still has to go out
+            match &self.link {
+                Link::Local(kernel) => {
+                    let content = json!({ "restart": false });
+                    let _ = self.send(Channel::Control, "shutdown_request", content, None);
+                    kernel.stop(grace).await;
+                }
+                Link::Remote(kernel) => kernel.stop().await,
+            }
         });
         async {
             let _ = stopping.await;
