@@ -474,7 +474,12 @@ fn spaced(raw: &str) -> String {
             continue;
         }
         if let Some(space) = wanted.take() {
-            let needless = space != ' ' && (")]},;.".contains(c) || out.is_empty())
+            // "-log x": a minus in front of everything isn't one between two things
+            let minus = out.strip_suffix('-').is_some_and(|s| {
+                let before = s.trim_end().chars().next_back();
+                before.is_none_or(|b| "=<>≤≥≈∼∝→([{,;".contains(b))
+            });
+            let needless = space != ' ' && (")]},;.".contains(c) || out.is_empty() || minus)
                 || space != ' ' && out.ends_with(['(', '[', '{'])
                 || space == THIN && "([{⟨".contains(c);
             if !needless {
@@ -624,8 +629,14 @@ fn stacked(nodes: &[Node]) -> Block {
         if let Some(block) = tall(node) {
             // space at the ends counts here: there is something next to it
             let before = spaced(&format!("{raw}{SPACE}x"));
-            let before = before.strip_suffix('x').unwrap_or("").to_string();
+            let mut before = before.strip_suffix('x').unwrap_or("").to_string();
+            if before.ends_with('-') && block.lines[block.base].starts_with('─') {
+                before.push(' '); // else the minus looks like a part of the line
+            }
             raw.clear();
+            if out.width() == 0 {
+                before = before.trim_start().into();
+            }
             if out.width() + before.trim().width() > 0 || before.len() > 1 {
                 out.push(Block::text(before));
             }
@@ -635,7 +646,10 @@ fn stacked(nodes: &[Node]) -> Block {
             write(node, &mut raw);
         }
     }
-    let rest = spaced(&raw);
+    let mut rest = spaced(&raw);
+    if out.width() == 0 {
+        rest = rest.trim_start().into();
+    }
     // a blank between a tall part and what follows
     let gap = raw.starts_with(SPACE) && !rest.is_empty() && !rest.starts_with([' ', ',', '.', ')']);
     out.push(Block::text(if gap { format!(" {rest}") } else { rest }));
@@ -878,7 +892,7 @@ mod tests {
                 "[1 0; 0 1]",
             ),
             (r"\log p \; \text{if} \ x", "log p if x"),
-            (r"-\log(p)+\log\alpha", "- log(p)+ log α"),
+            (r"-\log(p)+\log\alpha", "-log(p)+ log α"),
             (
                 r"d_{model}, W_{out}^{(1)}, x^{2/3}",
                 "d_model, Wₒᵤₜ⁽¹⁾, x^(2/3)",

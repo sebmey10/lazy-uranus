@@ -17,6 +17,8 @@ M.defaults = {
   -- The largest they get, in rows and columns
   image_max_height = 24,
   image_max_width = 100,
+  -- Load the pictures of text cells from the web, when they come on screen
+  remote_images = true,
   -- Terminals without image support draw plots with block characters
   image_blocks = true,
   -- How fine those are: "quadrant" (any terminal), "sextant" or "octant" (foot 1.20+,

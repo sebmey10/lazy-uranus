@@ -360,6 +360,7 @@ function M.attach(buf)
       M.detach(buf)
     end)
     require("uraynus.keys").setup(buf)
+    require("uraynus.prose").setup(buf)
   end
   view.reset(buf)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do

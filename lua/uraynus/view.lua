@@ -37,6 +37,8 @@ local M = {}
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
 ---@field visual boolean text is being selected
 ---@field pictures table<uraynus.Cell, table<any, uraynus.Picture>> the pictures in its virtual lines
+---@field below table<uraynus.Cell, integer> virtual lines of markdown under a text cell's last line
+---@field selected? integer[] first and last selected row
 ---@field top? integer rows on screen
 ---@field bottom_row? integer
 ---@field lines_drawn integer in this redraw
@@ -231,10 +233,9 @@ function View:insert_bar()
 end
 
 --- How many virtual lines of its own a text cell has below its last line (a heading's rule,
---- a table's border): they come before those in `parts`.
+--- a picture): they come before those in `parts`.
 function View:rules_below(c)
-  local line = c.markdown and c.markdown[self:bottom(c) - c.first + 1]
-  return line and line.below and 1 or 0
+  return self.below[c] or 0
 end
 
 --- The blank buffer line after the selected cell that shows the insert bar, if there is one.
@@ -351,13 +352,8 @@ function View:draw_markdown(c, row)
     put(self.buf, row, 0, { virt_text = vim.list_extend(line, actions_), virt_text_win_col = 0, hl_mode = "combine" })
     return
   end
-  local line = c.markdown and c.markdown[row - c.first + 1]
-  if line then
-    local show = row ~= self.row and "all" or self.inserting and "typing" or "source"
-    markdown.draw(self.buf, ns, row, line, show, self.wrap and self.width or nil)
-    if row == c.first and not c.text:find("%w") then
-      put(self.buf, row, 0, { virt_text = { { "Write text here", "UraynusPlaceholder" } }, virt_text_pos = "eol" })
-    end
+  if row == c.first and not c.text:find("%w") then
+    put(self.buf, row, 0, { virt_text = { { "Write text here", "UraynusPlaceholder" } }, virt_text_pos = "eol" })
   end
 end
 
@@ -410,6 +406,28 @@ function View:picture(c, place, image)
   self.pictures[c] = self.pictures[c] or {}
   self.pictures[c][place] = picture
   return images.rows(picture)
+end
+
+--- The pictures of a line of text, below each other.
+---@param line uraynus.MarkdownLine
+---@param i integer number of the line
+---@return table[] virtual lines
+function View:text_pictures(c, line, i)
+  local out = {}
+  if config.images then
+    for k, wanted in ipairs(line.pictures) do
+      local found, note = images.find(self.buf, c, wanted)
+      if found and found.lines then
+        vim.list_extend(out, output.blocks(found.lines))
+      elseif found then
+        vim.list_extend(out, self:picture(c, i .. ":" .. k, found))
+      elseif note then
+        local name = vim.fs.basename(wanted.source):sub(1, 40)
+        out[#out + 1] = { { ("▣ %s: %s"):format(name, note), "UraynusFaint" } }
+      end
+    end
+  end
+  return out
 end
 
 --- The virtual lines after a cell, and what each of them is.
@@ -475,9 +493,14 @@ function View:update(c)
   if c.kind ~= "code" then
     if c.markdown_text ~= c.text then
       c.markdown_text = c.text
-      c.markdown = markdown.parse(c.text, state(self.buf).comment, c.kind == "raw")
+      c.markdown = markdown.parse(c.text, state(self.buf).comment, c.kind == "raw", function()
+        c.markdown_text = nil
+        M.touch(self.buf, c)
+      end)
     end
-    markdown.place(c.markdown, c.first, self.row, self.wrap and self.width or nil, mark)
+    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, mark, function(line, i)
+      return self:text_pictures(c, line, i)
+    end)
   end
 
   local folded, last
@@ -541,6 +564,14 @@ function View:measure()
   return true
 end
 
+--- Rows that are selected, when this is the current window.
+local function selection(win)
+  if win == api.nvim_get_current_win() and vim.fn.mode():find("^[vV\22]") then
+    local a, b = vim.fn.line("v") - 1, vim.fn.line(".") - 1
+    return { math.min(a, b), math.max(a, b) }
+  end
+end
+
 --- Follow the cursor. Cells that look different now lose their `drawn`.
 ---@return uraynus.Cell[] changed
 function View:follow()
@@ -550,13 +581,30 @@ function View:follow()
   local old = self.cell
   local moved = row ~= self.row
   local changed = {}
+  local before, selected = self.selected, selection(self.win)
+  self.selected = selected
+  if (before or selected) and not vim.deep_equal(before, selected) then
+    -- replaced lines of text cells show it themselves
+    local from = math.min(before and before[1] or row, selected and selected[1] or row)
+    local to = math.max(before and before[2] or row, selected and selected[2] or row)
+    local layout = state(self.buf).layout
+    local _, i = cells.drawn_at(state(self.buf), from)
+    for k = math.max(i, 1), #layout do
+      if layout[k].start > to then
+        break
+      elseif layout[k].kind ~= "code" then
+        self.drawn[layout[k]] = nil
+        changed[#changed + 1] = layout[k]
+      end
+    end
+  end
   if c ~= old or last ~= self.last then
-    changed = { old and not old.gone and old or nil }
+    changed[#changed + 1] = old and not old.gone and old or nil
     if c and c ~= old then
       changed[#changed + 1] = c
     end
   elseif moved and c and c.kind ~= "code" then
-    changed = { c } -- the cursor's line shows its source
+    changed[#changed + 1] = c -- the cursor's line shows its source
   end
   for _, x in ipairs(changed) do
     self.drawn[x] = nil
@@ -743,8 +791,7 @@ function M.mode_changed(win, inserting)
     return
   end
   v.inserting = inserting
-  if v.cell and (v.cell.kind ~= "code" or v.row == v.cell.row) then
-    v:update(v.cell)
+  if v.cell and v.row == v.cell.row then
     redraw(win, v.row, v.row + 1)
   end
 end
@@ -781,12 +828,13 @@ function M.attach(win)
   require("uraynus.toolbar").attach(win)
   if config.conceal_markdown then
     set(win, "conceallevel", 2)
-    set(win, "concealcursor", "nvc") -- the cursor's line decides for itself what to hide
+    set(win, "concealcursor", "nvic") -- the cursor's line decides for itself what to hide
   end
   if config.wrap then
     set(win, "wrap", true)
     set(win, "linebreak", true)
     set(win, "breakindent", true)
+    set(win, "breakindentopt", "list:-1") -- under the text of a list item, see markdown.lua
   end
   local taken, slot = {}, 1
   for _, other in pairs(M.views) do
@@ -808,6 +856,7 @@ function M.attach(win)
     parts = {},
     folded = {},
     pictures = {},
+    below = {},
     lines_drawn = 0,
   }, View)
   api.nvim__ns_set(v.ns, { wins = { win } })
@@ -828,6 +877,7 @@ end
 
 --- Forget what is drawn (the notebook was loaded again, the colours changed).
 function M.reset(buf)
+  images.forget_sources(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
     v.marks, v.drawn, v.parts, v.pictures = {}, {}, {}, {}
@@ -921,6 +971,7 @@ local function show_pictures()
       everything = everything or v.drawing and v.lines_drawn >= v.bottom_row - v.top
       narrow = narrow or v.width + v.textoff < vim.o.columns
       for c in v:cells_on_screen(v.top) do
+        images.fetch(c)
         for _, picture in pairs(v.pictures[c] or {}) do
           shown[#shown + 1] = picture
           if picture.dropped then

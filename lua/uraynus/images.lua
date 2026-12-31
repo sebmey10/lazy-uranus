@@ -259,6 +259,67 @@ function M.tidy()
   end
 end
 
+-- ───────────────────────────── text cells ─────────────────────────────
+
+---@type table<integer, table<string, {image?: table, note?: string}>> by buffer, by source
+local sources = {}
+
+--- A picture that a text cell names: its file and size, or its rows drawn with characters.
+--- Until it is read (or if it can't be) there is none.
+---@param c uraynus.Cell
+---@param wanted {source: string, width?: integer}
+---@return {path: string, width: integer, height: integer, lines?: table}?
+---@return string? note why there is none
+function M.find(buf, c, wanted)
+  sources[buf] = sources[buf] or {}
+  -- names of attachments are the cell's own
+  local owner = vim.startswith(wanted.source, "attachment:") and c.id or ""
+  local key = ("%s\n%s\n%s"):format(owner, wanted.source, wanted.width or "")
+  local entry = sources[buf][key]
+  if not entry then
+    entry = {}
+    sources[buf][key] = entry
+    c.unread = c.unread or {}
+    c.unread[#c.unread + 1] = function()
+      local params = {
+        nb = require("uraynus.notebook").bufs[buf].nb,
+        cell = c.id,
+        source = wanted.source,
+        width = wanted.width,
+        remote = config.remote_images,
+      }
+      rpc.request("picture", params, function(err, answer)
+        entry.note = err
+        if answer then
+          entry.image = answer.images[1]
+          entry.image.lines = not M.protocol() and answer.lines or nil
+        end
+        require("uraynus.view").touch(buf, c)
+      end)
+    end
+    if wanted.source:find("^https?:") then
+      entry.note = "loading…"
+    else
+      M.fetch(c)
+    end
+  end
+  return entry.image, entry.note
+end
+
+--- Read the pictures of a text cell that is on screen now.
+function M.fetch(c)
+  local unread = c.unread
+  c.unread = nil
+  for _, read in ipairs(unread or {}) do
+    read()
+  end
+end
+
+--- Read them again: the notebook was loaded again, or the colours changed.
+function M.forget_sources(buf)
+  sources[buf] = nil
+end
+
 --- Neovim is in another terminal now.
 function M.reset()
   for _, picture in pairs(pictures) do

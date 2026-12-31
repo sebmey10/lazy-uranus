@@ -107,12 +107,15 @@ function M.setup_highlights()
   set("UraynusMdStrike", { strikethrough = true })
   set("UraynusMdUnderline", { underline = true })
   set("UraynusMdTable", { link = "UraynusCellBorder" })
-  set("UraynusMdFence", { link = "Comment" })
+  set("UraynusMdTableHead", { link = "UraynusMdBold" })
+  set("UraynusMdBlock", { bg = M.blend(bg, fg, 0.06) })
+  set("UraynusMdQuote", { fg = M.blend(bg, fg, 0.75) })
+  set("UraynusMdQuoteBar", { link = "UraynusCellBorder" })
+  set("UraynusMdBullet", { link = "UraynusQuiet" })
   set("UraynusMdCode", { link = first("@markup.raw.markdown_inline", "@markup.raw", "String") })
   set("UraynusMdLink", { link = first("@markup.link.label.markdown_inline", "@markup.link", "Underlined") })
-  set("UraynusMdBullet", { link = first("@markup.list.markdown", "@markup.list", "Special") })
-  set("UraynusMdQuote", { link = first("@markup.quote.markdown", "@markup.quote", "Comment") })
-  set("UraynusMdMath", { link = first("@markup.math", "Number") })
+  -- close to the text: its signs set it apart
+  set("UraynusMdMath", { fg = M.blend(fg, accent, 0.4), nocombine = true })
   M.defined = {}
 end
 

@@ -1,0 +1,192 @@
+-- Typing in text cells. Their lines are comments in the buffer; this keeps the comment sign
+-- out of the way: the cursor doesn't enter it, new and pasted lines get it, lists go on.
+local cells = require("uraynus.cells")
+
+local M = {}
+
+local api = vim.api
+
+--- The start of a list item or quote, after the comment sign. Wrapped rows and formatted
+--- lines (gw) are lined up with the text behind it.
+local ITEM = [[\zs\s*\%(>\s*\)*\%([-*+]\s\+\%(\[[ xX]\]\s\+\)\?\|\d\+[.)]\s\+\)\?]]
+
+local function state(buf)
+  return require("uraynus.notebook").bufs[buf]
+end
+
+---@return uraynus.Cell? the text cell a row is in
+local function text_cell(buf, row)
+  local c = cells.cell_at(buf, row)
+  return c and c.kind == "markdown" and row >= c.first and c or nil
+end
+
+local function line_at(buf, row)
+  return api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+end
+
+--- Bytes of the comment sign and the blank after it.
+local function sign_width(st, line)
+  if not vim.startswith(line, st.comment) then
+    return 0
+  end
+  return #st.comment + (line:sub(#st.comment + 1, #st.comment + 1) == " " and 1 or 0)
+end
+
+--- Keep the cursor behind the comment sign, which isn't shown.
+local function push_cursor(st, buf)
+  local row, col = unpack(api.nvim_win_get_cursor(0))
+  if col > #st.comment + 1 or not require("uraynus.config").conceal_markdown or not text_cell(buf, row - 1) then
+    return
+  end
+  local width = sign_width(st, line_at(buf, row - 1))
+  if col < width then
+    local view = vim.fn.winsaveview()
+    vim.fn.winrestview({ col = width, curswant = view.curswant }) -- j and k keep their column
+  end
+end
+
+--- What the next line of a list or quote starts with, "" when the list ends here (an empty
+--- item), nil outside of lists.
+local function continued(text)
+  local quote, rest = text:match("^([%s>]*>%s?)(.*)$")
+  rest = rest or text
+  local indent, bullet, gap, item = rest:match("^(%s*)([-*+])(%s+)(.*)$")
+  if not bullet then
+    local number, dot
+    indent, number, dot, gap, item = rest:match("^(%s*)(%d+)([.)])(%s+)(.*)$")
+    bullet = number and tonumber(number) + 1 .. dot
+  end
+  if not bullet then
+    return quote and (rest:find("%S") and quote or "") or nil
+  end
+  local box, task = item:match("^(%[[ xX]%]%s+)(.*)$")
+  if not (task or item):find("%S") then
+    return ""
+  end
+  return (quote or "") .. indent .. bullet .. gap .. (box and "[ ] " or "")
+end
+
+--- After <CR> at the end of a list item: start the next one.
+local function go_on(st, buf)
+  local row, col = unpack(api.nvim_win_get_cursor(0))
+  row = row - 1
+  local line = line_at(buf, row)
+  if col ~= #line or not text_cell(buf, row - 1) then
+    return
+  end
+  local width = sign_width(st, line)
+  if line:find("%S", width + 1) then
+    return
+  end
+  local above = line_at(buf, row - 1)
+  local start = continued(above:sub(sign_width(st, above) + 1))
+  if start == nil and width > 0 then
+    return
+  end
+  local sign = st.comment .. " "
+  if start == "" then
+    -- <CR> on an empty item ends the list
+    api.nvim_buf_set_lines(buf, row - 1, row + 1, false, { sign })
+    api.nvim_win_set_cursor(0, { row, #sign })
+  else
+    line = sign .. (start or "")
+    api.nvim_buf_set_lines(buf, row, row + 1, false, { line })
+    api.nvim_win_set_cursor(0, { row + 1, #line })
+  end
+end
+
+--- Lines that came into a text cell without a comment sign (pasted from elsewhere).
+local function add_signs(st, buf, first, last)
+  local c = first < last and text_cell(buf, first) and text_cell(buf, last - 1)
+  if not c or c ~= text_cell(buf, first) then
+    return
+  end
+  local lines = api.nvim_buf_get_lines(buf, first, last, false)
+  local missing = false
+  for _, line in ipairs(lines) do
+    missing = missing or line:find("%S") ~= nil and sign_width(st, line) == 0
+  end
+  if not missing then
+    return
+  end
+  for i, line in ipairs(lines) do
+    lines[i] = (st.comment .. " " .. line):gsub("%s+$", "")
+  end
+  pcall(vim.cmd.undojoin)
+  api.nvim_buf_set_lines(buf, first, last, false, lines)
+  if api.nvim_get_mode().mode == "i" then
+    api.nvim_win_set_cursor(0, { last, #lines[#lines] }) -- behind what was pasted
+  end
+end
+
+local code_options = {} ---@type table<integer, string[]> by buffer whose cursor is in text
+
+--- Options that differ between text and code. Vim has them by buffer.
+local function use_options(st, buf, in_text)
+  if in_text == (code_options[buf] ~= nil) then
+    return
+  end
+  if in_text then
+    code_options[buf] = { vim.bo[buf].formatoptions, vim.bo[buf].comments }
+    -- new lines are comments too, gw knows lists; text isn't broken while it is typed
+    vim.opt_local.formatoptions:append("ronq")
+    vim.opt_local.formatoptions:remove("t")
+    vim.opt_local.formatoptions:remove("c")
+    vim.bo[buf].comments = ("n:%s,n:>"):format(st.comment)
+  else
+    vim.bo[buf].formatoptions, vim.bo[buf].comments = unpack(code_options[buf])
+    code_options[buf] = nil
+  end
+end
+
+--- Follow a notebook buffer.
+function M.setup(buf)
+  local group = api.nvim_create_augroup("uraynus.prose." .. buf, {})
+  local added ---@type {first: integer, last: integer, seq: integer}?
+  local function on(events, callback)
+    api.nvim_create_autocmd(events, {
+      group = group,
+      buffer = buf,
+      callback = function()
+        local st = state(buf)
+        if st and vim.bo[buf].modifiable then
+          callback(st)
+        end
+      end,
+    })
+  end
+  local comment = vim.fn.escape(state(buf).comment, [[\/.*$^~[]])
+  vim.bo[buf].formatlistpat = "^" .. comment .. [[\s]] .. ITEM
+  api.nvim_buf_attach(buf, false, {
+    on_lines = function(_, _, _, first, last, new_last)
+      if not state(buf) then
+        return true
+      end
+      added = new_last > last and { first = first + (last > first and 1 or 0), last = new_last } or nil
+    end,
+  })
+  on({ "CursorMoved", "CursorMovedI", "InsertEnter", "BufEnter" }, function(st)
+    if api.nvim_get_current_buf() ~= buf then
+      return
+    end
+    use_options(st, buf, text_cell(buf, api.nvim_win_get_cursor(0)[1] - 1) ~= nil)
+    if not api.nvim_get_mode().mode:find("^[vV\22no]") or api.nvim_get_mode().mode == "n" then
+      push_cursor(st, buf)
+    end
+  end)
+  on({ "TextChanged", "TextChangedI" }, function(st)
+    local new = added
+    added = nil
+    local tree = vim.fn.undotree()
+    if not new or tree.seq_cur < tree.seq_last then
+      return -- nothing new, or it came back by undo
+    end
+    if api.nvim_get_mode().mode == "i" and new.last - new.first == 1 then
+      go_on(st, buf)
+    else
+      add_signs(st, buf, new.first, new.last)
+    end
+  end)
+end
+
+return M

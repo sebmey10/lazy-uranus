@@ -52,6 +52,15 @@ local function wrap(line, width)
   return out
 end
 
+--- A picture of block characters as virtual lines.
+function M.blocks(lines)
+  return vim.tbl_map(function(line)
+    return vim.tbl_map(function(chunk)
+      return { chunk[1], chunk[2] and ui.resolve_hl(chunk[2]) }
+    end, line)
+  end, lines)
+end
+
 local function is_picture(line)
   local hl = line[1] and line[1][2]
   return type(hl) == "string" and vim.startswith(hl, "UraynusPx_")
