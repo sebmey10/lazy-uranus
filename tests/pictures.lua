@@ -14,7 +14,14 @@ local function open(protocol, size)
   local c = child.new(vim.tbl_extend("force", { lines = 24, setup = ([[
     require("uraynus").setup({ images = "%s" })
     _G.sent = {}
-    require("uraynus.terminal").send = function(data) table.insert(_G.sent, data) end
+    require("uraynus.terminal").send = function(data)
+      table.insert(_G.sent, data)
+      if data:find("\27[c", 1, true) then -- "are you there?"
+        vim.defer_fn(function()
+          vim.api.nvim_exec_autocmds("TermResponse", { data = { sequence = "\27[?62;4;22c" } })
+        end, _G.distance or 0)
+      end
+    end
   ]]):format(protocol) }, size or {}))
   local function out(text)
     return { output_type = "stream", name = "stdout", text = text }
@@ -112,6 +119,16 @@ if vim.api.nvim_ui_send then
   check(c.sent() == "", "typing elsewhere paints nothing")
 
   c.keys("<Esc>")
+  c.lua("vim.api.nvim_win_set_cursor(0, { nb.layout(buf)[1].first + 1, 0 }) vim.wo.relativenumber = true")
+  c.sent()
+  c.keys("ihello")
+  check(c.sent() == "", "and so does typing in the cell that shows it")
+  c.keys("<Esc>jk")
+  c.lua("vim.api.nvim__redraw({ win = 0, valid = false })")
+  check(c.sent() == "", "or drawing the window again")
+  c.keys("u")
+  c.lua("vim.wo.relativenumber = false")
+  c.sent()
 
   -- a window on top: the rows it covers are painted around it
   c.lua([[
@@ -140,6 +157,26 @@ if vim.api.nvim_ui_send then
   paint, wiped = painted(c.sent())
   check(#paint == 0 and #wiped == 10, "a folded output takes its picture along")
   check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+-- a terminal at the other end of a slow connection
+if vim.api.nvim_ui_send then
+  local c = open("sixel")
+  c.lua("_G.distance = 200")
+  c.keys("<C-e>")
+  c.sent()
+  c.keys("<C-e>")
+  c.keys("<C-y>")
+  local paint, wiped = painted(c.sent())
+  check(#paint == 0 and #wiped == 10, "nothing is painted before it has answered")
+  vim.wait(500)
+  paint = painted(c.sent())
+  check(#paint == 10 and paint[1] == c.find("before") + 1, "all of it after that, where it is now")
+  c.keys("<C-e>")
+  check(#painted(c.sent()) == 0, "and from then on when the screen is still")
+  vim.wait(300)
+  check(#painted(c.sent()) == 10, "it is")
   c.stop()
 end
 
@@ -193,6 +230,9 @@ do
     end
   end
   check(answer("\27P>|foot(1.20.1)", "\27[?62;22c")[2] == "blocks", "no sixel when the terminal has it turned off")
+  -- over ssh the answer to Neovim's own question comes after ours was asked
+  local late = answer("\27[?62;4;22c", "\27P>|ghostty 1.4.0", "\27[?62;22c")
+  check(late[1] == "ghostty" and late[2] == "kitty", "an answer to an earlier question isn't the last one")
   c.stop()
 end
 

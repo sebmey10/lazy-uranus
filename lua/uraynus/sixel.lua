@@ -24,9 +24,20 @@ local slots = {} ---@type table<integer, uraynus.Picture> 0 … 4095
 local painted = {}
 
 ---@class uraynus.Paint one screen row of a picture
+---@field picture uraynus.Picture
+---@field col integer where it starts
 ---@field what string
 ---@field spans integer[][] columns {from, to}
 ---@field background? integer
+
+-- A screen full of plots is 100 KB and more, each time it scrolls. Over ssh the terminal can
+-- fall behind, and what is typed would wait for all of that. So after every painting it is
+-- asked for an answer: nothing is painted before that comes, and when it takes long, only
+-- when the screen has been still for a moment.
+local SLOW, STILL = 100, 150 -- milliseconds
+local behind = false -- no answer yet
+local slow = false -- the last one took long
+local still = assert(vim.uv.new_timer())
 
 local paint ---@type fun(later?: boolean)
 local waiting = false -- to paint when Neovim has written everything
@@ -170,6 +181,7 @@ end
 --- Paint what isn't on the screen yet.
 ---@param later? boolean only note what isn't there any more
 function paint(later)
+  later = later or behind
   local rects, parts = nil, {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local old = painted[win]
@@ -192,7 +204,7 @@ function paint(later)
               data[#data + 1] = wipe(row, span[1], to - from, background) .. sixels
             end
           end
-          local new = { what = table.concat(what, " "), spans = spans, background = background }
+          local new = { picture = picture, col = col, what = table.concat(what, " "), spans = spans, background = background }
           if old.rows[row] and old.rows[row].what == new.what then
             rows[row] = new
           elseif not later then
@@ -205,6 +217,13 @@ function paint(later)
     end
   end
   send(parts)
+  if #parts > 0 then
+    behind = true
+    terminal.when_done(function(took)
+      behind, slow = false, took > SLOW
+      paint()
+    end)
+  end
 end
 
 --- Take the paint off.
@@ -224,10 +243,26 @@ local function clean()
   send(parts)
 end
 
+--- Is the screen empty? Before Neovim draws all of it anew it clears it (`:mode`, <C-l>, a new
+--- size), and the terminal has cleared it too when we get to paint.
+local function was_cleared()
+  for _, p in pairs(painted) do
+    local row, paint = next(p.rows)
+    if row then
+      return at(row, paint.col) ~= paint.picture
+    end
+  end
+  return false
+end
+
 --- Neovim is about to draw.
 ---@param places table<integer, string> for each window, something that changes when its text
 ---  or pictures are going to be elsewhere
 function M.before(places)
+  if was_cleared() then
+    painted = {}
+    return
+  end
   for win, p in pairs(painted) do
     if places[win] ~= p.place then
       return clean()
@@ -237,16 +272,19 @@ end
 
 --- Neovim has drawn, and is about to send it to the terminal.
 ---@param places table<integer, string> see `before`
----@param everything boolean it may have sent all of the screen again
 ---@param narrow boolean there are windows next to each other
-function M.after(places, everything, narrow)
+function M.after(places, narrow)
   for win, place in pairs(places) do
-    painted[win] = { place = place, rows = painted[win] and not everything and painted[win].rows or {} }
+    painted[win] = { place = place, rows = painted[win] and painted[win].rows or {} }
   end
   -- Without margins at the left and right the terminal can't scroll a window next to others:
   -- Neovim writes its text again, after everything else, and that would erase the paint.
-  paint(narrow)
-  if narrow and not waiting then
+  paint(narrow or slow)
+  if slow then
+    still:start(STILL, 0, vim.schedule_wrap(function()
+      paint()
+    end))
+  elseif narrow and not waiting then
     waiting = true
     vim.schedule(function()
       api.nvim__redraw({ flush = true })
