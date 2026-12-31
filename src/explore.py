@@ -8,6 +8,7 @@ the methods of well-known libraries are called, never those of an unknown class.
 import ast
 import itertools
 import json
+import math
 import sys
 import time
 
@@ -93,6 +94,12 @@ def shape_text(shape):
     return "×".join(f"{n:,}" if len(shape) < 3 else str(n) for n in shape)
 
 
+def dtype_text(dtype):
+    """NumPy calls text of up to 9 characters `<U9`."""
+    text = str(dtype).replace("torch.", "")
+    return {"<U": "str", "|S": "bytes"}.get(text[:2], text)
+
+
 def number_text(x):
     """A number read off an array: float32 0.1 is 0.1, not 0.10000000149."""
     return f"{x:.6g}" if isinstance(x, float) else str(x)
@@ -107,12 +114,19 @@ def tensor_value(t):
 
 def tensor_info(t):
     shape = shape_text(t.shape) if t.dim() else tensor_value(t) or "one number"
-    parts = [shape, str(t.dtype).replace("torch.", "")]
+    parts = [shape, dtype_text(t.dtype)]
     if t.device.type != "cpu":
         parts.append(str(t.device))
     if t.requires_grad:
         parts.append("grad")
     return "  ".join(parts)
+
+
+def total_text(x):
+    """A number about a whole column."""
+    if isinstance(x, float):
+        return f"{x:,.1f}" if 1e5 <= abs(x) < 1e15 else f"{x:.6g}"
+    return f"{x:,}" if isinstance(x, int) else str(x)
 
 
 def count_text(n):
@@ -166,7 +180,7 @@ def container(obj, base, thorough):
     """Words about a list, dict, …, and its bytes with those of the arrays right in it."""
     n = base.__len__(obj)
     values = dict.values(obj) if base is dict else base.__iter__(obj)
-    text = f"{n:,} item{'' if n == 1 else 's'}"
+    text = f"len {n:,}"
     first = list(itertools.islice(base.__iter__(obj), 4))
     more = ", …" if n > 4 else ""
     if first and all(type(x) in SCALARS or type(x) is str for x in first):
@@ -188,7 +202,7 @@ def info_and_size(obj, kinds, thorough):
         return scalar_text(obj), None
     if kind in (str, bytes):
         long = len(obj) > 40
-        return (f"{len(obj):,} chars  " if long else "") + scalar_text(obj), sys.getsizeof(obj) if long else None
+        return (f"len {len(obj):,}  " if long else "") + scalar_text(obj), sys.getsizeof(obj) if long else None
     if "torch.Module" in kinds:
         return network(obj)
     size = array_size(obj, kinds)
@@ -200,7 +214,7 @@ def info_and_size(obj, kinds, thorough):
         return f"{obj.shape[0]:,}  {obj.dtype}", size
     if "numpy.ndarray" in kinds or is_other_array(obj):
         shape = shape_text(obj.shape) if len(obj.shape) else str(obj)
-        return f"{shape}  {obj.dtype}", size
+        return f"{shape}  {dtype_text(obj.dtype)}", size
     if "numpy.generic" in kinds:
         return f"{obj}  {obj.dtype}", None
     for name, base in CONTAINERS.items():
@@ -210,7 +224,7 @@ def info_and_size(obj, kinds, thorough):
         return str(obj), None
     if library in ("__main__", "builtins"):
         return "", None
-    return str(kind.__module__), None
+    return library, None  # at least where it is from
 
 
 def describe(obj, thorough=True):
@@ -304,7 +318,7 @@ def details(name):
     item = describe(obj)
     module = str(type(obj).__module__)
     head = [("type", type(obj).__name__ if module in ("builtins", "__main__") else f"{module}.{type(obj).__name__}")]
-    if item["info"] and item["info"] != module:
+    if item["info"] not in ("", module.partition(".")[0]):
         head.append(("what", item["info"]))
     if "torch.Module" in kinds:
         head.append(("mode", "training" if obj.training else "evaluation"))
@@ -349,7 +363,11 @@ def decimals_for(values):
         return 1
     if max(sizes) >= 1e10 or max(sizes) < 1e-3:
         return None
-    most = 4 if max(sizes) < 1e4 else 2
+    if max(sizes) >= 1e4:
+        most = 2
+    else:  # two or three digits of all but the smallest tenth
+        small = sorted(sizes)[min((len(sizes) + 9) // 10, len(sizes) - 1)]
+        most = min(max(4, 2 - math.floor(math.log10(small))), 7)
     return next((d for d in range(1, most) if all(round(v, d) == v for v in sizes)), most)
 
 
@@ -366,7 +384,7 @@ def cell_text(x):
     if type(x) is str:
         return clean(x)
     if type(x) in SCALARS:
-        return scalar_text(x)
+        return scalar_text(x) if x == x else "NaN"
     about = describe(x, False)
     if about["info"] and lineage(x) & {"torch.Tensor", "numpy.ndarray", *CONTAINERS}:
         return clean(f"{about['type']}  {about['info']}")
@@ -453,7 +471,7 @@ class PandasGrid(Grid):
         if pd.api.types.is_bool_dtype(s.dtype):
             return out + [("true", f"{int(s.sum()):,}")]
         if pd.api.types.is_numeric_dtype(s.dtype) and s.notna().any():
-            return out + [(name, number_text(getattr(s, name)())) for name in ("min", "max", "mean")]
+            return out + [(name, total_text(as_python(getattr(s, name)()))) for name in ("min", "max", "mean")]
         if pd.api.types.is_datetime64_any_dtype(s.dtype) and s.notna().any():
             return out + [("min", str(s.min())), ("max", str(s.max()))]
         return out + distinct(len(s), s.nunique)
@@ -504,7 +522,7 @@ class PolarsGrid(Grid):
         s = self.values(c, at)
         out = [("nulls", f"{s.null_count():,}")]
         if s.dtype.is_numeric() and s.null_count() < len(s):
-            return out + [(name, number_text(getattr(s, name)())) for name in ("min", "max", "mean")]
+            return out + [(name, total_text(as_python(getattr(s, name)()))) for name in ("min", "max", "mean")]
         if s.dtype.is_temporal() and s.null_count() < len(s):
             return out + [("min", str(s.min())), ("max", str(s.max()))]
         return out + distinct(len(s), s.n_unique)
@@ -514,8 +532,8 @@ class PolarsGrid(Grid):
 
 
 class ArrayGrid(Grid):
-    """The last two dimensions of a NumPy array or torch tensor, or the two that `index`
-    leaves open. One dimension is a single column."""
+    """A NumPy array or torch tensor. Of more than two dimensions, the two that are ":" in
+    `index`; one dimension is a single column."""
 
     def __init__(self, array, index):
         super().__init__()
@@ -524,8 +542,8 @@ class ArrayGrid(Grid):
             array = array.detach()
         elif "numpy.MaskedArray" not in lineage(array):
             array = sys.modules["numpy"].asarray(array)
-        self.dtype = str(array.dtype).replace("torch.", "")
-        part = array[tuple(slice(None) if i is None else i for i in index)]
+        self.dtype = dtype_text(array.dtype)
+        part = array[tuple(slice(None) if i == ":" else i for i in index)]
         self.single = len(part.shape) == 1
         self.part = part[:, None] if self.single else part
         self.rows, self.cols = self.part.shape
@@ -601,8 +619,8 @@ class ArrayGrid(Grid):
         with np.errstate(all="ignore"):
             pick = (np.nanmin, np.nanmax, np.nanmean) if nan else (np.min, np.max, np.mean)
             mean = pick[2](column, dtype="float64")
-            return out + [("min", number_text(pick[0](column).item())), ("max", number_text(pick[1](column).item())),
-                          ("mean", number_text(float(mean)))]  # fmt: skip
+            return out + [("min", total_text(pick[0](column).item())), ("max", total_text(pick[1](column).item())),
+                          ("mean", total_text(float(mean)))]  # fmt: skip
 
     def value(self, r, c):
         return self.numpy(self.part[r : r + 1, c])[0]
@@ -610,6 +628,10 @@ class ArrayGrid(Grid):
 
 def row_numbers(at, rows):
     return [str(i) for i in (range(rows)[at] if isinstance(at, slice) else at.tolist())]
+
+
+def as_python(x):
+    return x.item() if hasattr(x, "item") else x
 
 
 def distinct(n, count):
@@ -638,7 +660,7 @@ class View:
         self.target, self.obj = target, obj
         self.kinds = lineage(obj)
         self.index = self.grid = None
-        self.filter = self.keep = None
+        self.filter = self.filtered = self.keep = None
         self.sort = self.at = None
 
     def lay_out(self, index, filter, sort):
@@ -649,7 +671,9 @@ class View:
         if filter != self.filter:
             keep = None
             if filter:
-                keep = np.flatnonzero(self.grid.matching(filter["text"].strip(), filter["col"]))
+                text, c = filter["text"].strip(), filter["col"]
+                keep = np.flatnonzero(self.grid.matching(text, c))
+                self.filtered = clean(self.in_words(text, c), 60)
             self.filter, self.keep, self.sort, self.at = filter, keep, None, keep
         if sort != self.sort:
             at = self.keep
@@ -657,6 +681,12 @@ class View:
                 order = self.grid.order(sort["col"], slice(None) if at is None else at, sort["descending"])
                 at = order if at is None else at[order]
             self.sort, self.at = sort, at
+
+    def in_words(self, text, c):
+        name = next(iter(self.grid.block(slice(0, 0), c, c + 1)))["name"]
+        if text[0] in "<>=!":
+            return f"{name} {text}"
+        return text if looks_like_condition(text) else f"{name} has {unquoted(text)}"
 
     def make_grid(self, index):
         obj, kinds = self.obj, self.kinds
@@ -678,14 +708,14 @@ class View:
             raise Refused("This tensor is sparse: call .to_dense() first.")
         n = len(obj.shape)
         if index is None and n > 2:
-            index = [0] * (n - 2) + [None, None]
+            index = [0] * (n - 2) + [":", ":"]
         if index is not None:
-            if len(index) != n or index.count(None) not in (1, 2):
+            if len(index) != n or index.count(":") not in (1, 2):
                 raise Refused(f"Give {n} positions, two of them as : to show those dimensions.")
             for i, size in zip(index, obj.shape):
-                if i is not None and not -size <= i < size:
+                if i != ":" and not -size <= i < size:
                     raise Refused(f"{i} is out of range: that dimension has {size}.")
-        return ArrayGrid(obj, index or [None] * n), index
+        return ArrayGrid(obj, index or [":"] * n), index
 
     def rows_at(self, first, last):
         return slice(first, last) if self.at is None else self.at[first:last]
@@ -708,8 +738,9 @@ def find(target):
     return eval(target["name"], shell().user_global_ns, names)
 
 
-def table(target, rows, cols, reload=False, index=None, filter=None, sort=None):
-    """The cells in `rows` and `cols` (from, to), sorted and filtered."""
+def table(target, rows, cols, small=0, reload=False, index=None, filter=None, sort=None):
+    """The cells in `rows` and `cols` (from, to), sorted and filtered. A table with no more
+    than `small` cells comes whole."""
     global view
     if view is None or reload or view.target != target:
         view = None  # let go of the old one first
@@ -717,11 +748,13 @@ def table(target, rows, cols, reload=False, index=None, filter=None, sort=None):
     view.lay_out(index, filter, sort)
     grid = view.grid
     total = grid.rows if view.at is None else len(view.at)
+    if grid.rows * grid.cols <= small:
+        rows, cols = (0, total), (0, grid.cols)
     first = min(max(rows[0], 0), total)
     at = view.rows_at(first, min(rows[1], total))
     left = min(max(cols[0], 0), grid.cols)
     return {
-        "type": type(view.obj).__name__, "shape": list(view.obj.shape), "index": view.index,
+        "type": type(view.obj).__name__, "shape": list(view.obj.shape), "index": view.index, "filtered": view.filtered,
         "all_rows": grid.rows, "rows": total, "cols": grid.cols, "first": first, "left": left,
         "labels": grid.labels(at), "columns": list(grid.block(at, left, min(cols[1], grid.cols))),
     }  # fmt: skip

@@ -137,7 +137,10 @@ async fn requests(app: &Shared) {
                 continue;
             }
         };
-        if matches!(req.method.as_str(), "inspect" | "complete" | "connect" | "explore") {
+        if matches!(
+            req.method.as_str(),
+            "inspect" | "complete" | "connect" | "explore"
+        ) {
             // waits for somebody else: the next requests go on
             let app = app.clone();
             tokio::spawn(async move {

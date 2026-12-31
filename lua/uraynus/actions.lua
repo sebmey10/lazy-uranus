@@ -347,6 +347,9 @@ function M.open_output()
     return
   end
   local items = {}
+  for _, t in ipairs(require("uraynus.viewer").tables_of(buf, c)) do
+    items[#items + 1] = { ("Open %s as a table"):format(t.title), function() require("uraynus.viewer").open(buf, t.target, t.title) end }
+  end
   if res.text:find("%S") then
     items[#items + 1] = { "Show the text", function() ui.show_text("Output", res.text) end }
   end
@@ -459,6 +462,8 @@ M.commands = {
   { name = "clear", key = "C", desc = "Clear all outputs", fn = with(M.clear, true) },
   { name = "inspect", key = "h", desc = "Documentation of the object under the cursor", fn = M.inspect },
   { name = "export", key = "E", desc = "Export as script", fn = M.export },
+  { name = "variables", key = "v", desc = "Variables", fn = function() require("uraynus.variables").open() end },
+  { name = "table", key = "T", desc = "Table of the variable under the cursor", fn = function(name) require("uraynus.viewer").command(name) end },
   { name = "outline", key = "O", desc = "Outline (go to a heading)", fn = M.outline },
 }
 

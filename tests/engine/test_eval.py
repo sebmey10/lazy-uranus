@@ -54,9 +54,9 @@ where, nothing, a = Path("/tmp/x"), None, A()
         assert list(seen) == ["a", "nothing", "where", "big", "empty", "config", "losses", "text", "name", "lr"]
         info = {name: v["info"] for name, v in seen.items()}
         assert info["lr"] == "0.0003" and info["name"] == "'adam'" and info["nothing"] == "None"
-        assert info["losses"] == "1,000 items  0.5, 0.25, 0.5, 0.25, …"
-        assert info["config"] == "2 items  'lr', 'layers'" and info["empty"] == "0 items"
-        assert info["text"].startswith("64 chars  'It was a bright") and info["where"] == "/tmp/x"
+        assert info["losses"] == "len 1,000  0.5, 0.25, 0.5, 0.25, …"
+        assert info["config"] == "len 2  'lr', 'layers'" and info["empty"] == "len 0"
+        assert info["text"].startswith("len 64  'It was a bright") and info["where"] == "/tmp/x"
         assert info["big"].startswith("about 2^")
         assert seen["a"]["type"] == "A" and info["a"] == ""
 
@@ -103,8 +103,8 @@ me = []; me.append(me)
         start = time.monotonic()
         seen = variables(nb)
         assert time.monotonic() - start < 1
-        assert seen["trap"]["type"] == "Trap" and seen["listy"]["info"] == "2 items  1, 2" and "liar" in seen
-        assert seen["many"]["info"].startswith("5,000,000 items  0, 1") and seen["me"]["info"] == "1 item  list"
+        assert seen["trap"]["type"] == "Trap" and seen["listy"]["info"] == "len 2  1, 2" and "liar" in seen
+        assert seen["many"]["info"].startswith("len 5,000,000  0, 1") and seen["me"]["info"] == "len 1  list"
         assert len(nb.events("cell")) == events, "an object was touched"
         assert "a" in ask(nb, "details", name="odd")["text"]
         nb.finish(1)
@@ -221,7 +221,7 @@ batches = [torch.zeros(1000) for _ in range(10)]
         assert seen["meta"]["info"] == "10×10  float32  meta"
         assert seen["net"]["info"] == "1.011M params  10.01k trainable" and seen["net"]["size"] == 4 * 1_011_010
         assert seen["lazy"]["type"] == "LazyLinear"
-        assert seen["batches"]["info"] == "10 items  Tensor, …" and seen["batches"]["size"] > 40_000
+        assert seen["batches"]["info"] == "len 10  Tensor, …" and seen["batches"]["size"] > 40_000
         assert "Linear" in ask(nb, "details", name="net")["text"]
         assert "sparse" in refused(nb, "table", target={"name": "sparse"}, rows=[0, 3], cols=[0, 3])
         assert cells(table(nb, "w"))["0"] == ["1.0"] * 3
@@ -272,7 +272,7 @@ copy = df.copy(deep=True)
         assert cells(t)["name"][3:] == ["Eve", "bo↵b"] and t["columns"][0]["nulls"] == [2]
         assert cells(t)["score"] == ["0.500", "NaN", "0.125", "2.000", "1.000"] and t["columns"][2]["right"]
         assert cells(t)["mixed"][:2] == ["1", "'a'"] or cells(t)["mixed"][:2] == ["1", "a"]
-        assert cells(t)["mixed"][3] == "list  2 items  1, 2"
+        assert cells(t)["mixed"][3] == "list  len 2  1, 2"
 
         by_age = {"col": 1, "descending": True}
         assert cells(table(nb, "df", sort=by_age))["age"] == ["41", "41", "36", "29", "7"]
@@ -355,11 +355,11 @@ flags = torch.tensor([[True, False]]); z = np.array([1 + 2j, 3]); u = np.array([
         assert table(nb, "u", sort={"col": 0, "descending": True})["labels"] == ["0", "2", "1"]
 
         t = table(nb, "t")
-        assert t["index"] == [0, None, None] and t["rows"] == 3 and cells(t)["1"] == ["1", "5", "9"]
-        assert cells(table(nb, "t", index=[1, None, None]))["0"] == ["12", "16", "20"]
-        assert cells(table(nb, "t", index=[None, 1, None]))["0"] == ["4", "16"]
-        assert "out of range" in refused(nb, "table", target={"name": "t"}, rows=[0, 1], cols=[0, 1], index=[9, None, None])
-        assert "3 positions" in refused(nb, "table", target={"name": "t"}, rows=[0, 1], cols=[0, 1], index=[0, None])
+        assert t["index"] == [0, ":", ":"] and t["rows"] == 3 and cells(t)["1"] == ["1", "5", "9"]
+        assert cells(table(nb, "t", index=[1, ":", ":"]))["0"] == ["12", "16", "20"]
+        assert cells(table(nb, "t", index=[":", 1, ":"]))["0"] == ["4", "16"]
+        assert "out of range" in refused(nb, "table", target={"name": "t"}, rows=[0, 1], cols=[0, 1], index=[9, ":", ":"])
+        assert "3 positions" in refused(nb, "table", target={"name": "t"}, rows=[0, 1], cols=[0, 1], index=[0, ":"])
 
         assert cells(table(nb, "v"))["value"] == ["0.5000", "-1.0e-07", "2.0000"]
         assert table(nb, "words", filter={"text": "A", "col": 0})["rows"] == 1
