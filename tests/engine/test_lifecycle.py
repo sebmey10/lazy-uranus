@@ -1,8 +1,12 @@
 """Kernels starting, stopping, failing, and what happens to the cells meanwhile."""
 
+import json
 import os
 import signal
+import sys
+import tempfile
 import time
+from pathlib import Path
 
 from harness import Engine, Notebook, wait_dead
 
@@ -344,6 +348,22 @@ def test_a_port_taken_by_another_program():
             nb.run()
         for nb in nbs:
             nb.wait_output(0, "up", timeout=60)
+
+
+def test_a_kernel_that_lost_its_port_and_hangs():
+    """ipykernel says that the address is in use, and then doesn't always manage to exit."""
+    folder = Path(tempfile.mkdtemp(prefix="uraynus-test-"))
+    script = f"""
+        if [ ! -e {folder}/tried ]; then touch {folder}/tried; echo 'Address already in use' >&2; sleep 100; fi
+        exec {sys.executable} -m ipykernel_launcher -f "$1" """
+    (folder / "kernels/slow").mkdir(parents=True)
+    spec = {"argv": ["/bin/sh", "-c", script, "sh", "{connection_file}"], "display_name": "Slow", "language": "python"}
+    (folder / "kernels/slow/kernel.json").write_text(json.dumps(spec))
+    with Engine({"JUPYTER_PATH": str(folder)}) as e:
+        nb = Notebook(e, "print('up')")
+        nb.call("set_kernel", name="slow")
+        nb.finish(timeout=15)
+        assert nb.output(0) == "up"
 
 
 def test_unusual_bytes_from_the_editor():
