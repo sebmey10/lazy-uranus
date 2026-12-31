@@ -405,7 +405,7 @@ fn command(spec: &KernelSpec, cwd: &Path, connection_file: &Path) -> Result<Comm
 /// packages install are then those of the kernel's own environment.
 fn activate(cmd: &mut Command, prefix: &Path) {
     let bin: &[&str] = if cfg!(windows) {
-        &["Scripts", "", "Library/bin"]
+        &["Scripts", "", r"Library\bin"]
     } else {
         &["bin"]
     };

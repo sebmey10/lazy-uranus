@@ -55,15 +55,15 @@ pub fn is_conda(prefix: &Path) -> bool {
 
 /// The interpreter of an environment. A venv whose base Python is gone has none.
 pub fn python_in(prefix: &Path) -> Option<PathBuf> {
-    let candidates: &[&str] = if cfg!(windows) {
-        &["Scripts/python.exe", "python.exe"]
+    let candidates = if cfg!(windows) {
+        [
+            prefix.join("Scripts").join("python.exe"),
+            prefix.join("python.exe"),
+        ]
     } else {
-        &["bin/python3", "bin/python"]
+        [prefix.join("bin/python3"), prefix.join("bin/python")]
     };
-    candidates
-        .iter()
-        .map(|c| prefix.join(c))
-        .find(|p| p.is_file())
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// The environment an interpreter belongs to, if it is one (not a system Python).
