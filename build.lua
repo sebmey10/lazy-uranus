@@ -12,7 +12,7 @@ end
 local task = require("lazy.async").running()
 local status, result
 install.install(function(text, done)
-  status = text .. (done and (" %d%%"):format(done * 100) or "")
+  status = text .. (done and (" %d%%"):format(math.floor(done * 20) * 5) or "")
 end, function(ok, message)
   result = { ok = ok, message = message }
 end)
