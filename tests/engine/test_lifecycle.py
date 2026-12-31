@@ -235,7 +235,8 @@ def test_kernel_dies_while_cells_wait():
 
 def test_a_crash_is_explained():
     with Engine() as e:
-        nb = Notebook(e, "import faulthandler; faulthandler._sigsegv()", "import os; os._exit(3)")
+        crash = "read_null" if WINDOWS else "sigsegv"
+        nb = Notebook(e, f"import faulthandler; faulthandler._{crash}()", "import os; os._exit(3)")
         nb.finish(0)
         assert "segmentation fault" in nb.output(0), nb.output(0)
         nb.finish(1)

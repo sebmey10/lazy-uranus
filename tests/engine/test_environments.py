@@ -96,7 +96,7 @@ def test_a_python_that_is_not_on_path():
     programs, apps = folder("programs"), folder("WindowsApps")
     link(programs / "Python399", Path(sys.executable).parent)
     (apps / "python.exe").write_bytes(b"")
-    with Engine({"PATH": f"{apps};{os.environ['SystemRoot']}\\System32", "ProgramFiles": str(programs)}) as e:
+    with Engine({"PATH": f"{apps};{os.environ['SystemRoot']}\\System32", "PROGRAMFILES": str(programs)}) as e:
         nb = Notebook(e, "import sys; print(sys.version_info[:2])", dir=folder())
         assert nb.opened["python"] == str(programs / "Python399" / "python.exe")
         nb.finish()

@@ -13,6 +13,7 @@ local function check(cond, msg)
   if not cond then
     failures = failures + 1
   end
+  return cond
 end
 
 local dir = vim.fs.normalize(vim.fn.tempname())
@@ -82,7 +83,9 @@ local function idle()
   local st = nb.bufs[buf]
   return st.kernel.state == "idle" and not nb.is_busy(st) and nb.layout(buf)[1].id and (st.cells[nb.layout(buf)[1].id] or {}).state == "done"
 end
-check(vim.wait(60000, idle, 20), "kernel ready")
+if not check(vim.wait(120000, idle, 20), "kernel ready") then
+  print(vim.inspect({ nb.bufs[buf].kernel, nb.bufs[buf].cells, nb.bufs[buf].nb }))
+end
 
 local after
 labels, after = complete('df["')

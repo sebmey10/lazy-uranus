@@ -496,13 +496,17 @@ do
   c.keys("<Esc>")
   vim.wait(200) -- not a part of the double click
   c.api("input_mouse", "left", "press", "", 0, row - 2, col - 1)
+  c.settle()
   c.api("input_mouse", "left", "drag", "", 0, row - 1, col + 2)
   c.api("input_mouse", "left", "release", "", 0, row - 1, col + 2)
   local function dragged()
     local at = c.lua("return { vim.fn.mode(), vim.fn.line('.') }")
     return at[1] == "v" and at[2] == 3
   end
-  check(vim.wait(1000, dragged, 10), "dragging selects")
+  if not check(vim.wait(1000, dragged, 10), "dragging selects") then
+    print(vim.inspect({ row, col, c.lua("return { vim.fn.mode(), vim.fn.getpos('v'), vim.fn.getpos('.') }") }))
+    c.show()
+  end
   c.keys("<Esc>")
 
   row, col = c.find("+ Text")

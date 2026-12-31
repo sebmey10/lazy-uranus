@@ -18,6 +18,9 @@ run() {
 }
 export -f run
 
+# the first Neovim on a machine makes this folder: two at once get in each other's way
+nvim --headless -u NONE -c "call mkdir(stdpath('state') . '/swap', 'p')" -c q
+
 [ $# -gt 0 ] || set -- tests/*.lua tests/engine/test_*.py
 printf '%s\n' "$@" | xargs -P "${JOBS:-3}" -I{} bash -c 'run {}'
 
