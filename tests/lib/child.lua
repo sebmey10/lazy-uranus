@@ -98,7 +98,7 @@ function M.new(size)
     end
     c.path = vim.fn.tempname() .. ".ipynb"
     vim.fn.writefile({ vim.json.encode(json) }, c.path)
-    c.lua("vim.cmd.edit(vim.fn.fnameescape(...))", c.path)
+    c.lua("vim.cmd.edit(vim.fn.fnameescape(...)) vim.cmd('1')", c.path) -- the cursor in line 1
     c.settle()
   end
 

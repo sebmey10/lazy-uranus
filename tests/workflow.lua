@@ -36,7 +36,7 @@ end
 do
   local c = start()
   c.open({ { "x = 20\nx + 1", "code", "old\n" }, { "for i in range(3):\n    print('row', i)\n\nx * 2" }, { "words", "markdown" } })
-  c.keys(" jl")
+  c.keys("j jl")
   check(selection(c), "a line runs")
   c.settle()
   check(c.find("no output") ~= nil, "and says that it is done")
@@ -44,20 +44,20 @@ do
   selection(c, "queued")
   selection(c)
   c.settle()
-  if not check(c.find("│21") ~= nil, "its value is shown in a small window") then
+  if not check(c.find("│ 21") ~= nil, "its value is shown in a small window") then
     c.show()
   end
   check(c.lua("local cs = nb.bufs[buf].cells.cell1 return cs.count .. cs.rendered.lines[1][1][1]") == "1old", "the cell keeps its number and output")
   check(not c.lua("return vim.bo.modified"), "and the notebook is unchanged")
   c.keys("k")
   c.settle()
-  check(c.find("│21") == nil, "it goes away with the next move")
+  check(c.find("│ 21") == nil, "it goes away with the next move")
   to(c, 2)
   c.keys("jj")
   c.keys("Vj jl")
   selection(c)
   c.settle()
-  check(c.find("│40") ~= nil, "a selection runs")
+  check(c.find("│ 40") ~= nil, "a selection runs")
   c.keys(" jo")
   check(c.lua("return vim.bo.filetype") == "uraynus_output" and c.lua("return vim.fn.getline(1)") == "40", "<leader>jo opens it")
   c.keys("q")
@@ -341,5 +341,68 @@ do
   check(vim.uv.fs_stat(dir .. "/deep/er.ipynb") == nil and table.concat(vim.fn.readfile(dir .. "/moved.ipynb")):find("print%(kept%)"), "and is saved where it is now")
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
+end
+
+-- ───────────── a Jupyter server ─────────────
+local server = vim.env.JUPYTER_SERVER or vim.fn.exepath("jupyter-server")
+if server == "" then
+  print("skip the Jupyter server (no jupyter-server)")
+else
+  local token, port = "s3cret", math.random(20000, 40000)
+  local job = vim.fn.jobstart({ server, "--port=" .. port, "--no-browser", "--allow-root" }, {
+    env = { JUPYTER_TOKEN = token, PATH = vim.fs.dirname(server) .. ":" .. vim.env.PATH },
+    cwd = vim.fn.fnamemodify(vim.fn.tempname(), ":h"),
+  })
+  local url = ("http://127.0.0.1:%d"):format(port)
+  vim.wait(30000, function()
+    vim.fn.system({ "curl", "-sf", "--noproxy", "127.0.0.1", url .. "/api" })
+    return vim.v.shell_error == 0
+  end, 200)
+
+  local c = start({ setup = setup .. [[
+    vim.ui.select = function(items, opts, done)
+      _G.offered = vim.tbl_map(opts.format_item or tostring, items)
+      _G.pick = function(i) offered = nil done(items[i], i) end
+    end
+    _G.secrets = {}
+    vim.fn.inputsecret = function() return table.remove(secrets, 1) or "" end
+  ]] })
+  c.open({ { "x = 3" }, { "print(x + 1)" } })
+  c.keys(":Uraynus disconnect<CR>")
+  check(told(c):find("not connected") ~= nil, "nothing to leave")
+  c.keys(":Uraynus connect http://127.0.0.1:1/<CR>")
+  check(wait(c, "#told > 1") and told(c):find("could not reach 127.0.0.1", 1, true) ~= nil, "a server that isn't there is an error")
+  c.lua("secrets = { 'wrong' }")
+  c.keys((":Uraynus connect %s/lab?token=nope<CR>"):format(url))
+  check(wait(c, "#told > 1") and told(c):find("valid token") ~= nil, "a wrong token too")
+  c.lua("secrets = { ... }", token)
+  c.keys((":Uraynus connect %s<CR>"):format(url))
+  check(wait(c, "offered ~= nil"), "without one it asks for the token")
+  local offered = c.lua("return offered")
+  check(offered[1]:find("start a new one"), "what there is: " .. table.concat(offered, " | "))
+  c.lua("pick(1)")
+  wait(c, "nb.bufs[buf].kernel.state == 'idle'")
+  check(c.find("on 127.0.0.1", 1, true) ~= nil, "the toolbar says where the kernel is")
+  c.keys("j jr")
+  check(cell_is(c, 1, "done"), "a cell runs there")
+  local all = c.lua([[
+    vim.cmd("wshada! " .. vim.fn.tempname())
+    return vim.inspect({ vim.fn.execute("history all"), vim.fn.execute("registers"), nb.bufs[buf], told, vim.fn.execute("messages") })
+  ]])
+  check(not all:find(token, 1, true) and not all:find("nope", 1, true), "the token is nowhere to be seen")
+  c.keys(":Uraynus disconnect<CR>")
+  check(wait(c, "#told > 0") and told(c):find("Its kernel goes on") ~= nil and c.find("not started") ~= nil, "leaving it")
+  c.lua("secrets = { ... }", token)
+  c.keys((":Uraynus connect %s<CR>"):format(url))
+  wait(c, "offered ~= nil")
+  check(c.lua("return offered[1]"):find("running") ~= nil, "it is still there: " .. (c.lua("return offered[1]") or ""))
+  c.lua("pick(1)")
+  wait(c, "nb.bufs[buf].kernel.state == 'idle'")
+  to(c, 2)
+  c.keys(" jr")
+  check(cell_is(c, 2, "done") and c.lua("return vim.inspect(nb.bufs[buf].cells.cell2.rendered.lines)"):find('"4"'), "with its variables")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+  vim.fn.jobstop(job)
 end
 finish()

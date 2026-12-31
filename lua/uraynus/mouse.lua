@@ -78,7 +78,11 @@ local function target(view, pos)
   if n and (row ~= bottom and not view.folded[c] or not part) then
     return nil -- a virtual line of another plugin
   end
-  if in_column and c.kind == "code" and (part == "body" or part == "edge" or not n and row <= bottom) then
+  if in_column and row == c.row and view.folded[c] == "all" then
+    return function()
+      vim.cmd.foldopen({ range = { row + 1 } })
+    end
+  elseif in_column and c.kind == "code" and (part == "body" or part == "edge" or not n and row <= bottom) then
     return function()
       local state = view:state_of(c).state
       select()

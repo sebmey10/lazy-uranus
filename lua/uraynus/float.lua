@@ -68,7 +68,9 @@ local function open_window(buf, enter, opts)
   opts.style = "minimal"
   opts.border = vim.o.winborder ~= "" and vim.o.winborder or "rounded"
   local win = api.nvim_open_win(buf, enter, opts)
-  for name, value in pairs({ wrap = true, foldenable = false, winhighlight = "NormalFloat:Normal" }) do
+  local colours = "NormalFloat:Normal,FloatBorder:UraynusCellBorder,FloatTitle:UraynusQuiet,FloatFooter:UraynusFaint"
+  local options = { wrap = true, foldenable = false, statuscolumn = " ", winhighlight = colours }
+  for name, value in pairs(options) do
     api.nvim_set_option_value(name, value, { scope = "local", win = win })
   end
   return win
@@ -292,7 +294,7 @@ local function show_peek(float)
   end
   local parent = vim.fn.bufwinid(float.notebook)
   local room = parent ~= -1 and api.nvim_win_get_width(parent) - 10 or 80
-  width = math.max(math.min(width, room), 12)
+  width = math.max(math.min(width + 2, room), 12)
   api.nvim_win_set_width(float.win, width)
   local height = api.nvim_win_text_height(float.win, {}).all
   local hl = cs.state == "error" and "UraynusPromptError" or "UraynusQuiet"

@@ -348,9 +348,9 @@ do
   boxes_closed(c, "opened again")
   check(select(2, table.concat(c.screen(), "\n"):gsub("▾   out", "")) == 1, "the output is there once")
   c.keys("zE:1,5fold<CR>")
-  check(c.find("▸ a = 1") ~= nil and not c.find("out"), "a whole cell folded: one line that says what it is")
+  check(c.find("▸   a = 1") ~= nil and not c.find("out"), "a whole cell folded: one line that says what it is")
   c.keys("zE:7,10fold<CR>")
-  if not check(c.find("▸ Title") ~= nil, "a folded text cell says what it is") then
+  if not check(c.find("▸   Title") ~= nil, "a folded text cell says what it is") then
     c.show()
   end
   c.keys("zE")

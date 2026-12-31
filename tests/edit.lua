@@ -169,7 +169,7 @@ do
   check(c.lua("return vim.wo.foldmethod") == "expr" and lines_of("a = 1"), "everything is open at first")
   to(c, 1)
   c.keys("kza")
-  local row = c.find("▸ One")
+  local row = c.find("▸   One")
   if not check(row and not c.find("a = 1") and not c.find("Sub") and c.find("4 cells") and c.find("Two"), "za on a heading folds its section") then
     c.show()
   end
@@ -192,13 +192,13 @@ do
   c.keys("zR")
   check(c.find("a = 1") and c.find("b = 2") and c.find("e = 5"), "zR opens everything")
   c.keys("zM")
-  check(c.find("▸ One") and c.find("▸ Two") and not c.find("Sub") and not c.find("d = 4"), "zM closes everything")
+  check(c.find("▸   One") and c.find("▸   Two") and not c.find("Sub") and not c.find("d = 4"), "zM closes everything")
   c.keys("zR")
   to(c, 5)
   c.keys("zc")
-  check(c.find("▸ c = 3") and c.find("1 line") and c.find("b = 2"), "zc in a cell folds the cell")
+  check(c.find("▸   c = 3") and c.find("1 line") and c.find("b = 2"), "zc in a cell folds the cell")
   c.keys("zc")
-  check(c.find("▸ Sub") and c.find("a = 1"), "zc again its section")
+  check(c.find("▸   Sub") and c.find("a = 1"), "zc again its section")
   c.keys("zR")
   c.lua("vim.api.nvim_win_set_cursor(0, { cells.layout(buf)[8].first + 3, 0 })")
   c.keys("zc")
@@ -227,7 +227,7 @@ do
   vim.fn.writefile({ vim.json.encode(json) }, c.path)
   c.lua("vim.cmd('edit!')")
   c.settle()
-  local ok = c.find("▸ One") and not c.find("a = 1") and c.find("▸ b = 2") and not c.find("bee") and c.find("c = 3") and c.find("1 line of output")
+  local ok = c.find("▸   One") and not c.find("a = 1") and c.find("▸   b = 2") and not c.find("bee") and c.find("c = 3") and c.find("1 line of output")
   if not check(ok, "sections, code and output are folded as they were in Jupyter") then
     c.show()
   end

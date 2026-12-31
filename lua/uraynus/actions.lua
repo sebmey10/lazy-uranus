@@ -158,6 +158,11 @@ function M.run_code()
   if magic and from > c.first and to <= c.anchor then
     code = magic .. "\n" .. code
   end
+  local before = notebook.bufs[buf].cells[float.SELECTION] or {}
+  if before.state == "running" or before.state == "queued" then
+    ui.notify("The code you ran before is still running")
+    return
+  end
   vim.hl.range(buf, flash, "Visual", { from, 0 }, { to, -1 }, { timeout = 200, regtype = "V" })
   notebook.send(buf, "execute_code", { code = code })
   notebook.bufs[buf].cells[float.SELECTION] = { state = "queued" }
@@ -497,7 +502,7 @@ M.commands = {
   {
     name = "goto",
     key = "g",
-    desc = "Go to the running cell, or to cell [count]",
+    desc = "Go to the running cell, or cell [count]",
     fn = function(number)
       M.go_to_number(tonumber(number) or vim.v.count > 0 and vim.v.count or nil)
     end,
@@ -520,13 +525,13 @@ M.commands = {
   { key = "K", modes = nx, changes = true, desc = "Move cell up", fn = change(edit.move, -1) },
   { key = "J", modes = nx, changes = true, desc = "Move cell down", fn = change(edit.move, 1) },
 
-  { name = "output", key = "o", desc = "Open full output / image / HTML", fn = with(M.open_output) },
+  { name = "output", key = "o", desc = "Open full output, picture, chart", fn = with(M.open_output) },
   { name = "yank-output", key = "Y", desc = "Copy output", fn = with(M.yank_output) },
-  { name = "copy-image", key = "I", desc = "Copy image of the output", fn = M.copy_image },
+  { name = "copy-image", key = "I", desc = "Copy picture of the output", fn = M.copy_image },
   { name = "fold-output", key = "z", desc = "Fold / unfold output", fn = with(M.toggle_output) },
   { key = "c", desc = "Clear cell output", fn = with(M.clear, false) },
   { name = "clear", key = "C", desc = "Clear all outputs", fn = with(M.clear, true) },
-  { name = "inspect", key = "h", desc = "Documentation of the object under the cursor", fn = with(M.inspect) },
+  { name = "inspect", key = "h", desc = "What the kernel knows about the word here", fn = with(M.inspect) },
   { name = "export", key = "E", desc = "Export as script", fn = M.export },
 }
 
