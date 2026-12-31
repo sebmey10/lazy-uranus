@@ -350,7 +350,7 @@ function M.read(buf, path, recover)
   end)
 end
 
---- Does the file hold the buffer's text? `:noautocmd write` goes past us and puts it there.
+--- Does the file hold the buffer's text?
 local function holds_text(buf, path)
   local f = io.open(path, "rb")
   local text = f and f:read("*a")
@@ -361,21 +361,27 @@ local function holds_text(buf, path)
   return text == table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
 end
 
+--- A write that went past us left the buffer's text in the file: `:noautocmd write`, or
+--- `autocmd InsertLeave * write` without `++nested`. Put the notebook back.
+---@return boolean mended
+function M.mend(buf)
+  local st = M.bufs[buf]
+  local path = api.nvim_buf_get_name(buf)
+  return st.disk ~= nil and stamp(path) ~= st.disk and holds_text(buf, path) and M.save(buf, path, true)
+end
+
 --- Load the notebook again when another program changed the file (git checkout, Jupyter in
 --- a browser, …).
 function M.check_disk(buf)
   local st = M.bufs[buf]
   local path = api.nvim_buf_get_name(buf)
   local now = stamp(path)
-  if not st.disk or not now or now == st.disk then
+  if not st.disk or not now or now == st.disk or M.mend(buf) then
     return
   end
   st.disk = now
   if not st.detached and M.call(buf, "changed_on_disk") == false then
     return -- only its date is new: nothing to load, and undo stays
-  end
-  if holds_text(buf, path) and M.save(buf, path, true) then
-    return
   end
   local name = vim.fn.fnamemodify(path, ":~:.")
   if vim.bo[buf].modified then
@@ -486,6 +492,14 @@ function M.attach(buf)
     end)
     on({ "TextChanged", "InsertLeave" }, function()
       require("uraynus.sections").sync(buf)
+    end)
+    -- when autosaves happen
+    on({ "InsertLeave", "TextChanged", "BufLeave", "FocusLost" }, function()
+      vim.schedule(function()
+        if M.bufs[buf] and api.nvim_buf_is_loaded(buf) then
+          M.mend(buf)
+        end
+      end)
     end)
     on({ "CursorMoved", "CursorMovedI" }, function()
       view.cursor_moved(api.nvim_get_current_win())

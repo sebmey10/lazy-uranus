@@ -378,24 +378,37 @@ local function format_clients(buf)
   return vim.lsp.get_clients({ bufnr = buf, method = "textDocument/formatting" })
 end
 
+--- Do something other plugins' autocommands don't notice. Never while waiting: a `:wall` that a
+--- timer runs meanwhile would go past us, too, and write the buffer's text into the .ipynb.
+local function unnoticed(fn)
+  local ignored = vim.o.eventignore
+  vim.o.eventignore = "all"
+  local ok, err = pcall(fn)
+  vim.o.eventignore = ignored
+  if not ok then
+    error(err, 0)
+  end
+end
+
 --- Format lines with whatever the user has set up for Python (conform.nvim or a language
 --- server), in a scratch buffer next to the notebook so the project's settings apply.
 ---@return string[]? lines, string? err
 local function run_formatter(buf, lines)
   local path = vim.fs.joinpath(vim.fs.dirname(api.nvim_buf_get_name(buf)), ("uraynus-cells-%d.py"):format(vim.uv.os_getpid()))
-  local ignored = vim.o.eventignore
-  vim.o.eventignore = "all"
-  local scratch = api.nvim_create_buf(false, false)
+  local scratch
   local ok, err = pcall(function()
-    api.nvim_buf_set_name(scratch, path)
-    vim.bo[scratch].buftype = "nofile" -- an autosave plugin doesn't write it
-    vim.bo[scratch].swapfile = false
-    vim.bo[scratch].filetype = "python"
-    vim.bo[scratch].expandtab, vim.bo[scratch].shiftwidth = vim.bo[buf].expandtab, vim.bo[buf].shiftwidth
-    api.nvim_buf_set_lines(scratch, 0, -1, false, lines)
-    for _, client in ipairs(format_clients(buf)) do
-      vim.lsp.buf_attach_client(scratch, client.id)
-    end
+    unnoticed(function()
+      scratch = api.nvim_create_buf(false, false)
+      api.nvim_buf_set_name(scratch, path)
+      vim.bo[scratch].buftype = "nofile" -- an autosave plugin doesn't write it
+      vim.bo[scratch].swapfile = false
+      vim.bo[scratch].filetype = "python"
+      vim.bo[scratch].expandtab, vim.bo[scratch].shiftwidth = vim.bo[buf].expandtab, vim.bo[buf].shiftwidth
+      api.nvim_buf_set_lines(scratch, 0, -1, false, lines)
+      for _, client in ipairs(format_clients(buf)) do
+        vim.lsp.buf_attach_client(scratch, client.id)
+      end
+    end)
     -- inside the scratch buffer: LSP format requests are always about the current one
     api.nvim_buf_call(scratch, function()
       local has_conform, conform = pcall(require, "conform")
@@ -418,18 +431,21 @@ local function run_formatter(buf, lines)
     end)
   end)
   local result = ok and api.nvim_buf_get_lines(scratch, 0, -1, false) or nil
-  pcall(api.nvim_buf_delete, scratch, { force = true })
+  pcall(unnoticed, function()
+    api.nvim_buf_delete(scratch, { force = true })
+  end)
   vim.uv.fs_unlink(path)
-  vim.o.eventignore = ignored
   return result, not ok and tostring(err):gsub("\nstack traceback.*", "") or nil
 end
+
+local formatting = false -- a save may come while we wait for the formatter
 
 --- Format the code cells of a notebook. Text cells, `%%bash`-like cells and cells with a
 --- syntax error stay as they are. When anything looks off afterwards, nothing changes.
 ---@param only? integer index of the one cell to format
 function M.format(buf, only)
   local cells = cells_of(buf)
-  if not cells or not is_python(buf) then
+  if not cells or not is_python(buf) or formatting then
     return
   end
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -452,7 +468,12 @@ function M.format(buf, only)
   table.insert(input, CELL .. "end")
   table.insert(input, mask.lines[#mask.lines])
 
+  formatting = true
   local output, err = run_formatter(buf, input)
+  formatting = false
+  if output and not vim.deep_equal(lines, api.nvim_buf_get_lines(buf, 0, -1, false)) then
+    return -- a plugin changed the text meanwhile
+  end
   if not output then
     vim.notify("Could not format the notebook: " .. err, vim.log.levels.WARN, { title = "lazy-uraynus" })
     return

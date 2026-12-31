@@ -93,6 +93,46 @@ do
   stop(c)
 end
 
+-- ───────────── an autosave plugin while a formatter works ─────────────
+do
+  local c = start({ { "x = 1", "code", "out\n" } }, { setup = setup .. [[
+    require("uraynus.config").options.format_on_save = true
+    package.loaded.conform = {
+      list_formatters = function() return {} end,
+      format = function(_, done)
+        vim.wait(300)
+        local at = vim.fn.search("x = 1", "nw")
+        vim.api.nvim_buf_set_lines(0, at - 1, at, false, { "x = 11" })
+        done()
+      end,
+    }
+  ]] })
+  local seen = {}
+  c.keys("Goy = 2<Esc>")
+  c.lua("local path = ... vim.fn.timer_start(100, function() vim.cmd('silent! wall') _G.between = table.concat(vim.fn.readfile(path), ' ') end)", c.path)
+  c.api("input", ":w<CR>")
+  check(wait(c, "between ~= nil and vim.fn.getline(2) == 'x = 11' and not vim.bo.modified", 3000), "a save while the formatter works")
+  seen[1], seen[2] = c.lua("return between"), table.concat(vim.fn.readfile(c.path), " ")
+  for i, text in ipairs(seen) do
+    local ok, json = pcall(vim.json.decode, text)
+    check(ok and json.cells[1].outputs[1] ~= nil, ("the file is a notebook %s"):format(i == 1 and "after the save in between" or "in the end") .. (ok and "" or ": " .. text))
+  end
+  check(c.lua("return #told") == 0, "without a word " .. c.lua("return table.concat(told, [[ ]])"))
+  stop(c)
+end
+
+-- `autocmd InsertLeave * write` in somebody's config
+do
+  local c = start({ { "x = 1", "code", "out\n" } })
+  c.lua("vim.cmd('autocmd InsertLeave * silent! write')")
+  c.keys("Goy = 2<Esc>")
+  local text = table.concat(vim.fn.readfile(c.path), " ")
+  local ok, json = pcall(vim.json.decode, text)
+  check(ok and json.cells[1].outputs[1] ~= nil and text:find("y = 2") ~= nil, "a write in an autocommand leaves a notebook behind " .. (ok and "" or text))
+  check(not c.lua("return vim.bo.modified"), "and it is saved")
+  stop(c)
+end
+
 -- ───────────── leaving while a cell runs ─────────────
 do
   local c = start({ { "import time; print('go'); time.sleep(3); print('end')" } })
