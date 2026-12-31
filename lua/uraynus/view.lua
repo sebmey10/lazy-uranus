@@ -15,6 +15,7 @@ local images = require("uraynus.images")
 local output = require("uraynus.output")
 local markdown = require("uraynus.markdown")
 local sixel = require("uraynus.sixel")
+local ui = require("uraynus.ui")
 
 local M = {}
 
@@ -397,7 +398,7 @@ end
 local function redraw(win, from, to)
   -- Neovim draws when all changes are made; while a command is typed only when told to
   local flush = api.nvim_get_mode().mode:find("^[cr]") ~= nil
-  api.nvim__redraw({ win = win, range = { from, to }, flush = flush })
+  ui.redraw({ win = win, range = { from, to }, flush = flush })
 end
 
 function View:redraw_cell(c)
@@ -757,7 +758,9 @@ function M.attach(win)
     below = {},
     lines_drawn = 0,
   }, View)
-  api.nvim__ns_set(v.ns, { wins = { win } })
+  if api.nvim__ns_set then -- else a notebook in two windows shows the outputs of both in each
+    api.nvim__ns_set(v.ns, { wins = { win } })
+  end
   M.views[win] = v
   v:sync()
 end

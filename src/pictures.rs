@@ -90,6 +90,11 @@ fn from_data_uri(data: &str) -> Result<Vec<u8>> {
 fn read(dir: &Path, source: &str) -> Result<Vec<u8>> {
     let plain = source.strip_prefix("file://").unwrap_or(source);
     let decoded = decode_percent(plain.split(['?', '#']).next().unwrap_or(plain));
+    // On Windows this is another machine, and asking it for the file tells it who one is.
+    let is_elsewhere = |s: &str| s.starts_with(['/', '\\']) && s[1..].starts_with(['/', '\\']);
+    if is_elsewhere(plain) || is_elsewhere(&decoded) {
+        bail!("on another machine: not loaded");
+    }
     // a name may really hold a `%` or a `#`
     let paths = [dir.join(plain), dir.join(decoded)];
     let path = paths.iter().find(|p| p.is_file()).context("no such file")?;
@@ -146,6 +151,12 @@ mod tests {
         assert_eq!(read(&dir, "a%20b.png?raw=true").unwrap(), b"x");
         assert_eq!(read(&dir, "50%.png").unwrap(), b"y");
         assert!(read(&dir, "nothing.png").is_err());
+        for path in
+            ["//x", "%5C%5Cx", "file://\\\\x"].map(|p| format!("{p}{}/a b.png", dir.display()))
+        {
+            let error = read(&dir, &path).unwrap_err().to_string();
+            assert!(error.contains("another machine"), "{path}: {error}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

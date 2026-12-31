@@ -3,6 +3,8 @@
 -- Messages are read as they come but handled one after the other on the main loop, in
 -- order. A blocking request waits without running anything else, so nothing changes
 -- under the code that makes it.
+local ui = require("uraynus.ui")
+
 local M = {}
 
 local NOT_RUNNING = "the notebook engine is not running"
@@ -16,10 +18,6 @@ M.handlers = {} ---@type table<string, fun(params: table)>
 M.version = nil
 
 local leaving = false -- Neovim is quitting: don't start another engine
-
-local function notify(msg, level)
-  vim.notify("lazy-uraynus: " .. msg, level, { title = "lazy-uraynus" })
-end
 
 local function handle(msg)
   if msg.id ~= nil then
@@ -43,7 +41,7 @@ local function handle_inbox()
     first = first + 1
     local ok, err = xpcall(handle, debug.traceback, msg)
     if not ok then
-      notify(tostring(err), vim.log.levels.ERROR)
+      ui.notify(tostring(err), "ERROR")
     end
   end
 end
@@ -125,15 +123,15 @@ function M.start()
     fail_all()
     vim.schedule(function()
       local how = done.signal ~= 0 and ("signal %d"):format(done.signal) or ("exit code %d"):format(done.code)
-      local msg = "the notebook engine stopped (%s), and the kernels with it. Your text is safe.\n%s"
-      notify(vim.trim(msg:format(how, stderr)), vim.log.levels.ERROR)
+      local msg = "The notebook engine stopped (%s), and the kernels with it. Your text is safe.\n%s"
+      ui.notify(vim.trim(msg:format(how, stderr)), "ERROR")
       if M.handlers._exit then
         M.handlers._exit()
       end
     end)
   end)
   if not ok then
-    notify(("could not start %s: %s"):format(bin, err), vim.log.levels.ERROR)
+    ui.notify(("Could not start %s: %s"):format(bin, err), "ERROR")
     return false
   end
   this = err --[[@as vim.SystemObj]]
@@ -144,13 +142,7 @@ function M.start()
     local want = require("uraynus.install").version()
     if M.version and want and M.version ~= want and not M._warned then
       M._warned = true
-      notify(
-        ("engine v%s does not match the plugin (v%s). Run :Uraynus build (or :Lazy build lazy-uraynus)."):format(
-          M.version,
-          want
-        ),
-        vim.log.levels.WARN
-      )
+      ui.notify(("The engine is v%s, the plugin v%s. Run :Uraynus build."):format(M.version, want), "WARN")
     end
   end)
   return true
@@ -164,8 +156,8 @@ function M.configure()
   local cfg = require("uraynus.config")
   M.request("configure", {
     max_lines = cfg.max_output_lines,
-    blocks = require("uraynus.ui").blocks_option(),
-    page = cfg.recolor_plots and require("uraynus.ui").page or false,
+    blocks = ui.blocks_option(),
+    page = cfg.recolor_plots and ui.page or false,
     width = require("uraynus.view").room(),
     auto_kernel = cfg.auto_kernel,
   }, function(_, changed)

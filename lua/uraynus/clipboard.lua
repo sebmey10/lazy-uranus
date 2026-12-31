@@ -3,6 +3,12 @@ local ui = require("uraynus.ui")
 
 local M = {}
 
+---@param image {mime: string}
+local function extension_of(image)
+  local name = image.mime:match("^image/(%w+)") -- also of "image/svg+xml"
+  return name == "jpeg" and "jpg" or name
+end
+
 --- The command that puts a picture on the clipboard here, or nil.
 ---@param image {path: string, mime: string}
 ---@return string[]? command, string? file it reads from stdin
@@ -31,9 +37,8 @@ end
 
 ---@param path string
 function M.save(image, path)
-  local extension = image.mime:match("^image/(%w+)")
   if vim.fn.fnamemodify(path, ":e") == "" then
-    path = path .. "." .. (extension == "jpeg" and "jpg" or extension)
+    path = path .. "." .. extension_of(image)
   end
   path = vim.fn.fnamemodify(path, ":p")
   local function write()
@@ -54,10 +59,9 @@ end
 ---@param name string path to propose, without extension
 function M.copy(image, name)
   local function ask_path()
-    local extension = image.mime:match("^image/(%w+)")
     vim.ui.input({
       prompt = "No clipboard for pictures here. Save as",
-      default = vim.fn.fnamemodify(name .. "." .. (extension == "jpeg" and "jpg" or extension), ":~:."),
+      default = vim.fn.fnamemodify(name .. "." .. extension_of(image), ":~:."),
       completion = "file",
     }, function(path)
       if path and path ~= "" then

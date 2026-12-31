@@ -249,7 +249,7 @@ function M.after(places, everything, narrow)
   if narrow and not waiting then
     waiting = true
     vim.schedule(function()
-      api.nvim__redraw({ flush = true })
+      require("uraynus.ui").redraw({ flush = true })
       waiting = false
       paint()
     end)

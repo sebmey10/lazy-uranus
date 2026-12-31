@@ -37,7 +37,7 @@ local SIXEL = { foot = true }
 --- Can sixels be painted in step with Neovim's own drawing? Not in tmux, where places on the
 --- screen are other ones.
 function M.can_paint()
-  return api.nvim_ui_send ~= nil and not vim.env.TMUX
+  return api.nvim_ui_send ~= nil and api.nvim__inspect_cell ~= nil and not vim.env.TMUX
 end
 
 local function choose(sixel)

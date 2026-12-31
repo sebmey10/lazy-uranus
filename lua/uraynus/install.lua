@@ -416,7 +416,7 @@ function M.build()
     end
   end, function(ok, message)
     if not ok and M.bin() then
-      vim.notify(message .. "\nUntil then the engine from before the update is used.", vim.log.levels.WARN, { title = "lazy-uraynus" })
+      require("uraynus.ui").notify(message .. "\nUntil then the engine from before the update is used.", "WARN")
     elseif not ok then
       report(message, vim.log.levels.ERROR)
       return

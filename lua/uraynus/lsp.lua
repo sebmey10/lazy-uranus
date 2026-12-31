@@ -6,6 +6,7 @@
 --   * diagnostics that are only true for a script are dropped,
 --   * formatting works on the code of each cell and never sees anything else.
 local ipython = require("uraynus.ipython")
+local ui = require("uraynus.ui")
 local M = {}
 
 local api = vim.api
@@ -454,7 +455,7 @@ function M.format(buf, only)
 
   local output, err = run_formatter(buf, input)
   if not output then
-    vim.notify("Could not format the notebook: " .. err, vim.log.levels.WARN, { title = "lazy-uraynus" })
+    ui.notify("Could not format the notebook: " .. err, "WARN")
     return
   end
   local formatted, order, current = {}, {}, nil
@@ -472,7 +473,7 @@ function M.format(buf, only)
     return table.concat(vim.iter(text:gmatch("# uraynus:%d+")):totable(), " ")
   end
   if not vim.deep_equal(order, sent) or hidden_ids(table.concat(input, "\n")) ~= hidden_ids(table.concat(output, "\n")) then
-    vim.notify("The formatter changed the cells themselves, so its result was not used", vim.log.levels.WARN, { title = "lazy-uraynus" })
+    ui.notify("The formatter changed the cells themselves, so its result was not used", "WARN")
     return
   end
 
@@ -516,7 +517,7 @@ function M.format_on_save(buf)
     ok, err = pcall(LazyVim.format, { buf = buf })
   end
   if not ok then
-    vim.notify("Could not format the notebook: " .. tostring(err), vim.log.levels.WARN, { title = "lazy-uraynus" })
+    ui.notify("Could not format the notebook: " .. tostring(err), "WARN")
   end
 end
 

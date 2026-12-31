@@ -532,4 +532,21 @@ do
   c.stop()
 end
 
+-- ───────────── Neovim's private functions may go any day ─────────────
+do
+  local c = child.new({ setup = "local api = vim.api api.nvim__redraw, api.nvim__ns_set, api.nvim__inspect_cell = nil, nil, nil" })
+  c.open({ { "x = 1", "code", "out\n" }, { "y = 2" } })
+  c.keys("Gox")
+  c.keys("<Esc>")
+  check(c.find("┃ ▶   y = 2") and c.find("▾   out"), "boxes and outputs without them")
+  c.lua([[
+    local st = nb.bufs[buf]
+    require("uraynus.rpc").handlers.cell({ nb = st.nb, cell = "cell1", state = "done", rendered = { lines = { { { "new" } } }, images = {}, files = {} } })
+  ]])
+  c.settle()
+  check(c.find("▾   new"), "a new output is drawn")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
 finish()
