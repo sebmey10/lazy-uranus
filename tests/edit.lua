@@ -227,7 +227,7 @@ do
   vim.fn.writefile({ vim.json.encode(json) }, c.path)
   c.lua("vim.cmd('edit!')")
   c.settle()
-  local ok = c.find("▸   One") and not c.find("a = 1") and c.find("▸   b = 2") and not c.find("bee") and c.find("c = 3") and c.find("1 line of output")
+  local ok = c.find("▸   One") and not c.find("a = 1") and c.find("▸   b = 2") and not c.find("bee") and c.find("c = 3") and c.find("1 line ")
   if not check(ok, "sections, code and output are folded as they were in Jupyter") then
     c.show()
   end

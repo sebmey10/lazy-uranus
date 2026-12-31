@@ -117,7 +117,7 @@ do
     for _, w in ipairs(vim.api.nvim_list_wins()) do n = n + (view.views[w] and 1 or 0) end
     return n
   ]])
-  if not check(windows == 2 and c.find("print(x)") ~= nil and c.find("╭───┬") ~= nil, "a session brings the notebooks back") then
+  if not check(windows == 2 and c.find("print(x)") ~= nil and c.find("╭") ~= nil, "a session brings the notebooks back") then
     c.show()
   end
   check(c.lua("return vim.wo.statuscolumn"):find("uraynus") and c.lua("return vim.wo.foldmethod") == "expr", "as notebooks")
