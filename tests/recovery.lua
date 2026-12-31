@@ -234,5 +234,5 @@ check(read(dir .. "/secret.ipynb") == "precious", "a buffer that shows nothing c
 check(not vim.bo[b].modifiable, "and can't be typed in")
 
 vim.fn.delete(dir, "rf")
-print(failures == 0 and "ALL OK" or (failures .. " FAILED"))
+print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))
 vim.cmd(failures == 0 and "qa!" or "cquit 1")

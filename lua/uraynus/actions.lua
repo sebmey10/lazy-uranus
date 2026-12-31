@@ -384,15 +384,23 @@ function M.inspect()
 end
 
 ---@param path? string default: next to the notebook
-function M.export(path)
+---@param force? boolean replace an existing file
+function M.export(path, force)
   local buf, st = notebook.current()
   if not buf or not notebook.sync(buf) then
     return
   end
   local filetype = vim.bo[buf].filetype
   path = path or vim.fn.fnamemodify(st.nb, ":r") .. "." .. (({ python = "py", julia = "jl", r = "R" })[filetype] or filetype)
-  local _, err = notebook.call(buf, "export", { path = path })
-  if err then
+  local _, err = notebook.call(buf, "export", { path = path, force = force })
+  if err and err:find("already exists", 1, true) then
+    ui.menu(vim.fn.fnamemodify(path, ":~:.") .. " exists", {
+      { "Replace it", function()
+        M.export(path, true)
+      end },
+      { "Keep it", function() end },
+    })
+  elseif err then
     ui.notify(err, "ERROR")
   else
     ui.notify("Exported to " .. vim.fn.fnamemodify(path, ":~:."))

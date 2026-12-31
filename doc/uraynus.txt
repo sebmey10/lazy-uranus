@@ -1,114 +1,194 @@
-*uraynus.txt*  Jupyter notebooks in Neovim / LazyVim
+*uraynus.txt*   Jupyter notebooks in LazyVim                          *uraynus*
+
+  1. Start ............................ |uraynus-start|
+  2. Keys ............................. |uraynus-keys|
+  3. Commands ......................... |:Uraynus|
+  4. The buffer ....................... |uraynus-buffer|
+  5. Diagnostics, completion, format .. |uraynus-lsp|
+  6. Kernels .......................... |uraynus-kernels|
+  7. Options .......................... |uraynus-options|
+  8. Lua .............................. |uraynus-lua|
+  9. When something is wrong .......... |uraynus-problems|
 
 ==============================================================================
-CONTENTS                                                     *uraynus-contents*
+1. START                                                       *uraynus-start*
 
-  1. Usage ............................................. |uraynus-usage|
-  2. Keymaps ........................................... |uraynus-keymaps|
-  3. Commands .......................................... |:Uraynus|
-  4. Configuration ..................................... |uraynus-config|
-  5. Kernels ........................................... |uraynus-kernels|
+With lazy.nvim, in `~/.config/nvim/lua/plugins/uraynus.lua`: >lua
+
+    return {
+      { "sebmey10/lazy-uraynus" },
+    }
+<
+Open any `.ipynb` file. Press <S-CR> to run the cell under the cursor and go to
+the next one. |:w| writes the notebook with its outputs.
+
+Needs Neovim 0.11, and uv or Python 3 for Python notebooks.
 
 ==============================================================================
-1. USAGE                                                        *uraynus-usage*
+2. KEYS                                                         *uraynus-keys*
 
-Open any `.ipynb` file. Cells appear in the "percent" format: >
+In notebooks. `<leader>j` is the `prefix` option.
+
+  <S-CR>            run the cell, go to the next (makes one at the end)
+  <C-CR>            run the cell
+  <CR>              on a cell's top edge: run the cell
+  ]j  [j            next / previous cell
+  ij  aj            text object: a cell's code / the whole cell
+  K                 type, shape and value of a variable, and its documentation
+
+  <leader>jr        run                      <leader>jn    run, go to next
+  <leader>jR        run all                  <leader>ju    run all above
+  <leader>je        run this and all below   <leader>ji    interrupt
+  <leader>j0        restart the kernel       <leader>jX    restart and run all
+  <leader>jk        choose a kernel          <leader>jh    ask the kernel
+
+  <leader>ja        new cell above           <leader>jb    new cell below
+  <leader>jB        new text cell below      <leader>jd    delete the cell
+  <leader>jy        make it code             <leader>jm    make it text
+  <leader>jt        switch code / text       <leader>js    split at the cursor
+  <leader>jM        merge with the next      <leader>jK    move up
+  <leader>jJ        move down
+
+  <leader>jo        full output, images and charts
+  <leader>jz        fold the output          <leader>jO    outline
+  <leader>jc        clear the output         <leader>jC    clear all outputs
+  <leader>jE        export as a script       <leader>jN    new notebook
+
+<S-CR> and <C-CR> need a terminal that can tell them from <CR>: kitty,
+Ghostty, WezTerm and foot can.
+
+With the mouse: the left column of a cell runs it, the arrow next to an output
+folds it, and the bar at the top has Run all, + Code, + Text, Outline and the
+kernel's menu.
+
+==============================================================================
+3. COMMANDS                                                         *:Uraynus*
+
+:Uraynus new [path]          make a notebook and open it
+:Uraynus run                 run the cell
+:Uraynus run-all
+:Uraynus run-above
+:Uraynus run-below
+:Uraynus interrupt
+:Uraynus restart
+:Uraynus restart-run-all
+:Uraynus kernel              choose a kernel
+:Uraynus output              full output of the cell
+:Uraynus fold-output
+:Uraynus clear               clear all outputs
+:Uraynus outline
+:Uraynus inspect             kernel's documentation for the word at the cursor
+:Uraynus export [path]       write the notebook as a script
+:Uraynus build               download or build the engine
+:Uraynus install-kernel      install ipykernel into the project's environment
+:Uraynus health              |:checkhealth| for this plugin
+
+==============================================================================
+4. THE BUFFER                                                 *uraynus-buffer*
+
+A notebook is shown as source code in the "percent" format: >
 
     # %% [markdown]
-    # # Title
+    # # A heading
 
     # %%
     print("hello")
 <
-Press <S-CR> to run a cell and move to the next one. Outputs appear under the
-cell, prompts show `In [n]:`. `:w` writes a regular .ipynb with outputs.
-
-Type a line `# %%` to start a new code cell, `# %% [markdown]` for markdown.
-
-Buttons: each code cell's prompt shows ▶ (■ while it runs). Click it, or press
-<CR> on that line, to run (or stop) the cell. The window bar holds a toolbar:
-▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear,
-and the kernel (click to change it).
-
-Graphs: PNG/JPEG/GIF outputs (matplotlib, seaborn, ...) show inline, as real
-images via snacks.nvim on kitty/ghostty/wezterm, or as colored blocks on other
-terminals. plotly, vega/altair and HTML outputs open in the browser with
-<leader>jo.
-
-Markdown cells are shown rendered (headings, emphasis, code, links, lists,
-quotes); the raw text comes back on the cursor line.
+Type a line `# %%` to start a code cell, `# %% [markdown]` for a text cell.
+Boxes, buttons and outputs are drawn around the text, never part of it.
 
 ==============================================================================
-2. KEYMAPS                                                    *uraynus-keymaps*
+5. DIAGNOSTICS, COMPLETION, FORMATTING                           *uraynus-lsp*
 
-Buffer-local in notebooks (prefix configurable, default <leader>j):
+Python language servers get the notebook with everything replaced that is not
+Python: `%magic`, `!shell`, `name?`, whole cells such as `%%bash`. Rows and
+columns stay the same, and edits that come back never touch those lines.
+Diagnostics that are only true for scripts (E402, E703, F404, an unused value
+at the end of a cell, `await` outside a function) are dropped. This is done
+for pyright, basedpyright, ruff, ty, pyrefly, pylsp, jedi_language_server,
+zuban and pylyzer.
 
-  <S-CR>        run cell and advance          <C-CR>      run cell
-  <leader>jr    run cell                      <leader>jn  run and advance
-  <leader>jR    run all                       <leader>ju  run all above
-  <leader>je    run cell and below            <leader>ji  interrupt
-  <leader>j0    restart kernel                <leader>jX  restart and run all
-  <leader>jk    select kernel                 <leader>jh  inspect (docs)
-  <leader>ja    insert cell above             <leader>jb  insert cell below
-  <leader>jB    insert markdown below         <leader>jd  delete cell
-  <leader>jy    to code                       <leader>jm  to markdown
-  <leader>jt    toggle code/markdown          <leader>js  split cell
-  <leader>jM    merge with next               <leader>jK  move cell up
-  <leader>jJ    move cell down                <leader>jo  open full output
-  <leader>jc    clear output                  <leader>jC  clear all outputs
-  <leader>jE    export as script              <leader>jN  new notebook
-  ]j  [j        next / previous cell          ij  aj      cell text objects
+A server named `uraynus`, inside Neovim, answers completion and hover from the
+running kernel: DataFrame columns, dictionary keys, attributes set at run time,
+magics, files in a string. It does not repeat what the Python server lists.
+While a cell runs, or without a kernel, it answers nothing.
 
-==============================================================================
-3. COMMANDS                                                          *:Uraynus*
-
-:Uraynus new [path]        create and open a notebook
-:Uraynus run | run-all | run-above | run-below
-:Uraynus interrupt | restart | restart-run-all
-:Uraynus kernel            pick a kernel
-:Uraynus clear             clear all outputs
-:Uraynus output            full output of the current cell
-:Uraynus inspect           kernel docs for the object under the cursor
-:Uraynus export [path]     write the notebook as a script
-:Uraynus install-kernel    pip/uv install ipykernel into the project venv
-:Uraynus build             (re)install the engine
-:Uraynus health            :checkhealth uraynus
+Formatting goes cell by cell through conform.nvim, or the language server if
+conform has no formatter for Python. It leaves alone: text cells, cells in
+another language, magics, a `;` at the end of a cell, and cells with a syntax
+error (that needs the Treesitter parser for Python). `<leader>cf`, |gq| and
+|vim.lsp.buf.format()| all do this. In text cells |gq| wraps lines as usual.
 
 ==============================================================================
-4. CONFIGURATION                                               *uraynus-config*
+6. KERNELS                                                   *uraynus-kernels*
 
->lua
+For a Python notebook the first run takes, in this order:
+
+  1. $VIRTUAL_ENV, or a `.venv` or `venv` next to the notebook or above it, or
+     the active conda environment. A venv without ipykernel gets it installed.
+  2. A project with `uv.lock` but no venv: `uv sync` creates it.
+  3. Any Jupyter kernel for Python on the machine.
+  4. The plugin's own environment, with numpy, pandas and matplotlib.
+
+`auto_kernel = false` turns off everything that installs something.
+
+==============================================================================
+7. OPTIONS                                                   *uraynus-options*
+
+The defaults: >lua
+
     require("uraynus").setup({
       keys = true,
       prefix = "<leader>j",
-      max_output_lines = 40,
-      images = true,          -- snacks.nvim images (kitty, ghostty, wezterm)
-      image_max_height = 20,
-      image_max_width = 80,
-      image_blocks = true,    -- other terminals: plots as colored blocks
-      boxed_cells = true,     -- Colab-style code boxes
-      insert_buttons = true,  -- "+ Code  + Markdown" bar under the cell
-      cell_actions = true,    -- Run above / Run below / Delete on the cell
-      border = "heavy",       -- box outline: "heavy" or "rounded"
-      output_border = " ",
+      max_output_lines = 40,    -- 0: never cut
       wrap_output = true,
-      format_on_save = nil,   -- nil = follow LazyVim autoformat
-      toolbar = true,         -- clickable winbar: Run, Run all, Stop, ...
-      mouse = true,           -- click a cell's ▶ to run it
-      statusline = true,      -- kernel status in lualine
-      conceal_markdown = true,
-      auto_install = true,
-      shutdown_on_close = true,
-      binary = nil,
+      images = true,            -- real images where the terminal can
+      image_max_height = 20,    -- lines
+      image_max_width = 80,     -- columns
+      image_blocks = true,      -- coloured blocks where it can't
+      border = "auto",          -- thick when selected; "heavy", "rounded"
+      insert_buttons = true,    -- "+ Code  + Text" below the selected cell
+      cell_actions = true,      -- Run above, Run below, Delete
+      toolbar = true,
+      statusline = true,        -- kernel in lualine when there is no toolbar
+      mouse = true,
+      conceal_markdown = true,  -- hide the "# " in front of text
+      format_on_save = nil,     -- nil: like LazyVim; true; false
+      auto_install = true,      -- get the engine when it is missing
+      auto_kernel = true,       -- set up a Python kernel when there is none
+      shutdown_on_close = true, -- stop the kernel with the buffer
+      binary = nil,             -- path of your own engine
     })
 <
-Statusline: `require("uraynus").status()`
+With lazy.nvim, put the ones you change in `opts`; setup() is called for you.
 
 ==============================================================================
-5. KERNELS                                                    *uraynus-kernels*
+8. LUA                                                           *uraynus-lua*
 
-Kernels are discovered like `jupyter kernelspec list`, and project virtualenvs
-(.venv, venv, $VIRTUAL_ENV, $CONDA_PREFIX) with ipykernel are preferred for
-Python notebooks. List them from a shell with `uraynus --kernels`.
+require("uraynus").status()            the kernel, for a statusline
+require("uraynus").is_notebook(buf)    is this buffer a notebook?
+require("uraynus").new(path)           make a notebook and open it
+require("uraynus.lsp").format(buf)     format the code cells
 
- vim:tw=78:ts=8:ft=help:norl:
+==============================================================================
+9. WHEN SOMETHING IS WRONG                                  *uraynus-problems*
+
+Start with `:checkhealth uraynus`. It names each problem with its fix.
+
+The engine is missing ~
+    Run `:Uraynus build`. It downloads the engine for your version and machine,
+    or builds it if Rust is installed (https://rustup.rs). The log of a failed
+    build is `uraynus-build.log` in `stdpath("log")`.
+
+The wrong Python, or a package is missing ~
+    The kernel's name is at the top right. Create an environment next to the
+    notebook (`uv venv`), then restart with `<leader>j0`; or choose one with
+    `<leader>jk`.
+
+No columns in the completion menu ~
+    They come from the running kernel: run the cell that makes the DataFrame.
+
+Plots are blocky ~
+    The terminal has no kitty graphics. `<leader>jo` opens the real image.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

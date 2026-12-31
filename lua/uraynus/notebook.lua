@@ -4,6 +4,7 @@
 local api = vim.api
 local config = require("uraynus.config")
 local cells = require("uraynus.cells")
+local recovery = require("uraynus.recovery")
 local rpc = require("uraynus.rpc")
 local ui = require("uraynus.ui")
 local view = require("uraynus.view")
@@ -78,6 +79,10 @@ local function is_lost(err)
   return false
 end
 
+local function file_of(buf)
+  return vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p")
+end
+
 local function text_and_ids(buf)
   return { lines = api.nvim_buf_get_lines(buf, 0, -1, false), markers = cells.markers(buf) }
 end
@@ -87,9 +92,10 @@ end
 ---@return boolean ok, string? err
 function M.reattach(buf)
   local st = M.bufs[buf]
-  local params = vim.tbl_extend("error", { path = st.nb, nb = st.nb, recover = true }, text_and_ids(buf))
+  local params = vim.tbl_extend("error", { path = file_of(buf), recover = true }, text_and_ids(buf))
   local res, err = rpc.request_sync("open", params)
   if res then
+    st.nb, params.nb = res.nb, res.nb
     res, err = rpc.request_sync("sync", params)
   end
   if not res then
@@ -144,17 +150,16 @@ end
 
 --- Tell the engine the buffer's text, so that it knows every cell. New cells get an id.
 ---@param method? "sync"|"save"
----@param path? string where to save
+---@param opts? {path: string, force: boolean, rename: boolean} for "save", see docs/PROTOCOL.md
 ---@return table? result, string? err
-function M.sync(buf, method, path)
+function M.sync(buf, method, opts)
   local st = M.bufs[buf]
   -- text above the first `# %%` is a cell too: give it a line of its own to keep its id on
   local first = cells.layout(buf)[1]
   if first and not first.row then
     api.nvim_buf_set_lines(buf, 0, 0, false, { st.comment .. " %%" })
   end
-  local params = text_and_ids(buf)
-  params.path = path
+  local params = vim.tbl_extend("error", text_and_ids(buf), opts or {})
   local res, err = M.call(buf, method or "sync", params)
   if res then
     cells.set_markers(buf, res.markers)
@@ -202,28 +207,19 @@ local function fill(buf, res)
   end
 end
 
-local function show_raw(buf, path)
-  local ok, lines = pcall(vim.fn.readfile, path)
-  if ok then
-    api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modified = false
-    vim.bo[buf].filetype = "json"
-  end
-end
-
 --- Load a notebook into a buffer (`:edit`, `:edit!`, changed on disk).
-function M.read(buf, path)
+---@param recover? boolean the unsaved changes a crash left behind, not the file
+function M.read(buf, path, recover)
   path = vim.fn.fnamemodify(path, ":p")
   if not rpc.start() then
-    return M.engine_missing(buf, path)
+    return require("uraynus.install").read_when_ready(buf)
   end
   -- LazyVim loads nvim-lspconfig on BufReadPre; a BufReadCmd suppresses it
   fire("BufReadPre", buf)
-  local res, err = rpc.request_sync("open", { path = path, reload = true }, 30000)
+  local res, err = rpc.request_sync("open", { path = path, reload = true, recover = recover }, 30000)
   if not res then
-    ui.notify("Cannot open the notebook: " .. tostring(err), "ERROR")
     M.detach(buf)
-    return show_raw(buf, path)
+    return recovery.open_raw(buf, path, err)
   end
   local old = M.bufs[buf]
   for _, cs in pairs(old and old.cells or {}) do
@@ -252,18 +248,13 @@ function M.read(buf, path)
   if api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= res.filetype then
     vim.bo[buf].filetype = res.filetype
   end
-end
-
-function M.engine_missing(buf, path)
-  if not config.auto_install then
-    ui.notify("The notebook engine is not installed. Run :Lazy build lazy-uraynus", "ERROR")
-    return
-  end
-  ui.notify("The notebook engine is not installed. Installing it now…", "WARN")
-  require("uraynus.install").build(function(ok)
-    if ok and api.nvim_buf_is_valid(buf) then
-      M.read(buf, path)
-    end
+  vim.bo[buf].readonly = vim.uv.fs_stat(path) ~= nil and not vim.uv.fs_access(path, "W")
+  vim.bo[buf].modified = recover or false
+  recovery.attach(buf, function()
+    return vim.tbl_extend("error", { nb = M.bufs[buf].nb }, text_and_ids(buf))
+  end)
+  recovery.opened(buf, res, function()
+    M.read(buf, path, true)
   end)
 end
 
@@ -279,7 +270,7 @@ function M.check_disk(buf)
   st.disk = now
   local name = vim.fn.fnamemodify(path, ":~:.")
   if vim.bo[buf].modified then
-    ui.notify(name .. " changed on disk, and you have unsaved edits (:e! loads it, :w keeps yours)", "WARN")
+    ui.notify(name .. " changed on disk, and you have unsaved edits (:e! loads it, :w! keeps yours)", "WARN")
     return
   end
   local cursor = api.nvim_get_current_buf() == buf and vim.fn.winsaveview()
@@ -312,12 +303,13 @@ end
 function M.write(buf, path)
   path = vim.fn.fnamemodify(path, ":p")
   format(buf)
-  local res, err = M.sync(buf, "save", path)
+  local own = path == file_of(buf)
+  local res, err = M.sync(buf, "save", { path = path, force = vim.v.cmdbang == 1, rename = own })
   if not res then
     ui.notify("Could not save the notebook: " .. tostring(err), "ERROR")
     return
   end
-  if path == vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p") then
+  if own then
     vim.bo[buf].modified = false
     M.bufs[buf].disk = stamp(path)
   end

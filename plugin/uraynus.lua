@@ -40,10 +40,7 @@ vim.api.nvim_create_autocmd("BufWriteCmd", {
     if nb.bufs[ev.buf] then
       nb.write(ev.buf, ev.match)
     else
-      -- not opened through uraynus (e.g. showing raw JSON after an error): plain write
-      local lines = vim.api.nvim_buf_get_lines(ev.buf, 0, -1, false)
-      vim.fn.writefile(lines, ev.match)
-      vim.bo[ev.buf].modified = false
+      require("uraynus.recovery").write_raw(ev.buf, ev.match)
     end
   end,
 })
@@ -114,6 +111,7 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
   group = group,
   callback = function()
     if package.loaded["uraynus.rpc"] then
+      require("uraynus.recovery").leave() -- before the engine goes
       require("uraynus.rpc").stop(1500)
     end
   end,

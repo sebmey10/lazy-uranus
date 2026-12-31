@@ -70,7 +70,7 @@ sh({ "uv", "venv", "-q", ".venv" }, proj)
 local out, buf = run_in(proj, "a", "import sys, os; print(sys.prefix); print(os.environ.get('TF_FORCE_GPU_ALLOW_GROWTH'))")
 check(out:find(proj .. "/.venv", 1, true) ~= nil, "bare project venv got ipykernel and runs the kernel")
 check(out:find("true", 1, true) ~= nil, "kernel env lets GPU memory grow as needed")
-check((nb.status(buf)):find("GPU", 1, true) ~= nil, "status shows the GPU")
+check((require("uraynus.kernel").status(buf)):find("GPU", 1, true) ~= nil, "status shows the GPU")
 
 -- 2. Closing the notebook stops the kernel and everything it started.
 out = run_in(proj, "b", "import subprocess; print('pid', subprocess.Popen(['sleep', '300']).pid)")
