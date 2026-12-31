@@ -81,9 +81,10 @@ function M.request()
   return { strip = pixels(1, terminal.cell().height), bg = require("uraynus.ui").page.bg }
 end
 
-function M.receive(picture, answer)
+function M.receive(picture, answer, free)
   picture.strips, picture.parts = answer.strips, {}
   vim.schedule(paint)
+  free() -- painting waits for the terminal by itself
 end
 
 function M.forget(picture)

@@ -13,8 +13,9 @@ M.name = ""
 M.version = {}
 
 --- Write to the terminal, in step with what Neovim draws.
-function M.send(data)
-  if vim.env.TMUX then -- handed through to the terminal around it
+---@param to_tmux? boolean tmux is to read it, not the terminal around it
+function M.send(data, to_tmux)
+  if vim.env.TMUX and not to_tmux then
     data = "\27Ptmux;" .. data:gsub("\27", "\27\27") .. "\27\\"
   end
   if api.nvim_ui_send then
@@ -51,7 +52,7 @@ function M.when_done(done)
     end,
   })
   vim.defer_fn(finish, 5000) -- in case the answer got lost
-  M.send("\27[c")
+  M.send("\27[c", true)
 end
 
 --- Terminals with the Unicode placeholders of the kitty protocol: a picture is made of

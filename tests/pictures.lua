@@ -194,6 +194,43 @@ if vim.api.nvim_ui_send then
   c.stop()
 end
 
+do -- the same with the kitty protocol: an animated plot
+  local c = open("kitty")
+  c.sent()
+  c.lua("_G.distance = 300")
+  local function frame(n)
+    c.lua([[
+      local st, n = nb.bufs[buf], ...
+      local shown = st.cells.a.rendered.images[1]
+      _G.file = _G.file or shown.path
+      local path = _G.file .. n .. ".png"
+      vim.fn.writefile(vim.fn.readfile(_G.file, "b"), path, "b")
+      st.cells.a.rendered.images = { vim.tbl_extend("force", shown, { path = path }) }
+      view.touch(buf, nb.layout(buf)[1])
+    ]], n)
+    vim.wait(50)
+  end
+  for n = 1, 4 do
+    frame(n)
+  end
+  local _, count = c.sent():gsub("a=t,", "")
+  check(count == 1, "one picture is on its way at a time, not " .. count)
+  vim.wait(900)
+  _, count = c.sent():gsub("a=t,", "")
+  local path = c.lua([[
+    local id = vim.api.nvim__inspect_cell(1, ...)[2].foreground
+    local first = nb.layout(buf)[1]
+    for _, v in pairs(view.views) do
+      for _, picture in pairs(v.pictures[first]) do
+        return picture.id == id and picture.path
+      end
+    end
+  ]], c.find("before"), select(2, c.find("before")) - 1)
+  check(count == 1 and path:find("4%.png$") ~= nil, "after it the newest one, those between are left out")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
 -- tmux: detached, and attached again in a new terminal
 if vim.fn.has("win32") == 0 then
   local dir = vim.fn.tempname()
