@@ -565,7 +565,9 @@ function View:reveal()
   local missing = below - (vim.fn.winheight(self.win) - line)
   local scroll = math.min(missing, line - 1 - vim.wo[self.win].scrolloff)
   if parts > 0 and scroll > 0 then
+    local cursor = api.nvim_win_get_cursor(self.win)
     vim.cmd.normal({ args = { scroll .. vim.keycode("<C-e>") }, bang = true })
+    api.nvim_win_set_cursor(self.win, cursor) -- while typing at a line's end it moved
     local after = vim.fn.winsaveview()
     cs.follow = cs.follow and after.topline .. ":" .. after.topfill
   end

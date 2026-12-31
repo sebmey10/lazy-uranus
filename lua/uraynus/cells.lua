@@ -232,13 +232,18 @@ function M.layout(buf)
   return st.layout
 end
 
+--- What this module keeps in the state of a buffer, when nothing is known yet.
+---@param st uraynus.Buf
+function M.init(st)
+  st.ids, st.layout, st.added, st.removed, st.lost = {}, {}, {}, {}, {}
+  st.tick, st.pending, st.line_count, st.removals = -1, nil, 0, 0
+end
+
 --- Start over: the buffer was just filled with a notebook.
 ---@param markers {line: integer, id: string}[]
 function M.reset(buf, markers)
-  local st = state(buf)
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  st.ids, st.layout, st.added, st.removed, st.lost = {}, {}, {}, {}, {}
-  st.tick, st.pending, st.line_count, st.removals = -1, nil, 0, 0
+  M.init(state(buf))
   M.set_markers(buf, markers)
 end
 

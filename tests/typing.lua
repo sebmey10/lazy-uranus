@@ -33,6 +33,15 @@ check(lines() == "# %% [markdown]|# x|# Text", "text cells stay text: " .. lines
 c.keys(":e!<CR>")
 c.keys("G")
 check(c.lua("return vim.bo.formatoptions") == "jcroqlnt", "the option is put back")
+
+-- on the last row of the window a new cell needs room for its box
+local many = {}
+for i = 1, 30 do
+  many[i] = "x" .. i
+end
+start({ { table.concat(many, "\n") } })
+type_keys({ "25Gzb", "o", "#", " ", "%", "%", " ", "T", "<CR>", "y", "<Esc>" })
+check(lines():find("|# %% T|y|", 1, true) ~= nil, "typing a cell at the bottom of the window: " .. lines():sub(-80))
 check(c.errors() == "", "no errors " .. c.errors())
 c.stop()
 finish()

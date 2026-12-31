@@ -76,6 +76,19 @@ check(text(copy .. ".ipynb") == "{|}|x", "a buffer that is no notebook can be wr
 check(c.errors() == "", "no errors " .. c.errors())
 c.stop()
 
+-- a language server asks for the cells while a changed file is loaded again
+c = open()
+c.lua("vim.api.nvim_buf_attach(buf, false, { on_lines = function() cells.layout(buf) end })")
+vim.fn.writefile({ (text(c.path):gsub("a = 1", "theirs = 1\\n2")) }, c.path)
+c.ex("doautocmd FocusGained")
+check(c.lua("return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '|')") == "# %%|theirs = 1|2||# %%|b = 2", "a file that changed on disk is loaded")
+check(c.lua("return cells.layout(buf)[2].start") == 4, "and the cells are known")
+c.type("mine = 1")
+c.ex("w")
+check(on_disk(c.path):find("^mine = 1\n2 → out") ~= nil, "it can be edited and saved: " .. on_disk(c.path))
+check(c.errors() == "", "no errors " .. c.errors())
+c.stop()
+
 -- a save that fails keeps the buffer, whatever command it came from
 for _, command in ipairs({ "wq", "x", "wqa", "xa", "wa | qa" }) do
   c = open()

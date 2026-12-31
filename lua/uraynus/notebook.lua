@@ -268,10 +268,8 @@ function M.read(buf, path, recover)
     disk = stamp(path),
     attached = old and old.attached,
     formatoptions = old and old.formatoptions,
-    -- until cells.reset() has seen the text
-    layout = {},
-    tick = math.huge,
   }
+  cells.init(M.bufs[buf]) -- language servers ask for the cells while the text is put in
   fill(buf, res)
   vim.bo[buf].swapfile = false
   if vim.bo[buf].bufhidden == "" then

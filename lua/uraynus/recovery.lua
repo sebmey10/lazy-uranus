@@ -15,6 +15,7 @@ local MAX_WAIT = 5000 -- ms of typing without a pause
 ---@field text fun(): {nb: string, lines: string[], markers: table}
 ---@field timer uv.uv_timer_t
 ---@field since? integer time of the first change that wasn't sent
+---@field told? boolean the user knows that another Neovim has the notebook open
 ---@field sent? boolean the engine may have text that is neither saved nor given up
 
 ---@type table<integer, uraynus.Recovery>
@@ -68,7 +69,7 @@ function M.attach(buf, text)
   if old then
     old.timer:stop()
   end
-  local w = { text = text, timer = old and old.timer or assert(uv.new_timer()) }
+  local w = { text = text, timer = old and old.timer or assert(uv.new_timer()), told = old and old.told }
   watched[buf] = w
 
   api.nvim_buf_attach(buf, false, {
@@ -177,7 +178,8 @@ function M.opened(buf, res, restore)
   if res.notice then
     notify(name .. ": " .. res.notice, vim.log.levels.INFO)
   end
-  if res.in_use then
+  if res.in_use and not watched[buf].told then
+    watched[buf].told = true -- not again each time the other one saves
     notify(
       ("%s is also open in another Neovim%s. Saving warns you if the other one saved first."):format(
         name,
