@@ -44,7 +44,7 @@ class Server:
         self.port = free_port()
         self.log = Path(tempfile.mkdtemp(prefix="uraynus-test-")) / "server.log"
         env = {**os.environ, "JUPYTER_TOKEN": TOKEN}
-        env["PATH"] = os.path.dirname(PROGRAM) + ":" + env["PATH"]
+        env["PATH"] = os.path.dirname(PROGRAM) + os.pathsep + env["PATH"]
         self.proc = subprocess.Popen(
             [PROGRAM, f"--port={self.port}", "--no-browser", "--allow-root", "--ServerApp.base_url=/hub/me/"]
             + ([f"--certfile={certificate}/cert.pem", f"--keyfile={certificate}/key.pem"] if certificate else []),

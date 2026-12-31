@@ -55,15 +55,15 @@ pub fn is_conda(prefix: &Path) -> bool {
 
 /// The interpreter of an environment. A venv whose base Python is gone has none.
 pub fn python_in(prefix: &Path) -> Option<PathBuf> {
-    let candidates: &[&str] = if cfg!(windows) {
-        &["Scripts/python.exe", "python.exe"]
+    let candidates = if cfg!(windows) {
+        [
+            prefix.join("Scripts").join("python.exe"),
+            prefix.join("python.exe"),
+        ]
     } else {
-        &["bin/python3", "bin/python"]
+        [prefix.join("bin/python3"), prefix.join("bin/python")]
     };
-    candidates
-        .iter()
-        .map(|c| prefix.join(c))
-        .find(|p| p.is_file())
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// The environment an interpreter belongs to, if it is one (not a system Python).
@@ -76,18 +76,65 @@ pub fn prefix_of(python: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The `python3` on PATH. A pyenv shim is only a script that picks one: skip it.
+/// This machine's own Python: the one on PATH, on Windows also one that isn't there. A
+/// pyenv shim is only a script that picks one: skip it.
 pub fn on_path() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    let names: &[&str] = if cfg!(windows) {
-        &["python.exe"]
-    } else {
-        &["python3", "python"]
-    };
-    std::env::split_paths(&path)
-        .filter(|dir| !dir.ends_with("shims"))
-        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
-        .find(|p| p.is_file())
+    let mut dirs = std::env::split_paths(&path).filter(|dir| !dir.ends_with("shims"));
+    if cfg!(windows) {
+        let (apps, dirs): (Vec<_>, Vec<_>) = dirs.partition(|dir| dir.ends_with("WindowsApps"));
+        return dirs
+            .into_iter()
+            .chain(windows_installs())
+            .chain(
+                apps.into_iter()
+                    .filter(|dir| !store_pythons(dir).is_empty()),
+            )
+            .map(|dir| dir.join("python.exe"))
+            .find(|p| p.is_file());
+    }
+    dirs.find_map(|dir| {
+        let named = |name| Some(dir.join(name)).filter(|p| p.is_file());
+        named("python3").or_else(|| named("python"))
+    })
+}
+
+/// Where the installers from python.org put Python, newest first. They leave PATH alone
+/// unless a box is ticked.
+fn windows_installs() -> Vec<PathBuf> {
+    let programs = env_path("ProgramFiles");
+    let local = dirs::data_local_dir();
+    let mut found: Vec<PathBuf> = [
+        local.as_ref().map(|d| d.join("Programs").join("Python")),
+        local.map(|d| d.join("Python")),
+        programs,
+    ]
+    .iter()
+    .flatten()
+    .flat_map(|d| subdirs(d))
+    .filter(|d| minor_version(&file_name(d)).is_some())
+    .collect();
+    found.sort_by_key(|d| std::cmp::Reverse(minor_version(&file_name(d))));
+    found
+}
+
+/// 13 for `Python313`, `python313.dll` and `pythoncore-3.13-64`.
+fn minor_version(name: &str) -> Option<u32> {
+    let name = name.to_lowercase();
+    let rest = name.strip_prefix("python")?;
+    let rest = rest.strip_prefix("core-").unwrap_or(rest);
+    let rest = rest.strip_prefix('3')?.trim_start_matches('.');
+    let end = rest.find(|c: char| !c.is_ascii_digit());
+    rest[..end.unwrap_or(rest.len())].parse().ok()
+}
+
+/// The Pythons from the Microsoft Store, which have a folder next to their `python.exe`.
+/// Without one, that program only opens the Store.
+fn store_pythons(apps: &Path) -> Vec<String> {
+    let names = subdirs(apps).into_iter().map(|d| file_name(&d));
+    names
+        .filter(|n| n.starts_with("PythonSoftwareFoundation."))
+        .collect()
 }
 
 fn env_name(prefix: &Path) -> String {
@@ -180,7 +227,7 @@ pub fn base_prefix(python: &Path) -> Option<&Path> {
 
 /// The same for a system Python, which has more places to look in.
 pub fn base_has_ipykernel(python: &Path) -> bool {
-    let real = std::fs::canonicalize(python).unwrap_or_else(|_| python.to_path_buf());
+    let real = real_path(python);
     let prefixes = [python, &real].map(base_prefix);
     let mut libs: Vec<PathBuf> = prefixes
         .into_iter()
@@ -191,16 +238,51 @@ pub fn base_has_ipykernel(python: &Path) -> bool {
             libs
         })
         .collect();
-    if let Some(home) = dirs::home_dir() {
-        // `pip install --user`, for the same Python version
-        let version = file_name(&real);
-        libs.push(home.join(".local/lib").join(version));
-    }
+    libs.extend(user_libs(&real));
     libs.iter().any(|lib| {
         ["site-packages", "dist-packages"]
             .iter()
             .any(|p| lib.join(p).join("ipykernel").is_dir())
     })
+}
+
+/// Where `pip install --user` puts packages for this Python. pip does that by itself when it
+/// may not write to the Python's own folder.
+fn user_libs(python: &Path) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let dir = python.parent().unwrap_or(python);
+        let roaming = dirs::config_dir().map(|d| d.join("Python"));
+        let of_version = files(dir)
+            .iter()
+            .filter(|f| f.extension() == Some(OsStr::new("dll")))
+            .find_map(|dll| minor_version(&file_name(dll)))
+            .and_then(|minor| Some(roaming?.join(format!("Python3{minor}"))));
+        let store = store_pythons(dir).into_iter().flat_map(|app| {
+            let packages = dirs::data_local_dir().unwrap_or_default().join("Packages");
+            subdirs(&packages.join(app).join("LocalCache").join("local-packages"))
+        });
+        return of_version.into_iter().chain(store).collect();
+    }
+    let (Some(home), name) = (dirs::home_dir(), file_name(python)) else {
+        return Vec::new();
+    };
+    if cfg!(target_os = "macos") {
+        let version = name.trim_start_matches("python");
+        return vec![home.join("Library/Python").join(version).join("lib/python")];
+    }
+    vec![home.join(".local/lib").join(name)]
+}
+
+/// Where a path leads once every link is followed. Windows answers with `\\?\C:\…`, which not
+/// every program understands.
+pub fn real_path(path: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return path.to_path_buf();
+    };
+    match real.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
+        _ => real,
+    }
 }
 
 fn file_name(p: &Path) -> String {
@@ -210,15 +292,16 @@ fn file_name(p: &Path) -> String {
         .into_owned()
 }
 
-fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut found: Vec<PathBuf> = entries.map(|e| e.path()).collect();
     found.sort();
+    found
+}
+
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    let mut found = files(dir);
+    found.retain(|p| p.is_dir());
     found
 }
 
@@ -322,10 +405,10 @@ fn poetry_envs(dir: &Path) -> Vec<PathBuf> {
 fn poetry_hash(dir: &Path) -> String {
     use base64::Engine;
     use sha2::Digest;
-    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let real = real_path(dir);
     let path = real.to_string_lossy();
     let path = if cfg!(windows) {
-        path.trim_start_matches(r"\\?\").to_lowercase()
+        path.to_lowercase()
     } else {
         path.into_owned()
     };
@@ -404,6 +487,24 @@ fn elsewhere(home: &Path) -> Vec<PathBuf> {
         envs.extend(subdirs(&store).into_iter().filter(|p| is_venv(p)));
     }
     envs
+}
+
+#[cfg(test)]
+mod version_tests {
+    #[test]
+    fn versions_in_names() {
+        let versions = [
+            ("Python313", Some(13)),
+            ("Python39-32", Some(9)),
+            ("pythoncore-3.14-64", Some(14)),
+            ("python312.dll", Some(12)),
+            ("python3.dll", None),
+            ("Launcher", None),
+        ];
+        for (name, minor) in versions {
+            assert_eq!(super::minor_version(name), minor, "{name}");
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

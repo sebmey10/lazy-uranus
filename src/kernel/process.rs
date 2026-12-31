@@ -24,11 +24,11 @@ pub struct Group {
 pub fn spawn(cmd: &mut Command) -> Result<(Child, Group)> {
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
     cmd.kill_on_drop(true);
-    // Also keeps a Ctrl-C in the editor's terminal away from it.
+    // A group or console of its own: also keeps a Ctrl-C in the editor's terminal away.
     #[cfg(unix)]
     cmd.process_group(0);
     #[cfg(windows)]
-    cmd.creation_flags(win::CREATION_FLAGS);
+    cmd.creation_flags(win::CREATE_NO_WINDOW);
     #[cfg(unix)]
     let guard = Guard::new(); // first: this process can be killed at any moment
     let child = cmd
@@ -141,17 +141,56 @@ pub mod win {
         CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
     };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateEventW, GetCurrentProcess, SetEvent,
+        CreateEventW, DETACHED_PROCESS, GetCurrentProcess, SetEvent,
     };
 
-    /// No console window pops up, and Ctrl-C in the editor's console stays there.
-    pub const CREATION_FLAGS: u32 = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+    /// A console of its own that nobody sees.
+    pub use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    /// Programs started from here can be interrupted. Neovim turns Ctrl-C off for us, and
+    /// that is inherited.
+    pub fn accept_ctrl_c() {
+        // SAFETY: no handler, just the flag of this process.
+        unsafe {
+            SetConsoleCtrlHandler(None, 0);
+        }
+    }
+
+    /// The other end of `ctrl_c`: press the keys in the console of a process. Only a process
+    /// without a console of its own can do that, and it must not stop itself.
+    pub fn press_ctrl_c(pid: u32) -> bool {
+        // SAFETY: plain calls without pointers.
+        unsafe {
+            FreeConsole();
+            AttachConsole(pid) != 0
+                && SetConsoleCtrlHandler(None, 1) != 0
+                && GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) != 0
+        }
+    }
+
+    /// Interrupt a process, and what it runs, the way Ctrl-C in a terminal does. Unlike
+    /// Jupyter's event this also ends a `time.sleep` or a `!command`.
+    pub async fn ctrl_c(pid: u32) -> bool {
+        let Ok(engine) = std::env::current_exe() else {
+            return false;
+        };
+        let mut cmd = tokio::process::Command::new(engine);
+        cmd.args(["--ctrl-c", &pid.to_string()])
+            .creation_flags(DETACHED_PROCESS)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.status().await.is_ok_and(|status| status.success())
+    }
 
     /// A handle we own, closed on drop.
     struct Handle(HANDLE);
@@ -212,7 +251,8 @@ pub mod win {
         }
     }
 
-    /// An event the kernel waits on to be interrupted (`JPY_INTERRUPT_EVENT`).
+    /// An event the kernel waits on to be interrupted (`JPY_INTERRUPT_EVENT`), for when it
+    /// has no console.
     pub struct InterruptEvent(Handle);
 
     impl InterruptEvent {

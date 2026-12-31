@@ -89,10 +89,23 @@ local function file_of(buf)
   return vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p")
 end
 
---- Is this the path of the buffer's own file? (On Windows, autocommands name it with `/`.)
-local function is_own(buf, path)
+--- The same file always as the same path. The folder may be reached through a symlink (or a
+--- short name like `RUNNER~1`): autocommands name the real one, a buffer keeps what was typed.
+local function full_path(path)
+  local dir = vim.fs.dirname(path)
   local as_is = { expand_env = false } -- a folder can be called `$x`
-  return vim.fs.normalize(path, as_is) == vim.fs.normalize(file_of(buf), as_is)
+  return vim.fs.normalize(vim.fs.joinpath(vim.uv.fs_realpath(dir) or dir, vim.fs.basename(path)), as_is)
+end
+
+--- Is this the path of the buffer's own file?
+local function is_own(buf, path)
+  return full_path(path) == full_path(file_of(buf))
+end
+
+--- The path by which the engine knows this file, if it is the one it has read.
+local function known_path(buf, path)
+  local known = M.bufs[buf].path
+  return full_path(path) == full_path(known) and known or path
 end
 
 local function text_and_ids(buf)
@@ -111,7 +124,7 @@ end
 ---@return boolean ok, string? err
 function M.reattach(buf)
   local st = M.bufs[buf]
-  local params = vim.tbl_extend("error", { path = file_of(buf), recover = true }, text_and_ids(buf))
+  local params = vim.tbl_extend("error", { path = known_path(buf, file_of(buf)), recover = true }, text_and_ids(buf))
   local res, err = rpc.request_sync("open", params)
   local lost = 0
   if res then
@@ -390,6 +403,7 @@ end
 ---@return boolean ok
 function M.save(buf, path, force)
   local own = is_own(buf, path)
+  path = known_path(buf, path)
   local res, err = M.sync(buf, "save", { path = path, force = force, rename = own })
   if not res then
     ui.notify("Could not save the notebook: " .. tostring(err), "ERROR")

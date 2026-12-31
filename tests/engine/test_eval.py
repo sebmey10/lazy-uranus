@@ -49,7 +49,7 @@ def f(): pass
 class A: pass
 _hidden, lr, name, text = 1, 3e-4, "adam", "It was a bright cold day in April, and the clocks were striking."
 losses, config, empty, big = [0.5, 0.25] * 500, {"lr": 1, "layers": 2}, [], 10 ** 5000
-where, nothing, a = Path("/tmp/x"), None, A()
+where, nothing, a = Path("a.txt"), None, A()
 """
     with Engine() as e:
         nb = Notebook(e, code)
@@ -61,7 +61,7 @@ where, nothing, a = Path("/tmp/x"), None, A()
         assert info["lr"] == "0.0003" and info["name"] == "'adam'" and info["nothing"] == "None"
         assert info["losses"] == "len 1,000  0.5, 0.25, 0.5, 0.25, …"
         assert info["config"] == "len 2  'lr', 'layers'" and info["empty"] == "len 0"
-        assert info["text"].startswith("len 64  'It was a bright") and info["where"] == "/tmp/x"
+        assert info["text"].startswith("len 64  'It was a bright") and info["where"] == "a.txt"
         assert info["big"].startswith("about 2^")
         assert seen["a"]["type"] == "A" and info["a"] == ""
 

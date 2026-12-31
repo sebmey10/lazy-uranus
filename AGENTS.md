@@ -92,14 +92,11 @@ Agents forget everything between sessions; the repository must not. Every sessio
 ```sh
 cargo fmt --check && cargo clippy --release -- -D warnings && cargo test --release
 cargo build --release
-nvim --headless -u NONE -c "luafile tests/e2e.lua"
-nvim --headless -u NONE -c "luafile tests/kernel_ops.lua"
-nvim --headless -u NONE -c "luafile tests/features.lua"
-nvim --headless -u NONE -c "luafile tests/recovery.lua"
-nvim --headless -u NONE -c "luafile tests/writing.lua"     # every way to write a buffer
-nvim --headless -u NONE -c "luafile tests/roundtrip.lua"   # random work: disk = screen
-nvim --headless -u NONE -c "luafile tests/auto_env.lua"   # needs uv + network
+tests/run.sh                                            # everything else, ~3 minutes
+nvim --headless -u NONE -c "luafile tests/e2e.lua"      # one suite
+python tests/engine/run.py lifecycle.test_interrupt     # some engine tests
 ```
 
-The Lua tests need `python3 -m pip install ipykernel matplotlib`. Hand these runs to the
-`test-runner` agent and read only its summary.
+They need Python with the packages that `.github/workflows/ci.yml` installs; parts whose
+tools are missing say so and are skipped. CI runs all of it on Linux, macOS and Windows.
+Hand these runs to the `test-runner` agent and read only its summary.

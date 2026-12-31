@@ -83,7 +83,7 @@ local function wait_kernel(c, state)
   end, 30)
 end
 
-local c = open({ setup = setup .. "require('uraynus.config').options.auto_kernel = false vim.env.PATH = '/usr/bin:/bin' vim.env.HOME = '/nonexistent'" })
+local c = open({ setup = setup .. "require('uraynus.config').options.auto_kernel = false vim.env.PATH = '/usr/bin:/bin' vim.env.HOME = vim.fn.tempname()" })
 try_all(c, "without a kernel to start")
 c.stop()
 
@@ -94,7 +94,7 @@ for _, row in ipairs({ 2, 7, 8, 1 }) do
 end
 c.lua("require('uraynus.actions').run('cell')")
 wait_kernel(c, "idle")
-c.lua("nb.send(buf, 'execute_code', { code = 'import os, signal; os.kill(os.getpid(), signal.SIGKILL)' })")
+c.lua("nb.send(buf, 'execute_code', { code = 'import os; os._exit(1)' })")
 wait_kernel(c, "dead")
 try_all(c, "the kernel died")
 c.stop()
@@ -141,7 +141,7 @@ check(c.errors() == "", "every command outside a notebook " .. c.errors())
 c.stop()
 
 c = open()
-c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = '/nonexistent' require('uraynus.config').options.auto_install = false")
+c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = vim.fn.tempname() require('uraynus.config').options.auto_install = false")
 try_all(c, "the engine is missing")
 c.stop()
 finish()

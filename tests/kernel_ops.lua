@@ -35,7 +35,7 @@ check(txt:find("stopped at line") ~= nil and not txt:find("KeyboardInterrupt"), 
 
 vim.api.nvim_win_set_cursor(0, { 4, 0 })
 actions.run("cell")
-check(vim.wait(30000, function() return cell(2).state == "done" end, 50), "plot cell done")
+check(vim.wait(120000, function() return cell(2).state == "done" end, 50), "plot cell done") -- the first import takes long
 local imgs = (cell(2).rendered or {}).images or {}
 check(#imgs == 1 and vim.uv.fs_stat(imgs[1].path) ~= nil, "plot written as image file")
 

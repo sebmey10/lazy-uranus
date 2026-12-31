@@ -33,6 +33,10 @@ function M.new(size)
   end
 
   function c.settle()
+    -- waiting for a key, it would never answer
+    if not vim.wait(2000, function() return not c.api("get_mode").blocking end, 5) then
+      error("Neovim waits for another key: " .. vim.inspect(c.api("get_mode")), 2)
+    end
     for _ = 1, 3 do
       vim.wait(5)
       c.api("eval", "1")
@@ -100,6 +104,12 @@ function M.new(size)
     vim.fn.writefile({ vim.json.encode(json) }, c.path)
     c.lua("vim.cmd.edit(vim.fn.fnameescape(...)) vim.cmd('1')", c.path) -- the cursor in line 1
     c.settle()
+  end
+
+  --- Process id of the child's engine, if one is running.
+  function c.engine()
+    local pid = c.lua("package.path = ... .. package.path return require('engine').pid()", M.root .. "/tests/lib/?.lua;")
+    return pid ~= vim.NIL and pid or nil
   end
 
   --- What went wrong in the child so far ("" when nothing did).

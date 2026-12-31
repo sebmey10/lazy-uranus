@@ -1,4 +1,4 @@
-"""No process outlives its notebook, however the end comes (Linux: reads /proc)."""
+"""No process outlives its notebook, however the end comes."""
 
 import os
 import signal
@@ -8,7 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from harness import ENGINE, ROOT, Engine, Notebook, alive, wait_dead
+from harness import ENGINE, ROOT, SLEEPER, WINDOWS, Engine, Notebook, alive, own_folder, wait_dead
+from test_environments import venv
 
 # a kernel with a child that ignores polite requests, like a stuck server
 STUBBORN = """
@@ -34,15 +35,10 @@ def pids_of(nb):
     return [int(p) for p in nb.output(0).split()]
 
 
-def connection_files():
-    dirs = [os.environ.get("XDG_RUNTIME_DIR"), Path.home() / ".local/share"]
-    return [f for d in dirs if d for f in Path(d, "lazy-uraynus").glob("kernel-*.json")]
-
-
 def test_engine_killed():
     e = Engine()
     pids = pids_of(Notebook(e, STUBBORN))
-    e.proc.send_signal(signal.SIGKILL)
+    e.proc.kill()
     e.proc.wait()
     wait_dead(*pids, timeout=3)
 
@@ -55,13 +51,13 @@ def test_engine_killed_with_data_loader_workers():
     e = Engine()
     pids = pids_of(Notebook(e, WORKERS))
     assert len(pids) == 3
-    e.proc.send_signal(signal.SIGKILL)
+    e.proc.kill()
     e.proc.wait()
     wait_dead(*pids, timeout=3)
 
 
 def test_engine_told_to_stop():
-    for how in ("close", signal.SIGTERM, signal.SIGHUP):
+    for how in ["close"] if WINDOWS else ["close", signal.SIGTERM, signal.SIGHUP]:
         e = Engine()
         pids = pids_of(Notebook(e, STUBBORN))
         start = time.monotonic()
@@ -83,6 +79,8 @@ def test_kernel_dies_and_leaves_children():
 
 
 def test_guards_go_with_their_kernels():
+    if WINDOWS:
+        return "job objects need no guard"
     with Engine() as e:
         nb = Notebook(e, "print(1)")
         for _ in range(3):
@@ -91,8 +89,8 @@ def test_guards_go_with_their_kernels():
         nb.finish()
 
         def children():
-            out = subprocess.run(["ps", "-o", "args=", "--ppid", str(e.proc.pid)], capture_output=True, text=True)
-            return [line for line in out.stdout.splitlines() if "guard" in line]
+            out = subprocess.run(["ps", "-axo", "ppid=,args="], capture_output=True, text=True).stdout
+            return [line for line in out.splitlines() if line.split()[0] == str(e.proc.pid) and "guard" in line]
 
         end = time.monotonic() + 5
         while len(children()) != 1:
@@ -101,30 +99,36 @@ def test_guards_go_with_their_kernels():
 
 
 def test_connection_files_are_private_and_temporary():
-    with Engine() as e:
-        nb = Notebook(e, "print('up')")
+    runtime = tempfile.mkdtemp(prefix="uraynus-test-")
+    # on macOS and Windows this is one folder for all: a kernel of our own tells its files apart
+    folder, project = own_folder(runtime), Path(tempfile.mkdtemp(prefix="uraynus-test-")).resolve()
+    venv(project / ".venv")
+
+    def mode(file):
+        try:
+            mode = file.stat().st_mode & 0o777
+            return mode if project.name in file.read_text() else None
+        except OSError:
+            return None  # gone already
+
+    with Engine({"XDG_RUNTIME_DIR": runtime}) as e:
+        nb = Notebook(e, "print('up')", dir=project)
         nb.finish()  # makes the folder
-        dir = Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".local/share", "lazy-uraynus")
-        left = dir / "kernel-left-by-a-crash.json"
+        left = folder / "kernel-left-by-a-crash.json"
         left.write_text("{}")
         os.utime(left, (1, 1))
         nb.call("restart")
-        nb.finish()
-        assert not left.exists()
-    before = set(connection_files())
-    with Engine() as e:
-        nb = Notebook(e, "print('up')")
         nb.run()
-        seen = set()
+        modes = {}
         while nb.state(0) != "done":
-            for f in connection_files():
-                try:
-                    seen.add(f.stat().st_mode & 0o777)
-                except FileNotFoundError:
-                    pass
+            for f in set(folder.glob("kernel-*.json")) - set(modes):
+                if seen := mode(f):
+                    modes[f] = seen
             time.sleep(0.005)
-        assert seen <= {0o600} and seen, seen
-        assert set(connection_files()) == before, "gone as soon as the kernel is up"
+        assert not left.exists()
+        # on Windows a user's folders are closed to others
+        assert list(modes.values()) == [0o666 if WINDOWS else 0o600], modes
+        e.wait(lambda: not any(f.exists() for f in modes), 10)
 
 
 def test_neovim_killed():
@@ -141,7 +145,7 @@ def test_neovim_killed():
         require('uraynus').setup({{ binary = {ENGINE!r} }})
         vim.cmd.edit(vim.fn.tempname() .. '.ipynb')
         local buf, nb = vim.api.nvim_get_current_buf(), require('uraynus.notebook')
-        local code = 'import os, subprocess; print(os.getpid(), os.getppid(), subprocess.Popen(["sleep", "300"]).pid)'
+        local code = [[import os, subprocess, sys; print(os.getpid(), os.getppid(), {SLEEPER})]]
         vim.api.nvim_buf_set_lines(buf, 0, -1, false, {{ '# %%', code }})
         vim.api.nvim_win_set_cursor(0, {{ 2, 0 }})
         nb.run('cell')
@@ -150,14 +154,14 @@ def test_neovim_killed():
           if c.state ~= 'done' then return false end
           local text = ''
           for _, chunk in ipairs(c.rendered.lines[1]) do text = text .. chunk[1] end
-          vim.fn.writefile({{ text }}, '{pids_file}')
+          vim.fn.writefile({{ text }}, {str(pids_file)!r})
           return true
         end, 50)
         vim.wait(60000)
     """
     lua = dir / "script.lua"
     lua.write_text(script)
-    env = {**os.environ, "PATH": os.path.dirname(sys.executable) + ":" + os.environ["PATH"]}
+    env = {**os.environ, "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]}
     proc = subprocess.Popen(
         [nvim, "--headless", "-u", "NONE", "-c", f"luafile {lua}"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,

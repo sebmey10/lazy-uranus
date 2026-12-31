@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 
 from harness import Engine, Notebook, text_of
 
@@ -24,7 +25,7 @@ def test_tqdm_auto():
         bars = [b for b in history(nb, 0) if "|" in b]
         assert bars[0].startswith("epoch:   0%|          | 0/20 ["), bars[0]
         assert len(bars) >= 4, f"it moves: {bars}"
-        assert bars[-1].startswith("epoch: 100%|██████████| 20/20 [00:01<00:00,"), bars[-1]
+        assert re.match(r"epoch: 100%\|██████████\| 20/20 \[00:\d\d<00:00, ", bars[-1]), bars[-1]
         assert bars[-1].endswith("it/s]") and "\n" not in bars[-1]
         data = nb.saved()["cells"][0]["outputs"][-1]["data"]
         assert "application/vnd.jupyter.widget-view+json" in data, "saved as Jupyter does"

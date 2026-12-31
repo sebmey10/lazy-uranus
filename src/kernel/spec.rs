@@ -122,7 +122,7 @@ fn data_dirs(envs: &[PyEnv]) -> Vec<(PathBuf, &'static str)> {
         dirs.push((user, "user"));
     }
     if let Some(python) = pyenv::on_path() {
-        let real = std::fs::canonicalize(&python).unwrap_or(python);
+        let real = pyenv::real_path(&python);
         if let Some(prefix) = pyenv::base_prefix(&real) {
             dirs.push((prefix.join("share").join("jupyter"), "env"));
         }
@@ -220,10 +220,7 @@ pub fn discover(cwd: &Path) -> Vec<KernelSpec> {
         ));
     }
     // The environment lazy-uraynus prepared itself (see env.rs).
-    let managed = super::env::managed_dir();
-    if let Some(python) = pyenv::python_in(&managed)
-        && pyenv::has_ipykernel(&managed)
-    {
+    if let Some(python) = super::env::managed_python() {
         let label = "Python (lazy-uraynus)".into();
         specs.push(KernelSpec::for_python(
             "lazy-uraynus".into(),

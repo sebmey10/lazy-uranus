@@ -9,6 +9,9 @@ pub mod remote;
 pub mod spec;
 mod wire;
 
+#[cfg(windows)]
+pub use process::win::{accept_ctrl_c, press_ctrl_c};
+
 use anyhow::Result;
 use serde_json::{Value, json};
 use spec::KernelSpec;
@@ -183,9 +186,10 @@ impl KernelConn {
         let question = Message::new(&self.session, "kernel_info_request", json!({}), None);
         match &self.link {
             Link::Remote(kernel) => kernel.interrupt(&question),
-            Link::Local(kernel) if kernel.interrupt() => kernel.send(Channel::Shell, &question)?,
-            Link::Local(_) => {
-                self.send(Channel::Control, "interrupt_request", json!({}), None)?;
+            Link::Local(kernel) => {
+                if !kernel.interrupt(&question)? {
+                    self.send(Channel::Control, "interrupt_request", json!({}), None)?;
+                }
             }
         }
         Ok(())

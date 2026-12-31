@@ -12,6 +12,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # the last step of a release build takes minutes and changes nothing for a test
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
 jobs:
   rust:
     # a pull request from this repository already runs as a push
@@ -57,9 +62,8 @@ jobs:
         nvim: [stable, nightly]
         include:
           - { os: ubuntu-latest, nvim: v0.11.0 } # the oldest supported
-          - { os: windows-latest, nvim: stable, experimental: true }
+          - { os: windows-latest, nvim: stable }
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental || false }}
     timeout-minutes: 30
     defaults:
       run:
@@ -68,29 +72,18 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - run: python -m pip install ipykernel ipywidgets tqdm matplotlib pandas basedpyright ruff
       - uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
           version: ${{ matrix.nvim }}
-      - run: cargo build --release --locked
+      - uses: actions/setup-python@v7 # after Homebrew, which has a Python too
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: .github/workflows/ci.yml
+      - run: python -m pip install ipykernel ipywidgets tqdm matplotlib pandas jupyter-server basedpyright ruff
+      - run: python -c "import matplotlib.pyplot, pandas" # takes up to a minute the first time
       - uses: astral-sh/setup-uv@v10.4.2
-        if: runner.os == 'Linux'
-      - name: Lua suites
-        run: |
-          failed=
-          for suite in tests/*.lua; do
-            # needs uv and a machine without a Python kernel of its own
-            [ "$suite" = tests/auto_env.lua ] && [ "$RUNNER_OS" != Linux ] && continue
-            echo "::group::$suite"
-            # A suite quits Neovim itself; `cq` (exit code 1) is only reached when it crashed.
-            nvim --headless -u NONE -c "luafile $suite" -c cq || failed="$failed $suite"
-            echo "::endgroup::"
-          done
-          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
-      - name: Engine tests
-        if: runner.os == 'Linux' && hashFiles('tests/engine/run.py') != ''
-        run: python tests/engine/run.py
+      - run: cargo build --release --locked
+      # the engine doesn't care which Neovim it works for
+      - run: tests/run.sh ${{ matrix.nvim != 'stable' && 'tests/*.lua' || '' }}

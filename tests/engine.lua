@@ -22,18 +22,16 @@ local function wait_for(text, ms)
   end, 100)
 end
 local function kill()
-  local pid = c.lua([[
-    for _, pid in ipairs(vim.api.nvim_get_proc_children(vim.fn.getpid())) do
-      if (vim.api.nvim_get_proc(pid) or {}).name == "uraynus" then return pid end
-    end
-  ]])
-  vim.uv.kill(pid, "sigkill")
+  vim.uv.kill(c.engine(), "sigkill")
   return vim.wait(5000, function()
     return not c.lua("return require('uraynus.rpc').running()")
   end, 20)
 end
 local function saved()
   return vim.json.decode(table.concat(vim.fn.readfile(c.path), "\n"))
+end
+local function source(cell)
+  return type(cell.source) == "table" and table.concat(cell.source) or cell.source
 end
 
 c.keys("\\jr")
@@ -61,8 +59,8 @@ check(c.find("▾   21") ~= nil, "outputs are still shown")
 c.keys("oedited = True<Esc>")
 c.lua("vim.cmd.write()")
 local json = saved()
-check(#json.cells == 3 and table.concat(json.cells[3].source):find("edited = True", 1, true) ~= nil, "saving works, with the edits")
-check(json.cells[1].id == "cell1" and table.concat(json.cells[1].source):find("20 + 1 + 1", 1, true) ~= nil, "in the right cells")
+check(#json.cells == 3 and source(json.cells[3]):find("edited = True", 1, true) ~= nil, "saving works, with the edits")
+check(json.cells[1].id == "cell1" and source(json.cells[1]):find("20 + 1 + 1", 1, true) ~= nil, "in the right cells")
 check(vim.deep_equal(before, c.lua("return vim.tbl_map(function(x) return x.id end, nb.layout(buf))")), "cells keep their ids")
 check(c.find("▾   21") ~= nil, "and their outputs")
 check(c.find("edited since run") ~= nil, "which are marked as old")

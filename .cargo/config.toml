@@ -1,0 +1,4 @@
+# On Windows the engine brings the C runtime with it: a machine may not have the "Visual C++
+# Redistributable" that it would need otherwise.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

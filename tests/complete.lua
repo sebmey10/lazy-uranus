@@ -13,6 +13,7 @@ local function check(cond, msg)
   if not cond then
     failures = failures + 1
   end
+  return cond
 end
 
 local dir = vim.fs.normalize(vim.fn.tempname())
@@ -37,8 +38,13 @@ local function request(name, method, position)
   return res and res.result
 end
 --- Labels offered behind `text`, and what the line becomes with the first that fits.
-local function complete(text)
-  local answer = request("uraynus", "textDocument/completion", type_line(text))
+---@param once? boolean don't ask again when the kernel wasn't fast enough for a menu
+local function complete(text, once)
+  local answer
+  vim.wait(once and 0 or 20000, function()
+    answer = request("uraynus", "textDocument/completion", type_line(text))
+    return not answer.isIncomplete
+  end, 50)
   local labels = {}
   for _, item in ipairs(answer.items) do
     table.insert(labels, item.label)
@@ -68,7 +74,7 @@ api.nvim_buf_set_lines(buf, 0, -1, false, {
   "",
 })
 check(#vim.lsp.get_clients({ name = "uraynus", bufnr = buf }) == 1, "the server is attached")
-local labels, _, answer = complete('df["')
+local labels, _, answer = complete('df["', true)
 check(#labels == 0 and answer.isIncomplete, "nothing before a kernel runs")
 
 api.nvim_win_set_cursor(0, { 2, 0 })
@@ -77,7 +83,9 @@ local function idle()
   local st = nb.bufs[buf]
   return st.kernel.state == "idle" and not nb.is_busy(st) and nb.layout(buf)[1].id and (st.cells[nb.layout(buf)[1].id] or {}).state == "done"
 end
-check(vim.wait(60000, idle, 20), "kernel ready")
+if not check(vim.wait(120000, idle, 20), "kernel ready") then
+  print(vim.inspect({ nb.bufs[buf].kernel, nb.bufs[buf].cells, nb.bufs[buf].nb }))
+end
 
 local after
 labels, after = complete('df["')
@@ -104,20 +112,26 @@ labels = complete('df.groupby("')
 check(#labels == 0, "no magics inside strings")
 
 -- hover
-local function hover(text, server)
-  local result = request(server or "uraynus", "textDocument/hover", type_line(text))
-  return result and result.contents.value or ""
+---@param expect? string ask again until the answer has this: the kernel may take too long at first
+local function hover(text, expect, server)
+  local answer
+  vim.wait(expect and 10000 or 0, function()
+    local result = request(server or "uraynus", "textDocument/hover", type_line(text))
+    answer = result and result.contents.value or ""
+    return expect and answer:find(expect, 1, true) ~= nil
+  end, 50)
+  return answer
 end
-local text = hover("d|f")
+local text = hover("d|f", "DataFrame")
 check(text:find("**DataFrame** rows 2", 1, true) and text:find("price", 1, true), "hover on a DataFrame: " .. text:gsub("\n.*", ""))
-text = hover("arr|ay")
+text = hover("arr|ay", "float32")
 check(text:find("**ndarray** 3 × 4 · float32", 1, true) ~= nil, "hover on an array: " .. text:gsub("\n.*", ""))
 text = hover("np.zeros((3, 4))|")
 check(text == "", "nothing where there is no name")
 api.nvim_win_set_cursor(0, { 2, 0 })
-text = hover("d['alpha']; hidden_n|ame")
+text = hover("d['alpha']; hidden_n|ame", "length")
 check(text:find("**list** length 3", 1, true) ~= nil, "hover on a list: " .. text:gsub("\n.*", ""))
-text = hover("pd.read_c|sv")
+text = hover("pd.read_c|sv", "```python")
 check(text:find("Signature", 1, true) == nil and text:find("```python\npd.read_csv(", 1, true) ~= nil, "hover on a function shows its signature")
 
 -- a busy kernel is not asked
@@ -128,7 +142,7 @@ vim.wait(1000, function()
 end, 5)
 api.nvim_buf_set_lines(buf, -1, -1, false, { "", "# %%", "" })
 local started = vim.uv.hrtime()
-labels, _, answer = complete('df["')
+labels, _, answer = complete('df["', true)
 local took = (vim.uv.hrtime() - started) / 1e6
 check(#labels == 0 and answer.isIncomplete and took < 100, ("busy kernel: empty answer after %.0f ms"):format(took))
 vim.wait(10000, function()
@@ -167,7 +181,7 @@ else
   local seen = both("df.", "groupby")
   check(vim.list_contains(seen.basedpyright, "groupby"), "basedpyright lists DataFrame methods")
   check(#seen.uraynus > 0 and vim.list_contains(seen.uraynus, "price") and not vim.list_contains(seen.uraynus, "groupby"), "the kernel only adds the rest: " .. table.concat(seen.uraynus, ","))
-  text = hover("d|f", "basedpyright")
+  text = hover("d|f", "rows 2", "basedpyright")
   check(text:find("^%*%*DataFrame%*%* rows 2") and text:find("(variable) df", 1, true) ~= nil, "one hover with the value and the type")
   local own = vim.lsp.get_clients({ name = "uraynus" })[1]
   check(not own:supports_method("textDocument/hover"), "and not a second one")

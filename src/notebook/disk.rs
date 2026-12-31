@@ -56,8 +56,8 @@ pub fn check(path: &Path, known: Option<&Stamp>) -> Result<()> {
 /// Write a file so that at every moment either the old or the new content is there.
 ///
 /// Usually that is a temporary file renamed over the old one. When a rename would break
-/// something (hard links, another owner) or isn't possible (read-only folder), the file
-/// is written in place, and put back if that fails half-way. Symlinks are followed.
+/// something (hard links, another owner) or isn't possible (read-only folder, or on Windows
+/// a file that another program has open), the file is written in place, and put back if that fails half-way. Symlinks are followed.
 pub fn write(path: &Path, content: &[u8]) -> Result<()> {
     let path = &follow_links(path);
     if let Some(dir) = path.parent()
@@ -73,7 +73,9 @@ pub fn write(path: &Path, content: &[u8]) -> Result<()> {
         if done.is_err() {
             let _ = fs::remove_file(&tmp);
         }
-        return done.with_context(|| format!("writing {}", path.display()));
+        if !done.as_ref().is_err_and(is_open_elsewhere) {
+            return done.with_context(|| format!("writing {}", path.display()));
+        }
     }
     let locked = old.map(|m| m.permissions()).filter(|p| p.readonly());
     if let Some(perms) = &locked {
@@ -159,8 +161,8 @@ fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Windows refuses to replace a read-only file, or one that another program (a virus
-/// scanner, Jupyter, a backup tool) has open at that moment.
+/// Windows refuses to replace a read-only file, or one that another program has open: often
+/// just for a moment (a virus scanner, a backup tool).
 #[cfg(not(unix))]
 fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
     if let Ok(meta) = fs::metadata(path)
@@ -171,12 +173,20 @@ fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
     let mut tries = 0;
     while let Err(e) = fs::rename(tmp, path) {
         tries += 1;
-        if tries == 20 {
+        if tries == 5 {
             return Err(e);
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     Ok(())
+}
+
+/// Can Windows not replace the file because another program has it open? Most programs let
+/// others write to it all the same.
+fn is_open_elsewhere(e: &io::Error) -> bool {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    cfg!(windows) && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION))
 }
 
 fn write_in_place(path: &Path, content: &[u8]) -> io::Result<()> {
@@ -272,16 +282,16 @@ mod tests {
         let p = d.file("a.ipynb", "one");
         let stamp = Stamp::of(&p, b"one").unwrap();
         check(&p, Some(&stamp)).unwrap();
-        // same content written again: nothing to lose
-        let later = SystemTime::now() + std::time::Duration::from_secs(5);
-        File::options()
-            .write(true)
-            .open(&p)
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
+        // (the clock of a file system has steps of up to 16 ms, so the times are set by hand)
+        let write_later = |content: &str| {
+            fs::write(&p, content).unwrap();
+            let file = File::options().write(true).open(&p).unwrap();
+            let later = SystemTime::now() + std::time::Duration::from_secs(5);
+            file.set_modified(later).unwrap();
+        };
+        write_later("one"); // the same content: nothing to lose
         check(&p, Some(&stamp)).unwrap();
-        fs::write(&p, "two").unwrap();
+        write_later("two");
         let e = check(&p, Some(&stamp)).unwrap_err().to_string();
         assert!(e.contains("changed on disk"), "{e}");
         // a file we never read
@@ -289,6 +299,26 @@ mod tests {
         assert!(e.contains("already exists"), "{e}");
         check(&d.file("empty.ipynb", ""), None).unwrap();
         check(&d.0.join("missing.ipynb"), None).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_is_open_elsewhere_is_written_if_that_is_allowed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const READ: u32 = 1;
+        const WRITE: u32 = 2;
+        let d = Dir::new();
+        let p = d.file("a.ipynb", "a longer text");
+        let open = |others_may: u32| File::options().read(true).share_mode(others_may).open(&p);
+        let reader = open(READ | WRITE).unwrap(); // Python, most editors
+        write(&p, b"new").unwrap();
+        drop(reader);
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        let owner = open(READ).unwrap();
+        assert!(write(&p, b"no").is_err());
+        drop(owner);
+        assert_eq!(fs::read_to_string(&p).unwrap(), "new");
+        assert_eq!(d.names(), ["a.ipynb"]);
     }
 
     #[cfg(unix)]

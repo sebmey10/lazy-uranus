@@ -36,7 +36,8 @@ local function handle(msg)
   end
 end
 
-local function handle_inbox()
+---@param answer? integer id of the request whose answer is the last to handle for now
+local function handle_inbox(answer)
   while first <= last do
     local msg = inbox[first]
     inbox[first] = nil
@@ -44,6 +45,9 @@ local function handle_inbox()
     local ok, err = xpcall(handle, debug.traceback, msg)
     if not ok then
       notify(tostring(err), vim.log.levels.ERROR)
+    end
+    if answer and msg.id == answer then
+      return vim.schedule(handle_inbox)
     end
   end
 end
@@ -227,7 +231,9 @@ function M.request_sync(method, params, timeout)
     callbacks[id] = nil
     return nil, "the notebook engine does not answer"
   end
-  handle_inbox() -- what came before the answer first, then the answer
+  -- what came before the answer first, then the answer. What came behind it is newer: a cell
+  -- that ended just now must not be "running" again once the answer is put to use
+  handle_inbox(id)
   return result, err
 end
 
