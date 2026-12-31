@@ -211,3 +211,7 @@ date, decision, why, what it rules out.
 63. **`breakpoint()` stops.** ipykernel loads debugpy, whose hook does nothing without a
     debugger attached. A silent question after the start puts Python's own hook back; pdb then
     asks with `input()`, and what it says is shown while one types.
+64. **A write that went past us is put right at once** (2026-12-31, extends 39). `autocmd
+    InsertLeave * write` without `++nested` runs no other autocommand, so Neovim itself puts the
+    buffer's text in the .ipynb, and the outputs are gone from it. Nothing can stop that write;
+    on the events autosaves use we look whether the file holds the buffer's text, and save again.
