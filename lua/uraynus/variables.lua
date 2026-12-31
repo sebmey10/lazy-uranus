@@ -189,7 +189,14 @@ function M.close()
   panel = nil
   if p then
     api.nvim_create_augroup("uraynus.variables", {})
-    pcall(api.nvim_win_close, p.win, true)
+    if not api.nvim_win_is_valid(p.win) then
+      return
+    elseif not pcall(api.nvim_win_close, p.win, true) then
+      -- it is the last window (:bdelete closed the notebook's): make it an ordinary one
+      api.nvim_win_call(p.win, function()
+        vim.cmd("enew | setlocal number< relativenumber< signcolumn< foldcolumn< list< cursorline< winfixwidth<")
+      end)
+    end
   end
 end
 

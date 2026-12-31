@@ -204,6 +204,26 @@ c.lua("_G.notes = {}")
 c.lua("vim.cmd('Uraynus table city')")
 check(vim.wait(3000, function() return c.lua("return _G.notes[1] or ''"):find("can't be shown as a table") end, 50), "not everything is a table")
 
+-- ten thousand columns
+c.lua("vim.cmd('Uraynus table np.arange(200000).reshape(20,-1)')")
+shows("20 × 10,000", "a wide array")
+c.keys("$")
+shows(" [0, 9999] ", "its last column")
+check(c.find(" 0  ") and current_line():find("9999$"), "is on screen")
+c.keys("30h")
+shows(" [0, 9969] ", "a count and h")
+c.keys("j0")
+shows(" [1, 0] ", "and back")
+c.keys("5000l")
+shows(" [1, 5000] ", "into the middle")
+check(current_line():find("15000"), "with its numbers")
+for _ = 1, 60 do
+  c.keys("l")
+end
+shows(" [1, 5060] ", "column by column")
+check(current_line():find("15060"), "loading on the way")
+c.keys("q")
+
 run("empty")
 c.lua("vim.cmd('Uraynus table empty')")
 shows("No rows", "a table without rows")
@@ -231,10 +251,26 @@ c.lua("require('uraynus.kernel').restart(false)")
 vim.wait(200)
 idle()
 shows("No variables yet", "empty after a restart")
-c.lua("vim.cmd('bdelete!')")
-check(vim.wait(3000, function() return windows() == 1 end, 50), "the panel goes with its notebook")
 
+-- another notebook
+local first = c.path
+c.open({ { "other = 7" } })
+run("other")
+shows("other  7", "the panel follows the notebook in focus")
+c.lua("vim.cmd('buffer ' .. vim.fn.bufnr(...))", first)
+shows("No variables yet", "and back")
+
+c.lua("vim.cmd('bdelete!')")
+check(vim.wait(3000, function() return windows() == 1 and not c.find("Variables") end, 50), "the panel goes with its notebook")
+
+-- :q with only the panel left
 local errors = c.errors()
+c.lua("vim.cmd('silent buffer 1.ipynb')")
+c.keys(" jv<C-w>h")
+check(windows() == 2, "open once more")
+c.lua("vim.bo.modified = false")
+pcall(c.keys, ":q<CR>")
+check(vim.wait(5000, function() return not pcall(c.api, "eval", "1") end, 50), "the panel doesn't keep Neovim open")
 check(errors == "", "no errors" .. (errors ~= "" and ": " .. errors or ""))
 c.stop()
 finish()
