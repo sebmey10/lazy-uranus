@@ -423,6 +423,14 @@ local function same_picture(c)
     vim.o.ruler = false
     vim.cmd("echo ''")
     require("uraynus.variables").close()
+    S.at = {}
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      if vim.api.nvim_win_get_config(win).relative ~= "" then
+        vim.api.nvim_win_close(win, true)
+      else
+        S.at[win] = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+      end
+    end
   ]])
   local function windows()
     return c.lua([[
@@ -443,6 +451,7 @@ local function same_picture(c)
   local before = windows()
   c.lua("view.reset_all()")
   c.settle()
+  c.lua("for win, at in pairs(S.at) do vim.api.nvim_win_call(win, function() vim.fn.winrestview(at) end) end")
   for i, rows in ipairs(windows()) do
     local same = #rows < 20
     for shift = -14, 14 do

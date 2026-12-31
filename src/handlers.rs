@@ -280,12 +280,15 @@ fn open(st: &mut State, p: &Value) -> Result<Value> {
                 .and_then(|s| s.python())
         }
     };
+    let is_busy = |id: &str| matches!(doc.cell_state(id), "running" | "queued");
+    let selection = doc.nb.selection.iter().filter(|c| is_busy(&c.id));
     let cells: Vec<Value> = doc
         .nb
         .known_cells()
         .filter(|c| {
             !c.outputs.is_empty() || c.execution_count.is_some() || doc.cell_state(&c.id) != "idle"
         })
+        .chain(selection)
         .map(|c| cell_payload(doc, &nb_id, &c.id, &st.render))
         .collect();
     let folds = doc.nb.cells.iter();

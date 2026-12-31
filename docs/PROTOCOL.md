@@ -73,7 +73,7 @@ What isn't given stays as it was.
   `"source"` or `"output"`.
 - `cells` holds the cells that have something to show, as in `cell` events; `state` is
   `idle`, `running` or `queued`. With `lines`, also those of the file that aren't in the
-  buffer: undo can bring them back.
+  buffer: undo can bring them back. `selection` is one of them while it runs or waits.
 - `python` is the interpreter that running a cell would use, or null.
 
 ## Events (engine → Neovim)

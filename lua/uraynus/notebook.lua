@@ -175,6 +175,7 @@ end
 ---@param failed? fun(err: string)
 function M.send(buf, method, params, done, failed)
   local st = M.bufs[buf]
+  local again = not st.detached
   if st.detached then
     local ok, err = M.reattach(buf)
     if not ok then
@@ -184,7 +185,10 @@ function M.send(buf, method, params, done, failed)
   params = vim.tbl_extend("force", params or {}, { nb = st.nb })
   rpc.request(method, params, function(err, res)
     vim.schedule(function()
-      if err and failed then
+      if again and is_lost(err) and M.bufs[buf] == st then
+        st.detached = true -- the engine died just before
+        M.send(buf, method, params, done, failed)
+      elseif err and failed then
         failed(err)
       elseif err then
         ui.notify(err, "ERROR")
@@ -256,11 +260,9 @@ local function fill(buf, res, old)
     end
   end
   for id, before in pairs(old and old.cells or {}) do
-    local busy = before.state == "running" or before.state == "queued"
-    local cs = id == "selection" and {} or st.cells[id]
-    if busy and cs then -- it goes on: with the code and the clock it was started with
-      cs.state, cs.runs, cs.ran, cs.started = before.state, before.runs, before.ran, before.started
-      st.cells[id] = cs
+    local cs = st.cells[id]
+    if cs and (cs.state == "running" or cs.state == "queued") then
+      cs.runs, cs.ran, cs.started = before.runs, before.ran, before.started -- the code and the clock it runs with
     end
   end
 end
