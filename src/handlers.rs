@@ -60,6 +60,9 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
         "open" => open(st, p),
 
         "sync" | "save" => {
+            if req.method == "save" {
+                run::show_changes(app, st); // or it looks like it came after the save
+            }
             let doc = st.doc(p_str(p, "nb")?)?;
             let markers = match p_list(p, "lines") {
                 Some(lines) => doc.nb.apply_buffer(&lines, &markers_from(p), &doc.comment),
