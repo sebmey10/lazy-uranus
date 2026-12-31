@@ -158,6 +158,22 @@ type_in("a", 1, { ":let @a = \"## H\\n\\nb\\n\"<CR>", "\"ap" }, { "# a", "# ## H
 type_in("a", 1, { ":let @a = \"## H\\n\\nb\\n\"<CR>", "\"ap", "u" }, { "# a" }, "with one undo")
 type_in("- " .. ("word "):rep(8) .. "end", 1, { ":set tw=30<CR>", "gww" }, { "# - word word word word word", "#   word word word end" }, "gw keeps items lined up")
 
+-- lines are joined and parted while one types: the undo history has to survive it
+for _, keys in ipairs({
+  { "7G", "i", "<BS>", "<BS>", "<BS>" }, { "6G", "A", "<CR>", "<CR>", "<BS>", "<BS>", "<BS>", "x" }, { "2G", "i", "<BS>", "<BS>", "y", "<BS>", "<BS>" },
+}) do
+  local c = child.new()
+  c.open({ { "x = 1" }, { "a\n- b\nc", "markdown" } })
+  local before = c.lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)")
+  for _, k in ipairs(keys) do
+    c.keys(k)
+  end
+  c.keys("<Esc>")
+  c.lua("while vim.fn.undotree().seq_cur > 0 do vim.cmd('silent undo') end")
+  check(vim.deep_equal(before, c.lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)")), "undo after " .. table.concat(keys))
+  c.stop()
+end
+
 do
   local c = child.new()
   c.open({ { "x = 1" }, { "text", "markdown" } })

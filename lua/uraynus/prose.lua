@@ -68,6 +68,12 @@ local function continued(text)
   return (quote or "") .. indent .. bullet .. gap .. (box and "[ ] " or "")
 end
 
+--- Lines were joined or parted under the one who types. Vim has to know, or the next <BS> at
+--- the start of the line breaks the undo history (`:help i_CTRL-G_u`).
+local function new_undo_step()
+  api.nvim_feedkeys(vim.keycode("<C-g>u"), "ni", false)
+end
+
 --- A new line: after <CR> in a list item the next one starts.
 local function go_on(st, buf)
   local row, col = unpack(api.nvim_win_get_cursor(0))
@@ -87,6 +93,7 @@ local function go_on(st, buf)
     -- <CR> on an empty item ends the list
     api.nvim_buf_set_lines(buf, row - 1, row + 1, false, { sign })
     api.nvim_win_set_cursor(0, { row, #sign })
+    new_undo_step()
   else
     sign = sign .. (start or "")
     api.nvim_buf_set_lines(buf, row, row + 1, false, { sign .. rest })
@@ -139,6 +146,7 @@ local function keep_edge(buf)
   if before.edge and row == before.row - 1 and line_at(buf, row) == before.edge .. before.line then
     api.nvim_buf_set_lines(buf, row, row + 1, false, { before.edge, before.line })
     api.nvim_win_set_cursor(0, { row + 2, 0 })
+    new_undo_step()
     return true
   end
 end
@@ -160,6 +168,7 @@ local function keep_sign(st, buf)
       above = sign_width(st, above) > 0 and above or sign .. above
       api.nvim_buf_set_lines(buf, row - 1, row + 1, false, { above .. rest })
       api.nvim_win_set_cursor(0, { row, #above })
+      new_undo_step()
     else
       api.nvim_buf_set_lines(buf, row, row + 1, false, { before.line })
       api.nvim_win_set_cursor(0, { row + 1, width })
