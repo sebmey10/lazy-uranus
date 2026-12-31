@@ -6,9 +6,9 @@ local M = {}
 
 local api = vim.api
 
---- The start of a list item or quote, after the comment sign. Wrapped rows and formatted
---- lines (gw) are lined up with the text behind it.
-local ITEM = [[\zs\s*\%(>\s*\)*\%([-*+]\s\+\%(\[[ xX]\]\s\+\)\?\|\d\+[.)]\s\+\)\?]]
+--- The start of a list item or quote. Wrapped rows and formatted lines (gw) are lined up with
+--- the text behind it. Vim looks for it with the comment sign in front, and without.
+local ITEM = [[\s*\%(>\s*\)*\%([-*+]\s\+\%(\[[ xX]\]\s\+\)\?\|\d\+[.)]\s\+\)\?]]
 
 local function state(buf)
   return require("uraynus.notebook").bufs[buf]
@@ -66,32 +66,29 @@ local function continued(text)
   return (quote or "") .. indent .. bullet .. gap .. (box and "[ ] " or "")
 end
 
---- After <CR> at the end of a list item: start the next one.
+--- After <CR> in a list item: start the next one.
 local function go_on(st, buf)
   local row, col = unpack(api.nvim_win_get_cursor(0))
   row = row - 1
   local line = line_at(buf, row)
-  if col ~= #line or not text_cell(buf, row - 1) then
-    return
-  end
   local width = sign_width(st, line)
-  if line:find("%S", width + 1) then
-    return
+  if col > width or not text_cell(buf, row - 1) then
+    return -- not just begun
   end
   local above = line_at(buf, row - 1)
   local start = continued(above:sub(sign_width(st, above) + 1))
   if start == nil and width > 0 then
     return
   end
-  local sign = st.comment .. " "
-  if start == "" then
+  local sign, rest = st.comment .. " ", line:sub(width + 1)
+  if start == "" and rest == "" then
     -- <CR> on an empty item ends the list
     api.nvim_buf_set_lines(buf, row - 1, row + 1, false, { sign })
     api.nvim_win_set_cursor(0, { row, #sign })
   else
-    line = sign .. (start or "")
-    api.nvim_buf_set_lines(buf, row, row + 1, false, { line })
-    api.nvim_win_set_cursor(0, { row + 1, #line })
+    sign = sign .. (start or "")
+    api.nvim_buf_set_lines(buf, row, row + 1, false, { sign .. rest })
+    api.nvim_win_set_cursor(0, { row + 1, #sign })
   end
 end
 
@@ -156,7 +153,7 @@ function M.setup(buf)
     })
   end
   local comment = vim.fn.escape(state(buf).comment, [[\/.*$^~[]])
-  vim.bo[buf].formatlistpat = "^" .. comment .. [[\s]] .. ITEM
+  vim.bo[buf].formatlistpat = ([[^\%%(%s\s\zs\)\?%s]]):format(comment, ITEM)
   api.nvim_buf_attach(buf, false, {
     on_lines = function(_, _, _, first, last, new_last)
       if not state(buf) then
