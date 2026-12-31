@@ -226,7 +226,7 @@ local ours = {} ---@type table<integer, string> client id → the Python we set
 --- work when the cell runs aren't marked as missing. A `pythonPath` the user set wins.
 ---@param python? string
 function M.use_python(buf, python)
-  if not python or python == vim.NIL then
+  if not python then
     return
   end
   for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do

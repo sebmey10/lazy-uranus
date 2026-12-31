@@ -292,7 +292,7 @@ fn open(st: &mut State, p: &Value) -> Result<Value> {
         "language": language, "filetype": notebook::filetype_for(&language), "comment": doc.comment,
         "cells": cells, "python": python,
         "notice": doc.nb.notice, "recovery": found, "in_use": doc.recovery.other(),
-        "kernel": doc.nb.metadata["kernelspec"]["display_name"],
+        "kernel": doc.nb.metadata["kernelspec"]["display_name"].as_str(),
         "kernel_state": match doc.kernel.state {
             KState::Ready if doc.current.is_some() => "busy",
             KState::Ready => "idle",

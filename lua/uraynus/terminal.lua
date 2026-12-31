@@ -50,7 +50,7 @@ end
 
 local function parse(name)
   -- "kitty(0.32.2)", "ghostty 1.2.0", "foot(1.16.2)", "WezTerm 20240203-…", "xterm-kitty"
-  M.name = name:gsub("^xterm%-", ""):match("^[%a ]*%a"):lower()
+  M.name = (name:gsub("^xterm%-", ""):match("^[%a ]*%a") or ""):lower() -- "xterm-256color": none
   M.version = vim.tbl_map(tonumber, vim.split(name:match("[%d.]+") or "", ".", { plain = true, trimempty = true }))
 end
 

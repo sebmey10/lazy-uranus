@@ -56,7 +56,7 @@ local function check_kernel(bin)
   local st = open_notebook()
   local dir = st and vim.fs.dirname(st.nb) or vim.fn.getcwd()
   local kernel = st and st.kernel or {}
-  if kernel.display_name and kernel.display_name ~= vim.NIL then
+  if kernel.display_name then
     ok(("%s uses %s%s"):format(
       vim.fs.basename(st.nb),
       kernel.display_name,

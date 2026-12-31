@@ -15,6 +15,8 @@ local M = {}
 ---@field segments uraynus.Segment[]
 ---@field pictures {source: string, alt: string, width?: integer}[]
 
+local DEEPEST = 20 -- styles in each other; more is no text but an attempt to hang the editor
+
 M.PICTURE = "▣ " -- in front of the name of a picture
 
 -- stylua: ignore
@@ -130,7 +132,7 @@ function M.parse(text, links, maths)
         end
         i = i + run
       else
-        i = i + 1
+        i = text:find("[\\`*_~]", i + 1) or last + 1
       end
     end
   end
@@ -304,7 +306,7 @@ function M.parse(text, links, maths)
       hide(i, e - 1)
     else
       add(i, e - 1, with(hl, "UraynusMdBullet"), { show = SHOWN[name] or "", newline = name == "br" or nil })
-      if STYLES[name] and not tag:find("/>$") then
+      if STYLES[name] and not tag:find("/>$") and #open < DEEPEST then
         open[#open + 1] = { tag = name, hl = STYLES[name], url = name == "a" and M.attribute(tag, "href") or nil }
       end
     end
@@ -358,7 +360,7 @@ function M.parse(text, links, maths)
 
   function parse(from, last, hl, more)
     local i, begin = from, from
-    while i <= last do
+    while i <= last and #hl < DEEPEST do
       local start = starts[text:sub(i, i)]
       plain = start and begin < i and { begin, i - 1, hl, more } or nil
       local e = start and start(i, last, hl, more)

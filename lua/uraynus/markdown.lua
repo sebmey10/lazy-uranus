@@ -66,17 +66,6 @@ local function read(ctx, text)
   end)
 end
 
---- A line of markdown as plain text (for the outline).
-function M.plain(text)
-  local out = {}
-  for _, row in ipairs(inline.chunks(read({ links = {}, missing = {} }, text), text)) do
-    for _, chunk in ipairs(row) do
-      out[#out + 1] = chunk[1]
-    end
-  end
-  return table.concat(out)
-end
-
 --- Style a part of the line as inline markdown.
 ---@param from integer byte in line.text, 1-based
 ---@param base? string highlight of all of it
@@ -114,7 +103,9 @@ local function styled(line, ctx, from, base)
       seg.show, seg.hl = parsed.pictures[1].alt, { "UraynusFaint" }
     end
     if #seg.hl > 0 or seg.url then
-      mark(line, s, e, { hl_group = seg.hl, url = seg.url })
+      -- Neovim hands the address to the terminal as it is, codes for the terminal included
+      local url = seg.url and seg.url:gsub("%c", ""):gsub("\194[\128-\159]", "")
+      mark(line, s, e, { hl_group = seg.hl, url = url })
     end
     if seg.show then
       conceal(line, s, e)

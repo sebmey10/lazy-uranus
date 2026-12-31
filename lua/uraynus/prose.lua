@@ -204,9 +204,12 @@ function M.setup(buf)
   on({ "TextChanged", "TextChangedI" }, function(st)
     local new = added
     added = nil
+    if not new then
+      return
+    end
     local tree = vim.fn.undotree()
-    if not new or tree.seq_cur < tree.seq_last then
-      return -- nothing new, or it came back by undo
+    if tree.seq_cur < tree.seq_last then
+      return -- it came back by undo
     end
     if api.nvim_get_mode().mode == "i" and new.last - new.first == 1 then
       go_on(st, buf)
