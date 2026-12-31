@@ -247,13 +247,13 @@ fn passed_over(dir: &Path, found: &[KernelSpec], chosen: &KernelSpec) -> Option<
     ))
 }
 
-/// Note the kernel in the notebook the way Jupyter does. An environment is only known on
-/// this machine, so it goes in as plain "python3".
+/// Note the kernel in the notebook the way Jupyter does. An environment, ours too, is only
+/// known on this machine, so it goes in as plain "python3".
 fn record_kernel(doc: &mut Doc, spec: &KernelSpec, conn: &KernelConn, name: Option<&str>) {
     if let Some(info) = conn.info.get("language_info") {
         doc.nb.metadata["language_info"] = info.clone();
     }
-    let (name, display_name) = if spec.is_env() {
+    let (name, display_name) = if spec.is_env() || spec.source == "managed" {
         ("python3", "Python 3 (ipykernel)")
     } else {
         let display_name = name.unwrap_or(&spec.display_name); // without the server

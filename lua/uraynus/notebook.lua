@@ -273,6 +273,9 @@ function M.read(buf, path, recover)
     rpc.request("close", { nb = old.nb }) -- `:file other.ipynb | edit`
   end
   vim.bo[buf].swapfile = false
+  if vim.bo[buf].bufhidden == "" then
+    vim.bo[buf].bufhidden = "hide" -- cells go on while another file is shown, also with 'nohidden'
+  end
   vim.b[buf].uraynus = true
   vim.b[buf].uraynus_ft = res.filetype -- for filetype detection (plugin/uraynus.lua)
   M.attach(buf)
@@ -300,6 +303,16 @@ function M.read(buf, path, recover)
   end)
 end
 
+--- Does the file hold the buffer's text? `:noautocmd write` goes past us and puts it there.
+local function holds_text(buf, path)
+  local f = io.open(path, "rb")
+  local text = f and f:read("*a")
+  if f then
+    f:close()
+  end
+  return text == table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
+end
+
 --- Load the notebook again when another program changed the file (git checkout, Jupyter in
 --- a browser, …).
 function M.check_disk(buf)
@@ -310,6 +323,9 @@ function M.check_disk(buf)
     return
   end
   st.disk = now
+  if holds_text(buf, path) and M.save(buf, path, true) then
+    return
+  end
   local name = vim.fn.fnamemodify(path, ":~:.")
   if vim.bo[buf].modified then
     ui.notify(name .. " changed on disk, and you have unsaved edits (:e! loads it, :w! keeps yours)", "WARN")
@@ -342,18 +358,26 @@ local function format(buf)
   end
 end
 
-function M.write(buf, path)
-  path = vim.fn.fnamemodify(path, ":p")
-  format(buf)
+---@return boolean ok
+function M.save(buf, path, force)
   local own = path == file_of(buf)
-  local res, err = M.sync(buf, "save", { path = path, force = vim.v.cmdbang == 1, rename = own })
+  local res, err = M.sync(buf, "save", { path = path, force = force, rename = own })
   if not res then
     ui.notify("Could not save the notebook: " .. tostring(err), "ERROR")
-    return
+    return false
   end
   if own then
     vim.bo[buf].modified = false
     M.bufs[buf].disk, M.bufs[buf].path = stamp(path), path
+  end
+  return true
+end
+
+function M.write(buf, path)
+  path = vim.fn.fnamemodify(path, ":p")
+  format(buf)
+  if not M.save(buf, path, vim.v.cmdbang == 1) then
+    return
   end
   view.sync(buf)
   fire("BufWritePost", buf) -- for linters, gitsigns, …: a BufWriteCmd skips it
@@ -406,6 +430,15 @@ function M.attach(buf)
     on("ModeChanged", function()
       view.mode_changed(api.nvim_get_current_win(), vim.v.event.new_mode:find("^[iR]") ~= nil)
     end)
+    on("BufFilePost", function()
+      if not api.nvim_buf_get_name(buf):find("%.ipynb$") then
+        recovery.let_go(buf)
+        M.detach(buf)
+        vim.schedule(function()
+          M.open_script(buf)
+        end)
+      end
+    end)
     on({ "BufDelete", "BufWipeout" }, function()
       M.detach(buf)
     end)
@@ -415,6 +448,25 @@ function M.attach(buf)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     view.attach(win)
   end
+end
+
+--- `:saveas a.py` made the buffer a script. Open it as one, without a notebook's keys,
+--- options and language server tricks.
+function M.open_script(buf)
+  local path = api.nvim_buf_is_valid(buf) and api.nvim_buf_get_name(buf) or ""
+  if not vim.uv.fs_stat(path) or vim.bo[buf].modified then
+    return
+  end
+  local windows = vim.fn.win_findbuf(buf)
+  api.nvim_buf_set_name(buf, path .. "#")
+  local script = vim.fn.bufadd(path)
+  vim.bo[script].buflisted = true
+  for _, win in ipairs(windows) do
+    local cursor = api.nvim_win_get_cursor(win)
+    api.nvim_win_set_buf(win, script)
+    api.nvim_win_set_cursor(win, cursor)
+  end
+  api.nvim_buf_delete(buf, { force = true })
 end
 
 --- The buffer is no notebook any more.

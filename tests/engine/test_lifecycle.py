@@ -214,7 +214,7 @@ def test_a_crash_is_explained():
         nb.finish(0)
         assert "segmentation fault" in nb.output(0), nb.output(0)
         nb.finish(1)
-        assert "exited with code 3" in nb.output(1), nb.output(1)
+        assert nb.output(1) == "DeadKernelError: The kernel exited with code 3", nb.output(1)
 
 
 def test_pending_questions_fail_when_the_kernel_dies():
@@ -308,6 +308,7 @@ def test_a_deleted_cell_does_not_run():
         nb.call("sync", lines=lines, markers=[{"line": 0, "id": "cell0"}, {"line": 2, "id": "cell2"}])
         nb.wait_state(2, "done")
         assert not (nb.dir / "ran").exists()
+        assert nb.state(1) == "idle", "it isn't left waiting, in case undo brings it back"
 
 
 def test_a_port_taken_by_another_program():

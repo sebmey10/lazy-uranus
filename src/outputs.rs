@@ -44,6 +44,7 @@ fn append(text: &mut String, new: &str) {
     if text.len() > MAX_STREAM {
         let note = "lazy-uraynus dropped the middle of this very long output";
         drop_middle(text, KEEP_START, KEEP_END, note);
+        text.shrink_to_fit(); // one message can be hundreds of MB
     }
 }
 
@@ -63,6 +64,13 @@ fn boundary(text: &str, mut at: usize) -> usize {
 
 /// The output for a `stream`, `display_data`, `execute_result` or `error` message.
 pub fn from_message(msg_type: &str, content: &Value) -> Value {
+    if !content.is_object() {
+        // JSON nested deeper than serde_json reads: the notebook must stay a valid one
+        return json!({
+            "output_type": "stream", "name": "stderr",
+            "text": "[an output that lazy-uraynus can't read]\n",
+        });
+    }
     let mut output = content.clone();
     if let Some(fields) = output.as_object_mut() {
         fields.remove("transient");
@@ -105,6 +113,12 @@ mod tests {
             vec![json!({"output_type": "stream", "name": "stdout", "text": ["a\n", "b"]})];
         push(&mut outputs, stream("c"));
         assert_eq!(outputs, [stream("a\nbc")]);
+    }
+
+    #[test]
+    fn an_unreadable_message_is_still_a_valid_output() {
+        let output = from_message("display_data", &Value::Null);
+        assert_eq!(output["output_type"], "stream");
     }
 
     #[test]

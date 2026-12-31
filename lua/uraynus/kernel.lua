@@ -98,7 +98,7 @@ rpc.handlers.cell = function(p)
     cs.rendered = p.rendered
     cs.earlier = nil
   end
-  if p.rendered and p.cell ~= SELECTION then
+  if p.rendered and p.cell ~= SELECTION and api.nvim_buf_is_loaded(buf) then
     vim.bo[buf].modified = true -- new outputs, or none yet, are unsaved changes
   end
   view.touch(buf, cells.by_id(buf, p.cell))
