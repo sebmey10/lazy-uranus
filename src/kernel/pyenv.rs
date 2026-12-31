@@ -227,7 +227,7 @@ pub fn base_prefix(python: &Path) -> Option<&Path> {
 
 /// The same for a system Python, which has more places to look in.
 pub fn base_has_ipykernel(python: &Path) -> bool {
-    let real = std::fs::canonicalize(python).unwrap_or_else(|_| python.to_path_buf());
+    let real = real_path(python);
     let prefixes = [python, &real].map(base_prefix);
     let mut libs: Vec<PathBuf> = prefixes
         .into_iter()
@@ -271,6 +271,18 @@ fn user_libs(python: &Path) -> Vec<PathBuf> {
         return vec![home.join("Library/Python").join(version).join("lib/python")];
     }
     vec![home.join(".local/lib").join(name)]
+}
+
+/// Where a path leads once every link is followed. Windows answers with `\\?\C:\…`, which not
+/// every program understands.
+pub fn real_path(path: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return path.to_path_buf();
+    };
+    match real.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
+        _ => real,
+    }
 }
 
 fn file_name(p: &Path) -> String {
@@ -393,10 +405,10 @@ fn poetry_envs(dir: &Path) -> Vec<PathBuf> {
 fn poetry_hash(dir: &Path) -> String {
     use base64::Engine;
     use sha2::Digest;
-    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let real = real_path(dir);
     let path = real.to_string_lossy();
     let path = if cfg!(windows) {
-        path.trim_start_matches(r"\\?\").to_lowercase()
+        path.to_lowercase()
     } else {
         path.into_owned()
     };

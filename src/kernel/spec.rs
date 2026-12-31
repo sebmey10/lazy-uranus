@@ -122,7 +122,7 @@ fn data_dirs(envs: &[PyEnv]) -> Vec<(PathBuf, &'static str)> {
         dirs.push((user, "user"));
     }
     if let Some(python) = pyenv::on_path() {
-        let real = std::fs::canonicalize(&python).unwrap_or(python);
+        let real = pyenv::real_path(&python);
         if let Some(prefix) = pyenv::base_prefix(&real) {
             dirs.push((prefix.join("share").join("jupyter"), "env"));
         }

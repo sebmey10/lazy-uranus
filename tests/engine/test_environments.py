@@ -78,7 +78,7 @@ def test_the_project_venv_wins_and_is_activated():
     with Engine({"VIRTUAL_ENV": str(other)}) as e:
         (dir / "notebooks").mkdir()
         slow = "import time; print('go', flush=True); time.sleep(60)"
-        nb = Notebook(e, WHO, "import os; print(os.environ['VIRTUAL_ENV'])", slow, dir=dir / "notebooks")
+        nb = Notebook(e, WHO, "import os; print(os.environ['VIRTUAL_ENV'])", slow, "print(os.getpid())", dir=dir / "notebooks")
         assert nb.opened["python"] == str(python_of(env, "python" if WINDOWS else "python3"))
         nb.finish(0, 1)
         prefix, python = nb.output(0).splitlines()
@@ -92,6 +92,9 @@ def test_the_project_venv_wins_and_is_activated():
         nb.wait_output(2, "go")
         nb.call("interrupt")
         nb.wait_state(2, "error", timeout=5)
+        nb.finish(3)
+        e.proc.kill()
+        wait_dead(int(nb.output(3)), timeout=3)
 
 
 def test_a_python_that_is_not_on_path():
@@ -103,7 +106,8 @@ def test_a_python_that_is_not_on_path():
     (apps / "python.exe").write_bytes(b"")
     with Engine({"PATH": f"{apps};{os.environ['SystemRoot']}\\System32", "PROGRAMFILES": str(programs)}) as e:
         nb = Notebook(e, "import sys; print(sys.version_info[:2])", dir=folder())
-        assert nb.opened["python"] == str(programs / "Python399" / "python.exe")
+        python = nb.opened["python"]
+        assert os.path.samefile(python, sys.executable) and not python.startswith("\\\\?"), python
         nb.finish()
         assert nb.output(0) == str(sys.version_info[:2])
 
