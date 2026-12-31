@@ -40,7 +40,7 @@ local clock = 0
 ---@return "kitty"|"sixel"|nil
 function M.protocol()
   local wanted = config.images
-  if wanted == "kitty" or wanted == "sixel" then
+  if wanted == "kitty" or wanted == "sixel" and api.nvim_ui_send then
     return wanted
   end
   return wanted == true and terminal.protocol or nil

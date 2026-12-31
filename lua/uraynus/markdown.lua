@@ -66,6 +66,17 @@ local function read(ctx, text)
   end)
 end
 
+--- A line of markdown as plain text (for the outline).
+function M.plain(text)
+  local out = {}
+  for _, row in ipairs(inline.chunks(read({ links = {}, missing = {} }, text), text)) do
+    for _, chunk in ipairs(row) do
+      out[#out + 1] = chunk[1]
+    end
+  end
+  return table.concat(out)
+end
+
 --- Style a part of the line as inline markdown.
 ---@param from integer byte in line.text, 1-based
 ---@param base? string highlight of all of it

@@ -48,6 +48,7 @@ end
 --- What the next line of a list or quote starts with, "" when the list ends here (an empty
 --- item), nil outside of lists.
 local function continued(text)
+  text = text .. " " -- Vim takes the blanks off an empty item
   local quote, rest = text:match("^([%s>]*>%s?)(.*)$")
   rest = rest or text
   local indent, bullet, gap, item = rest:match("^(%s*)([-*+])(%s+)(.*)$")

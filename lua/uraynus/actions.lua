@@ -253,11 +253,7 @@ function M.headings(buf)
       end
       local hashes, title = text:match("^(#+)%s+(.-)%s*$")
       if not fenced and hashes and #hashes <= 6 and title ~= "" then
-        local plain = {}
-        for _, chunk in ipairs((markdown.render_line(title))) do
-          plain[#plain + 1] = chunk[1]
-        end
-        out[#out + 1] = { row = c.first + i - 1, level = #hashes, text = table.concat(plain) }
+        out[#out + 1] = { row = c.first + i - 1, level = #hashes, text = markdown.plain(title) }
       end
     end
   end

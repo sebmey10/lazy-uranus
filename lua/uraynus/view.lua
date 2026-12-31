@@ -940,7 +940,8 @@ local function places()
     if api.nvim_win_get_config(win).relative == "" then
       local info, top = vim.fn.getwininfo(win)[1], vim.fn.line("w0", win) - 1
       local lines = api.nvim_buf_line_count(info.bufnr)
-      local height = api.nvim_win_text_height(win, { start_row = math.min(top, lines - 1), max_height = info.height })
+      local range = { start_row = math.min(top, lines - 1), max_height = info.height }
+      local height = api.nvim_win_text_height(win, range)
       local above = vim.fn.screenpos(win, top + 1, 1).row -- lower when virtual lines come first
       local place = { info.winrow, info.wincol, info.width, info.height, info.textoff, info.bufnr }
       vim.list_extend(place, { lines, top, above, height.all, height.end_row })
