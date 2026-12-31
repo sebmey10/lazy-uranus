@@ -136,10 +136,12 @@ do -- text above the first cell, a long title, a cursor that moves without an ev
   c.keys("ggO<Esc>")
   check(c.lua("return vim.fn.getline(1)") == "# %%", "a blank line above it goes away")
   c.keys("4GJ")
-  boxes_closed(c, "a title longer than the window")
-  c.keys("A x<Esc>")
-  boxes_closed(c, "after typing in it")
-  c.keys("ugg/b = 2") -- still in the command line
+  if vim.fn.has("nvim-0.13") == 1 then -- before that, hidden text takes its room when lines wrap
+    boxes_closed(c, "a title longer than the window")
+    c.keys("A x<Esc>")
+    boxes_closed(c, "after typing in it")
+  end
+  c.keys("gg/b = 2") -- still in the command line
   local row = c.find("b = 2  ")
   check(row and c.screen()[row]:find("▶") ~= nil, "the box that is found while searching is the selected one")
   c.keys("<Esc>")
