@@ -101,15 +101,20 @@ def test_a_python_that_is_not_on_path():
     """python.org's installer leaves PATH alone, and Windows has a `python` that opens the Store."""
     if not WINDOWS:
         return "only Windows has Pythons that no shell can find"
-    programs, apps = folder("programs"), folder("WindowsApps")
-    link(programs / "Python399", Path(sys.executable).parent)
+    apps = folder("WindowsApps")
     (apps / "python.exe").write_bytes(b"")
-    with Engine({"PATH": f"{apps};{os.environ['SystemRoot']}\\System32", "PROGRAMFILES": str(programs)}) as e:
-        nb = Notebook(e, "import sys; print(sys.version_info[:2])", dir=folder())
-        python = nb.opened["python"]
-        assert os.path.samefile(python, sys.executable) and not python.startswith("\\\\?"), python
-        nb.finish()
-        assert nb.output(0) == str(sys.version_info[:2])
+    installed = Path(os.environ["LOCALAPPDATA"], "Programs", "Python", "Python399")
+    installed.parent.mkdir(parents=True, exist_ok=True)
+    link(installed, Path(sys.executable).parent)
+    try:
+        with Engine({"PATH": f"{apps};{os.environ['SystemRoot']}\\System32"}) as e:
+            nb = Notebook(e, "import sys; print(sys.version_info[:2])", dir=folder())
+            python = nb.opened["python"]
+            assert os.path.samefile(python, sys.executable) and not python.startswith("\\\\?"), python
+            nb.finish()
+            assert nb.output(0) == str(sys.version_info[:2])
+    finally:
+        installed.rmdir()  # only the link
 
 
 def test_a_pick_is_remembered():
