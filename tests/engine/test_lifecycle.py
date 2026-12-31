@@ -79,6 +79,18 @@ def test_interrupt_right_after_run():
             nb.wait_kernel("idle", timeout=2)
 
 
+def test_interrupt_an_await():
+    with Engine() as e:
+        nb = Notebook(e, "import asyncio\nprint('go')\nawait asyncio.sleep(60)", "print('fine')")
+        nb.run()
+        nb.wait_output(0, "go")
+        time.sleep(0.5)
+        nb.call("interrupt")
+        nb.wait_state(0, "error", timeout=3)
+        nb.finish(1)
+        assert nb.output(1) == "fine"
+
+
 def test_double_interrupt():
     with Engine() as e:
         nb = Notebook(e, "import time\nprint('go')\ntime.sleep(60)", "print('fine')")

@@ -13,6 +13,7 @@ use crate::state::{Doc, KState, Shared, State, cell_payload};
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -312,7 +313,9 @@ fn output_text(st: &mut State, p: &Value) -> Result<Value> {
     let mut text = all["text"].as_str().unwrap_or("").to_string();
     if text.len() > MAX {
         std::fs::create_dir_all(&opts.image_dir)?;
-        let file = opts.image_dir.join(format!("output-{}.txt", c.id));
+        // named like the pictures there, so it is cleaned up like them
+        let name = hex::encode(Sha256::digest(text.as_bytes()));
+        let file = opts.image_dir.join(format!("{}.txt", &name[..40]));
         std::fs::write(&file, &text)?;
         let note = format!("the middle is left out; all of it is in {}", file.display());
         drop_middle(&mut text, MAX / 2, MAX / 2, &note);

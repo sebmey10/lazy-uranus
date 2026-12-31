@@ -331,16 +331,15 @@ impl Remote {
             .map_err(|_| anyhow!("the kernel is gone"))
     }
 
-    pub fn interrupt(&self) {
-        self.post("interrupt");
-    }
-
-    fn post(&self, action: &str) {
-        let (server, path) = (
-            self.server.clone(),
-            format!("api/kernels/{}/{action}", self.kernel),
-        );
-        tokio::spawn(async move { server.call("POST", &path, None).await });
+    /// `then` is sent when that is done.
+    pub fn interrupt(&self, then: &Message) {
+        let server = self.server.clone();
+        let path = format!("api/kernels/{}/interrupt", self.kernel);
+        let (outgoing, then) = (self.outgoing.clone(), encode(Channel::Shell, then));
+        tokio::spawn(async move {
+            let _ = server.call("POST", &path, None).await;
+            let _ = outgoing.send(then);
+        });
     }
 
     /// End a kernel we started; leave one we only joined.

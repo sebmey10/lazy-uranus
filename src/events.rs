@@ -200,7 +200,9 @@ fn execute_reply(app: &App, st: &mut State, nb_id: &str, m: &Message) {
     };
     let state = match m.content["status"].as_str() {
         Some("error") => "error",
-        Some("aborted" | "abort") => "aborted",
+        // bash_kernel says "abort" for a cell that was interrupted: that one did run
+        Some("aborted" | "abort") if run.started.is_none() => "aborted",
+        Some("aborted" | "abort") => "error",
         _ => "done",
     };
     run.reply = Some((state, Instant::now()));

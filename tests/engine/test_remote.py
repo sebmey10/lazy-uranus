@@ -129,7 +129,7 @@ def test_a_kernel_on_a_server():
         return MISSING
     with Server() as server, Engine() as e:
         nb = Notebook(
-            e, "import os, time; pid = os.getpid(); print(pid)", "input('?')", "print('go')\ntime.sleep(60)",
+            e, "import os, time; pid = os.getpid(); print(pid)", "input('?')", "import asyncio\nprint('go')\nawait asyncio.sleep(60)",
             "print('x' * 3_000_000)", "from IPython.display import Image; Image(b'\\x89PNG....')",
         )
         found = nb.call("connect", url=server.url)

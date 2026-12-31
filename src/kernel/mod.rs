@@ -157,9 +157,12 @@ impl KernelConn {
     }
 
     pub fn interrupt(&self) -> Result<()> {
+        // ipykernel notices a signal during `await` only when its event loop has something
+        // to do: any question will do
+        let question = Message::new(&self.session, "kernel_info_request", json!({}), None);
         match &self.link {
-            Link::Remote(kernel) => kernel.interrupt(),
-            Link::Local(kernel) if kernel.interrupt() => {}
+            Link::Remote(kernel) => kernel.interrupt(&question),
+            Link::Local(kernel) if kernel.interrupt() => kernel.send(Channel::Shell, &question)?,
             Link::Local(_) => {
                 self.send(Channel::Control, "interrupt_request", json!({}), None)?;
             }

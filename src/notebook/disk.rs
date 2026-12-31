@@ -106,8 +106,9 @@ fn can_be_replaced(old: &Metadata) -> bool {
 fn temp_file(path: &Path, private: bool) -> io::Result<(PathBuf, File)> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.uraynus-{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&tmp); // of an engine that was killed; or a link to elsewhere
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     if private {
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
