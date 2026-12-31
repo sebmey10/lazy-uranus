@@ -100,7 +100,7 @@ local start = vim.uv.hrtime()
 res, err = rpc.request_sync("sync", { nb = id })
 check(res == nil and err ~= nil and (vim.uv.hrtime() - start) / 1e6 < 1500, "a dead engine fails the request at once: " .. tostring(err))
 check(vim.wait(2000, function() return exits == 1 end), "exit handler called once")
-check(#notes == 1 and notes[1]:find("the notebook engine stopped") ~= nil, "one message says so")
+check(#notes == 1 and notes[1]:find("notebook engine stopped") ~= nil, "one message says so")
 check(not rpc.running(), "not running")
 
 -- the next request starts a new one, which gets the buffer as it is
