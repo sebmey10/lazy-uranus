@@ -89,10 +89,18 @@ fn iopub(app: &App, st: &mut State, nb_id: &str, m: &Message) {
         return;
     };
     let msg_id = m.parent_id();
-    if m.msg_type() == "update_display_data" {
-        update_display(doc, m);
-        app.wake.notify_one();
-        return;
+    match m.msg_type() {
+        "update_display_data" => {
+            update_display(doc, m);
+            app.wake.notify_one();
+            return;
+        }
+        t @ ("comm_open" | "comm_msg" | "comm_close") => {
+            doc.dirty.extend(doc.widgets.on_comm(t, &m.content));
+            app.wake.notify_one();
+            return;
+        }
+        _ => {}
     }
     // Everything else belongs to an execution. (Others: completion, a second client.)
     let Some(run) = doc.runs.get_mut(msg_id) else {
@@ -122,18 +130,27 @@ fn iopub(app: &App, st: &mut State, nb_id: &str, m: &Message) {
             app.wake.notify_one();
         }
         t @ ("stream" | "display_data" | "execute_result" | "error") => {
+            let output = outputs::from_message(t, &m.content);
+            app.wake.notify_one();
+            if let Some(cells) = doc.widgets.capture(msg_id, &output) {
+                doc.dirty.extend(cells);
+                return;
+            }
             clear_if_asked(doc, msg_id);
-            add_output(doc, &cell, outputs::from_message(t, &m.content));
+            doc.widgets.displayed(&output, &cell);
+            add_output(doc, &cell, output);
             if let Some(id) = m.content["transient"]["display_id"].as_str()
                 && let Some(c) = doc.nb.cell(&cell)
             {
                 let place = (cell, c.outputs.len() - 1);
                 doc.displays.entry(id.to_string()).or_default().push(place);
             }
-            app.wake.notify_one();
         }
         "clear_output" => {
-            if m.content["wait"] == true {
+            if let Some(cells) = doc.widgets.clear_captured(msg_id) {
+                doc.dirty.extend(cells);
+                app.wake.notify_one();
+            } else if m.content["wait"] == true {
                 run.clear_next = true;
             } else {
                 doc.clear_outputs(&cell);

@@ -15,6 +15,7 @@ mod render;
 mod run;
 mod start;
 mod state;
+mod widgets;
 
 use anyhow::{Result, anyhow};
 use handlers::{Request, ask_kernel, handle_request};

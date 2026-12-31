@@ -4,6 +4,7 @@ use crate::kernel::spec::KernelSpec;
 use crate::kernel::{KernelConn, KernelEvent, env};
 use crate::notebook::{self, Notebook};
 use crate::render;
+use crate::widgets::Widgets;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -180,6 +181,7 @@ pub struct Doc {
     pub runs: HashMap<String, Run>,
     /// display_id → where it is shown: cell and index of the output
     pub displays: HashMap<String, Vec<(String, usize)>>,
+    pub widgets: Widgets,
     /// cells with output the editor hasn't seen
     pub dirty: HashSet<String>,
 }
@@ -203,6 +205,7 @@ impl Doc {
             current: None,
             runs: HashMap::new(),
             displays: HashMap::new(),
+            widgets: Widgets::default(),
             dirty: HashSet::new(),
         }
     }
@@ -270,7 +273,7 @@ pub fn cell_payload(doc: &Doc, nb_id: &str, cell_id: &str, opts: &render::Opts) 
         return Value::Null;
     };
     // an output that can't be drawn must not take the engine and its kernels down
-    let draw = || render::render(&c.outputs, opts);
+    let draw = || render::render(&doc.widgets.as_text(&c.outputs), opts);
     let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw));
     json!({
         "nb": nb_id, "cell": cell_id, "state": doc.cell_state(cell_id),

@@ -260,8 +260,9 @@ fn output_text(st: &mut State, p: &Value) -> Result<Value> {
     let opts = st.render.clone();
     let doc = st.doc(p_str(p, "nb")?)?;
     let c = doc.nb.cell(p_str(p, "cell")?).context("no such cell")?;
-    let r = render::render(&c.outputs, &opts);
-    let mut text = render::plain_text(&c.outputs);
+    let outputs = doc.widgets.as_text(&c.outputs);
+    let r = render::render(&outputs, &opts);
+    let mut text = render::plain_text(&outputs);
     if text.len() > MAX {
         std::fs::create_dir_all(&opts.image_dir)?;
         let file = opts.image_dir.join(format!("output-{}.txt", c.id));
