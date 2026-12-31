@@ -112,20 +112,26 @@ labels = complete('df.groupby("')
 check(#labels == 0, "no magics inside strings")
 
 -- hover
-local function hover(text, server)
-  local result = request(server or "uraynus", "textDocument/hover", type_line(text))
-  return result and result.contents.value or ""
+---@param expect? string ask again until the answer has this: the kernel may take too long at first
+local function hover(text, expect, server)
+  local answer
+  vim.wait(expect and 10000 or 0, function()
+    local result = request(server or "uraynus", "textDocument/hover", type_line(text))
+    answer = result and result.contents.value or ""
+    return expect and answer:find(expect, 1, true) ~= nil
+  end, 50)
+  return answer
 end
-local text = hover("d|f")
+local text = hover("d|f", "DataFrame")
 check(text:find("**DataFrame** rows 2", 1, true) and text:find("price", 1, true), "hover on a DataFrame: " .. text:gsub("\n.*", ""))
-text = hover("arr|ay")
+text = hover("arr|ay", "float32")
 check(text:find("**ndarray** 3 × 4 · float32", 1, true) ~= nil, "hover on an array: " .. text:gsub("\n.*", ""))
 text = hover("np.zeros((3, 4))|")
 check(text == "", "nothing where there is no name")
 api.nvim_win_set_cursor(0, { 2, 0 })
-text = hover("d['alpha']; hidden_n|ame")
+text = hover("d['alpha']; hidden_n|ame", "length")
 check(text:find("**list** length 3", 1, true) ~= nil, "hover on a list: " .. text:gsub("\n.*", ""))
-text = hover("pd.read_c|sv")
+text = hover("pd.read_c|sv", "```python")
 check(text:find("Signature", 1, true) == nil and text:find("```python\npd.read_csv(", 1, true) ~= nil, "hover on a function shows its signature")
 
 -- a busy kernel is not asked
@@ -175,7 +181,7 @@ else
   local seen = both("df.", "groupby")
   check(vim.list_contains(seen.basedpyright, "groupby"), "basedpyright lists DataFrame methods")
   check(#seen.uraynus > 0 and vim.list_contains(seen.uraynus, "price") and not vim.list_contains(seen.uraynus, "groupby"), "the kernel only adds the rest: " .. table.concat(seen.uraynus, ","))
-  text = hover("d|f", "basedpyright")
+  text = hover("d|f", "rows 2", "basedpyright")
   check(text:find("^%*%*DataFrame%*%* rows 2") and text:find("(variable) df", 1, true) ~= nil, "one hover with the value and the type")
   local own = vim.lsp.get_clients({ name = "uraynus" })[1]
   check(not own:supports_method("textDocument/hover"), "and not a second one")
