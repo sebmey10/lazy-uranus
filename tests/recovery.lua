@@ -38,6 +38,7 @@ local function open(path, recover, buf)
   if not buf then
     vim.cmd.enew()
     buf = api.nvim_get_current_buf()
+    api.nvim_buf_set_name(buf, path)
   end
   api.nvim_buf_set_lines(buf, 0, -1, false, res.lines)
   vim.bo[buf].modified = recover or false

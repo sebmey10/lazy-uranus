@@ -620,8 +620,16 @@ async fn handle_request(
             } else {
                 std::env::current_dir()?.join(path)
             };
-            let nb_id = path.to_string_lossy().into_owned();
             let mut st = shared.lock().await;
+            // a notebook keeps the id it was opened with, also after :saveas
+            let open_as = st.docs.iter().find(|(_, d)| d.nb.path == path);
+            let nb_id = open_as.map(|(id, _)| id.clone()).unwrap_or_else(|| {
+                let mut id = path.to_string_lossy().into_owned();
+                while st.docs.contains_key(&id) {
+                    id.push('+');
+                }
+                id
+            });
             let mut found = None;
             if !st.docs.contains_key(&nb_id) || p["reload"].as_bool().unwrap_or(false) {
                 let mut nb = if path.exists() && std::fs::metadata(&path)?.len() > 0 {

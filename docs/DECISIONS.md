@@ -96,3 +96,19 @@ date, decision, why, what it rules out.
     (`require("uraynus")`), command (`:Uraynus`), engine binary (`uraynus`), highlight
     groups (`Uraynus*`) and help file all follow. The managed Python env moves to
     `<data dir>/lazy-uraynus`, so it is rebuilt once on first use.
+28. **A save changes only what was edited** (2026-12-31). The engine keeps each cell as it
+    stood in the file and the file's own JSON layout (indent, key order, escapes, line
+    endings), so opening and saving gives the same bytes, also for Colab and hand-made
+    files. No ids are added below nbformat 4.5. serde_json's `preserve_order` and
+    `arbitrary_precision` make that possible.
+29. **Backslash as the marker escape**: `# %%` inside a cell shows as `# \%%`. It stays a
+    comment for Python and LSP, needs no state, and nests. A marker needs a blank, `[` or
+    the end of the line after `%%`, so commenting out `%%time` doesn't split a cell.
+30. **Removed cells are kept for the session** (up to 64 MB) and come back by id or by
+    identical text. A pasted *copy* has no outputs: it hasn't run.
+31. **Writes are a renamed temporary file, except where that would do harm** (hard links,
+    another owner, read-only folder): then in place, put back on failure. Missing folders
+    are created, as LazyVim does for every other file.
+32. **Recovery copies instead of swap files**: a swap file holds the text but no outputs,
+    and a signal closes Neovim before the plugin can hand over the last text, so it is
+    sent while typing. The lock is an OS file lock: it can't outlive a crash.

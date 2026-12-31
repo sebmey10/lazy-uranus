@@ -148,12 +148,16 @@ local function show_diff(buf, found, done)
   })
 end
 
+local function name_of(buf)
+  return vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":t")
+end
+
 local function ask(buf, nb, found, restore)
   if not api.nvim_buf_is_valid(buf) then
     return
   end
   local prompt = ("Unsaved changes to %s from %s were found%s"):format(
-    vim.fn.fnamemodify(nb, ":t"),
+    name_of(buf),
     os.date("%d %b, %H:%M", found.time),
     found.saved_since and " (the file was saved after that)" or ""
   )
@@ -177,7 +181,7 @@ end
 ---@param res table result of `open`
 ---@param restore fun() reads the buffer again with `open { recover = true }`, as modified
 function M.opened(buf, res, restore)
-  local name = vim.fn.fnamemodify(res.nb, ":t")
+  local name = name_of(buf)
   if res.notice then
     notify(name .. ": " .. res.notice, vim.log.levels.INFO)
   end

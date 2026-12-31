@@ -77,7 +77,8 @@ Agents forget everything between sessions; the repository must not. Every sessio
 
 - `src/main.rs` — engine entry: JSON-lines RPC with Neovim, notebook/kernel state, iopub handling.
 - `src/kernel/` — `wire.rs` (Jupyter wire protocol + HMAC), `spec.rs` (kernelspec / venv discovery), `mod.rs` (launch, ZeroMQ channels, interrupt, shutdown).
-- `src/notebook.rs` — lossless `.ipynb` load/save and the percent-format buffer conversion.
+- `src/notebook.rs` — lossless `.ipynb` model and the percent-format buffer conversion; `notebook/json.rs` (the file's own JSON layout), `disk.rs` (safe writes), `legacy.rs` (nbformat 2/3).
+- `src/recovery.rs`, `lua/uraynus/recovery.lua` — crash recovery, files that can't be opened as notebooks.
 - `src/render.rs` — outputs → styled virtual lines (ANSI, `\r`, images as half-blocks, markdown, plotly/vega/HTML pages).
 - `lua/uraynus/` — Neovim side: `notebook.lua` (buffer, cells, rendering, actions, disk reload), `markdown.lua` (rendered markdown cells), `toolbar.lua` (winbar buttons, mouse, lualine), `lsp.lua` (IPython diagnostics filter, format on save), `rpc.lua`, `install.lua`, `keys.lua`, `ui.lua` (highlights, image support), `health.lua`, `config.lua`.
 - `plugin/uraynus.lua` — autocmds (`BufReadCmd`/`BufWriteCmd *.ipynb`) and `:Uraynus`.
@@ -92,6 +93,7 @@ cargo build --release
 nvim --headless -u NONE -c "luafile tests/e2e.lua"
 nvim --headless -u NONE -c "luafile tests/kernel_ops.lua"
 nvim --headless -u NONE -c "luafile tests/features.lua"
+nvim --headless -u NONE -c "luafile tests/recovery.lua"
 nvim --headless -u NONE -c "luafile tests/auto_env.lua"   # needs uv + network
 ```
 
