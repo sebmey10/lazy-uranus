@@ -109,6 +109,20 @@ local format_methods = {
   ["textDocument/onTypeFormatting"] = true,
 }
 
+--- Hover: the variable's value in the kernel, above what the server says about it.
+local function with_live_value(buf, params, callback)
+  return function(err, result)
+    local static = result and vim.lsp.util.convert_input_to_markdown_lines(result.contents) or {}
+    require("uraynus.complete").hover(buf, params.position, #static > 0, function(live)
+      if live then
+        local text = #static > 0 and live .. "\n---\n" .. table.concat(static, "\n") or live
+        result = { contents = { kind = "markdown", value = text }, range = result and result.range }
+      end
+      callback(err, result)
+    end)
+  end
+end
+
 local last_notebook ---@type integer? resolve requests don't say which buffer they are for
 
 --- Stand between Neovim and a Python server, for notebook buffers only.
@@ -144,6 +158,11 @@ local function wrap(client)
       return true, -1
     end
     last_notebook = buf or last_notebook
+    if buf and method == "textDocument/completion" then
+      callback = require("uraynus.complete").listen(buf, params, callback)
+    elseif buf and method == "textDocument/hover" and client.name ~= "ruff" then
+      callback = with_live_value(buf, params, callback)
+    end
     local target = buf or (method:find("/resolve$") and last_notebook)
     if target and restored_methods[method] then
       local original = callback
@@ -190,6 +209,22 @@ end
 
 local wrapped = {} ---@type table<integer, boolean> client ids
 
+--- One hover answer per name: our own server only gives it when no Python server does
+--- (some interfaces, like noice.nvim, can't show two).
+local function choose_hover(buf, leaving)
+  local other, own = false, nil
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+    if client.name == "uraynus" then
+      own = client
+    elseif client.id ~= leaving and wrapped[client.id] and client.name ~= "ruff" then
+      other = other or client:supports_method("textDocument/hover")
+    end
+  end
+  if own then
+    own.server_capabilities.hoverProvider = not other
+  end
+end
+
 local function on_attach(buf, client)
   local st = require("uraynus.notebook").bufs[buf]
   if not st or not client then
@@ -207,6 +242,7 @@ local function on_attach(buf, client)
     end
     M.use_python(buf, (st.kernel or {}).python)
   end
+  choose_hover(buf)
 end
 
 -- ─────────────────────────── diagnostics ───────────────────────────
@@ -474,6 +510,14 @@ function M.setup()
       on_attach(ev.buf, vim.lsp.get_client_by_id(ev.data.client_id))
     end,
   })
+  api.nvim_create_autocmd("LspDetach", {
+    group = group,
+    callback = function(ev)
+      if vim.b[ev.buf].uraynus then
+        choose_hover(ev.buf, ev.data.client_id)
+      end
+    end,
+  })
   local busy = false
   api.nvim_create_autocmd("DiagnosticChanged", {
     group = group,
@@ -490,6 +534,7 @@ function M.setup()
     callback = function(ev)
       if vim.b[ev.buf].uraynus and vim.bo[ev.buf].filetype == "python" then
         vim.bo[ev.buf].formatexpr = "v:lua.require'uraynus.lsp'.formatexpr()"
+        require("uraynus.complete").attach(ev.buf)
       end
     end,
   })
