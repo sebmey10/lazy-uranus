@@ -148,6 +148,16 @@ if vim.api.nvim_ui_send then
   paint = painted(c.sent())
   check(vim.deep_equal(paint, { top + 2, top + 3 }), "all of the row when that is closed")
 
+  -- other colours for a window that isn't the current one: Neovim writes its blanks again
+  c.lua([[
+    vim.api.nvim_set_hl(0, "NormalNC", { fg = "#111111", bg = "#eeeeee" })
+    _G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true,
+      { relative = "editor", row = 0, col = 60, width = 5, height = 1, style = "minimal" })
+  ]])
+  check(#painted(c.sent()) == 10, "painted again when the window gets other colours")
+  c.lua("vim.api.nvim_win_close(_G.float, true)")
+  check(#painted(c.sent()) == 10, "and its own ones back")
+
   c.keys(":tabnew<CR>")
   paint, wiped = painted(c.sent())
   check(#paint == 0 and #wiped == 10, "nothing is left on another tab")

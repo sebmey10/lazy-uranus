@@ -155,6 +155,17 @@ do
   c.stop()
 end
 
+-- ───────────── another plugin's input box, one row high ─────────────
+do
+  local c = child.new()
+  c.open({ { "a = 1" } })
+  c.lua([[vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true,
+    { relative = "editor", row = 5, col = 5, width = 20, height = 1, style = "minimal" })]])
+  c.keys("<C-w>c:1split<CR>")
+  check(c.errors() == "", "no room for a toolbar is no error " .. c.errors())
+  c.stop()
+end
+
 -- ───────────── running a cell again doesn't make the rest jump ─────────────
 do
   local c = child.new()

@@ -89,13 +89,13 @@ function M.forget(picture)
   end
 end
 
---- The picture and its row that Neovim shows at a place (0-based), if any.
+--- The picture and its row that Neovim shows at a place (0-based), if any, and the colours.
 local function at(row, col)
   local cell = api.nvim__inspect_cell(1, row, col)
   local special = cell[2] and cell[2].special
   if special and special > MARK and special < MARK + 0x100000 then
     local slot, n = math.floor((special - MARK) / 256), special % 256
-    return slots[slot], n, cell[2].background
+    return slots[slot], n, cell[2].background, cell[2].foreground
   end
 end
 
@@ -191,11 +191,12 @@ function paint(later)
       local right = info.wincol - 1 + info.width
       local rows = {}
       for row = info.winrow - 1, info.winrow + info.height - 1 do
-        local picture, n, background = at(row, col)
+        local picture, n, background, foreground = at(row, col)
         if picture and picture.strips then
           rects = rects or covers()
           local spans = uncovered(row, col, math.min(col + picture.cols, right), rects)
-          local what, data = { picture.id, n }, {}
+          -- Neovim writes the blanks again when their colours change (another window is entered)
+          local what, data = { picture.id, n, tostring(background), tostring(foreground) }, {}
           for _, span in ipairs(spans) do
             local from, to = span[1] - col, span[2] - col
             local sixels = strip(picture, n, from, to)
