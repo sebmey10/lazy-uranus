@@ -15,6 +15,11 @@ use std::time::Duration;
 /// How long a kernel gets to exit by itself (`atexit` handlers, a logger's last upload).
 const GRACE: Duration = Duration::from_secs(2);
 
+/// ipykernel loads debugpy, which has `breakpoint()` do nothing while no debugger is attached.
+/// Python's own stops, and asks what to do with `input()`.
+const BREAKPOINT_STOPS: &str =
+    "(lambda sys: setattr(sys, 'breakpointhook', sys.__breakpointhook__))(__import__('sys'))";
+
 type Gone = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -123,6 +128,9 @@ impl Start {
             Some(target) => KernelConn::connect(target, self.restart, events).await?,
             None => KernelConn::launch(&spec, &dir, events).await?,
         };
+        if remote.is_none() && spec.is_python() {
+            let _ = conn.evaluate(BREAKPOINT_STOPS);
+        }
         env::gpu().await; // asked for when the engine started: known by now
         self.with(|doc, _| {
             let recorded = remote.as_ref().map(|t| t.display_name.as_str());

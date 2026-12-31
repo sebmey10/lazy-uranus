@@ -144,6 +144,19 @@ def test_interrupt_during_input():
         assert nb.output(2) == "hi you"
 
 
+def test_breakpoint_asks():
+    with Engine() as e:
+        nb = Notebook(e, "a = 41\nbreakpoint()\nprint('on')", "print(sorted(n for n in globals() if 'sys' in n))")
+        nb.run(0)
+        for n, command in enumerate(("p a + 1", "c")):
+            e.wait(lambda: len(nb.events("input_request")) > n)
+            nb.call("input_reply", value=command)
+        nb.wait_state(0, "done")
+        assert "\n42\n" in nb.output(0) and nb.output(0).endswith("on"), nb.output(0)
+        nb.finish(1)
+        assert nb.output(1) == "[]"
+
+
 def test_interrupt_during_startup():
     with Engine() as e:
         nb = Notebook(e, "print('hi')")
