@@ -360,32 +360,77 @@ function M.install(progress, cb)
   end))
 end
 
---- Install with notifications.
----@param cb? fun(ok: boolean) ok when there is an engine to run
-function M.build(cb)
-  local function notify(text, level)
+local unread = {} ---@type table<integer, boolean> notebook buffers waiting for the engine
+
+--- Tell how the install goes: in the notebooks that wait for it, else as a notification.
+local function report(text, level)
+  local shown = false
+  for buf in pairs(unread) do
+    if vim.api.nvim_buf_is_valid(buf) then
+      local lines = { "" }
+      for line in vim.gsplit(text, "\n") do
+        table.insert(lines, "  " .. line)
+      end
+      vim.bo[buf].modifiable = true
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
+      shown = true
+    end
+  end
+  if not shown then
     vim.notify(text, level or vim.log.levels.INFO, { title = "lazy-uraynus", id = "uraynus.install" })
   end
-  local shown
+end
+
+--- Read the notebooks that waited for the engine.
+local function read_waiting()
+  local bufs = unread
+  unread = {}
+  for buf in pairs(bufs) do
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.bo[buf].buftype, vim.bo[buf].modifiable = "", true
+      vim.api.nvim_buf_call(buf, function()
+        vim.cmd("silent edit!")
+      end)
+    end
+  end
+end
+
+--- Get the engine and say how it goes (`:Uraynus build`).
+function M.build()
+  local percent
   M.install(function(text, done)
-    -- a percentage only where the notification can be updated in place
-    local percent = done and math.floor(done * 20) * 5
-    if not done or (percent ~= shown and package.loaded["snacks.notifier"]) then
-      shown = percent
-      notify(text .. (done and (" %d%%"):format(percent) or "…"))
+    -- a notification can only be updated in place by snacks.nvim: elsewhere, no percentages
+    local now = done and math.floor(done * 20) * 5
+    if not done then
+      report(text .. "…")
+    elseif now ~= percent and (next(unread) or package.loaded["snacks.notifier"]) then
+      percent = now
+      report(("%s %d%%"):format(text, now))
     end
   end, function(ok, message)
-    if ok then
-      notify("Notebook engine ready")
-    elseif M.bin() then
-      notify(message .. "\nUntil then the engine from before the update is used.", vim.log.levels.WARN)
-    else
-      notify(message, vim.log.levels.ERROR)
+    if not ok and M.bin() then
+      vim.notify(message .. "\nUntil then the engine from before the update is used.", vim.log.levels.WARN, { title = "lazy-uraynus" })
+    elseif not ok then
+      report(message, vim.log.levels.ERROR)
+      return
+    elseif not next(unread) then
+      report("Notebook engine ready")
     end
-    if cb then
-      cb(ok or M.bin() ~= nil)
-    end
+    read_waiting()
   end)
+end
+
+--- Open a notebook as soon as there is an engine to read it with. Until then its buffer
+--- shows what happens, and can't be written: that would replace the notebook.
+function M.read_when_ready(buf)
+  unread[buf] = true
+  vim.bo[buf].buftype = "nowrite"
+  if require("uraynus.config").auto_install then
+    M.build()
+  else
+    report("The notebook engine is not installed.\nRun :Uraynus build to get it.")
+  end
 end
 
 --- Install ipykernel into the project's venv (or the python on PATH), in a terminal.

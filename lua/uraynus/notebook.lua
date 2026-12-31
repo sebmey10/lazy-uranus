@@ -979,7 +979,7 @@ end
 function M.read(buf, path)
   path = vim.fn.fnamemodify(path, ":p")
   if not rpc.start() then
-    M.engine_missing(buf, path)
+    require("uraynus.install").read_when_ready(buf)
     return
   end
   -- Reproduce the normal read sequence (BufReadPre … BufReadPost) that a BufReadCmd
@@ -1023,20 +1023,6 @@ function M.read(buf, path)
   end
   stamp(buf, path)
   M.render(buf)
-end
-
-function M.engine_missing(buf, path)
-  local msg = "lazy-uraynus: the notebook engine is not installed."
-  if not config.auto_install then
-    vim.notify(msg .. " Run :Lazy build lazy-uraynus", vim.log.levels.ERROR)
-    return
-  end
-  vim.notify(msg .. " Installing it now…", vim.log.levels.WARN)
-  require("uraynus.install").build(function(ok)
-    if ok and api.nvim_buf_is_valid(buf) then
-      M.read(buf, path)
-    end
-  end)
 end
 
 function M.write(buf, path)
