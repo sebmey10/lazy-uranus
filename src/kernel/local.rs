@@ -132,7 +132,19 @@ fn remove_old_files(dir: &Path) {
 
 impl Drop for ConnectionFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let removed = std::fs::remove_file(&self.0);
+        if cfg!(windows) && removed.is_err() {
+            // open at this moment: in a kernel that is just being ended, or a virus scanner
+            let path = self.0.clone();
+            std::thread::spawn(move || {
+                for _ in 0..50 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if std::fs::remove_file(&path).is_ok() {
+                        return;
+                    }
+                }
+            });
+        }
     }
 }
 

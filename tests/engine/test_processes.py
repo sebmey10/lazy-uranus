@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from harness import ENGINE, ROOT, SLEEPER, WINDOWS, Engine, Notebook, alive, own_folder, wait_dead
+from test_environments import venv
 
 # a kernel with a child that ignores polite requests, like a stuck server
 STUBBORN = """
@@ -99,28 +100,35 @@ def test_guards_go_with_their_kernels():
 
 def test_connection_files_are_private_and_temporary():
     runtime = tempfile.mkdtemp(prefix="uraynus-test-")
-    folder = own_folder(runtime)
+    # on macOS and Windows this is one folder for all: a kernel of our own tells its files apart
+    folder, project = own_folder(runtime), Path(tempfile.mkdtemp(prefix="uraynus-test-")).resolve()
+    venv(project / ".venv")
+
+    def mode(file):
+        try:
+            mode = file.stat().st_mode & 0o777
+            return mode if project.name in file.read_text() else None
+        except OSError:
+            return None  # gone already
+
     with Engine({"XDG_RUNTIME_DIR": runtime}) as e:
-        nb = Notebook(e, "print('up')")
+        nb = Notebook(e, "print('up')", dir=project)
         nb.finish()  # makes the folder
         left = folder / "kernel-left-by-a-crash.json"
         left.write_text("{}")
         os.utime(left, (1, 1))
         nb.call("restart")
         nb.run()
-        seen = {}
+        modes = {}
         while nb.state(0) != "done":
-            for f in set(folder.glob("kernel-*.json")) - {left}:
-                try:
-                    seen[f] = f.stat().st_mode & 0o777
-                except OSError:
-                    pass  # gone already
+            for f in set(folder.glob("kernel-*.json")) - set(modes):
+                if seen := mode(f):
+                    modes[f] = seen
             time.sleep(0.005)
         assert not left.exists()
         # on Windows a user's folders are closed to others
-        assert set(seen.values()) == {0o666 if WINDOWS else 0o600}, seen
-        # (on macOS and Windows, kernels of other tests may be starting too)
-        e.wait(lambda: not any(f.exists() for f in seen), 10)
+        assert list(modes.values()) == [0o666 if WINDOWS else 0o600], modes
+        e.wait(lambda: not any(f.exists() for f in modes), 10)
 
 
 def test_neovim_killed():

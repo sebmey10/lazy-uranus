@@ -102,9 +102,10 @@ function M.new(size)
     c.settle()
   end
 
-  --- Process id of the child's engine.
+  --- Process id of the child's engine, if one is running.
   function c.engine()
-    return c.lua("package.path = ... .. package.path return require('engine').pid()", M.root .. "/tests/lib/?.lua;")
+    local pid = c.lua("package.path = ... .. package.path return require('engine').pid()", M.root .. "/tests/lib/?.lua;")
+    return pid ~= vim.NIL and pid or nil
   end
 
   --- What went wrong in the child so far ("" when nothing did).
