@@ -36,7 +36,8 @@ local function handle(msg)
   end
 end
 
-local function handle_inbox()
+---@param answer? integer stop after the answer to this request
+local function handle_inbox(answer)
   while first <= last do
     local msg = inbox[first]
     inbox[first] = nil
@@ -45,6 +46,9 @@ local function handle_inbox()
     if not ok then
       notify(tostring(err), vim.log.levels.ERROR)
     end
+    if answer and msg.id == answer then
+      return
+    end
   end
 end
 
@@ -52,7 +56,9 @@ local function deliver(msg)
   last = last + 1
   inbox[last] = msg
   if first == last then
-    vim.schedule(handle_inbox)
+    vim.schedule(function()
+      handle_inbox()
+    end)
   end
 end
 
@@ -227,7 +233,9 @@ function M.request_sync(method, params, timeout)
     callbacks[id] = nil
     return nil, "the notebook engine does not answer"
   end
-  handle_inbox() -- what came before the answer first, then the answer
+  -- what came before the answer first, then the answer. What came after it is about what the
+  -- caller makes of the answer: the output of a notebook that is about to be shown
+  handle_inbox(id)
   return result, err
 end
 

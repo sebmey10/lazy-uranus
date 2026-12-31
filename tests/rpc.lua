@@ -34,6 +34,20 @@ end)
 local res = rpc.request_sync("hello", {})
 check(res.version ~= nil and vim.deep_equal(order, { "first" }), "blocking request: " .. table.concat(order, " "))
 
+-- what comes right after the answer waits until the caller is done with the answer: it may be
+-- about the notebook that is just being opened
+local late, vim_wait = false, vim.wait
+vim.wait = function(...)
+  vim.wait = vim_wait
+  rpc.request("hello", {}, function()
+    late = true
+  end)
+  vim.uv.sleep(100)
+  return vim_wait(...)
+end
+rpc.request_sync("hello", {})
+check(not late and vim.wait(1000, function() return late end), "what comes after the answer is handled later")
+
 -- a message much bigger than a pipe's buffer
 local lines = { "# %%" }
 for i = 1, 60000 do
