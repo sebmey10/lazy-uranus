@@ -94,7 +94,7 @@ local function styled(line, ctx, from, base)
     end
     return
   end
-  local anything = false
+  local anything = text:lower():find("<br") ~= nil
   for _, seg in ipairs(parsed.segments) do
     local s, e = off + seg.from, off + seg.to + 1
     if seg.picture and alone and inline.is_file_name(parsed.pictures[1].alt) then
@@ -437,6 +437,10 @@ local BULLETS = { "•", "◦", "▪" }
 --- A line of a paragraph, list or quote.
 local function text_line(line, ctx)
   local text, from = line.text, 1
+  local blank = text:match("()%s+$") -- two blanks are a line break; 'list' would show them
+  if blank then
+    conceal(line, line.s + blank - 1, line.s + #text)
+  end
   local base
   while true do -- quotes in quotes
     local sign = text:match("^%s*>%s?", from)
