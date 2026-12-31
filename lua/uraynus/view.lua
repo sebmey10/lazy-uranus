@@ -547,6 +547,23 @@ function View:reveal()
   end
 end
 
+--- Update the cells first..last that changed since they were drawn.
+---@param deadline? integer stop when it's later than this
+---@return boolean finished
+function View:catch_up(layout, first, last, deadline)
+  for i = first, last do
+    local c = layout[i]
+    if self.drawn[c] ~= c.rev then
+      if deadline and vim.uv.hrtime() > deadline then
+        return false
+      end
+      self:update(c)
+      self:redraw_cell(c)
+    end
+  end
+  return true
+end
+
 --- Bring the window up to date with the buffer, the outputs and the cursor.
 function View:sync()
   local st = state(self.buf)
@@ -564,15 +581,20 @@ function View:sync()
       end
     end
   end
-  for _, c in ipairs(st.layout) do
-    if self.drawn[c] ~= c.rev then
-      self:update(c)
-      self:redraw_cell(c)
-      self.grown = self.grown or c == self.cell
-    end
+  local grown = self.cell and self.drawn[self.cell] ~= self.cell.rev
+  -- the cells on screen now; the others too unless there are very many (a big notebook that
+  -- was just opened or got another width): then they follow bit by bit
+  local _, first = cells.drawn_at(st, vim.fn.line("w0", self.win) - 1)
+  local _, bottom = cells.drawn_at(st, vim.fn.line("w$", self.win) - 1)
+  self:catch_up(st.layout, math.max(first, 1), bottom)
+  if not self:catch_up(st.layout, 1, #st.layout, vim.uv.hrtime() + 3e7) then
+    vim.defer_fn(function()
+      if state(self.buf) then
+        M.sync(self.buf)
+      end
+    end, 5)
   end
-  if self.grown then
-    self.grown = nil
+  if grown then
     self:reveal()
   end
 end
