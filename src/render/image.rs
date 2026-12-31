@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime};
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Pictures not shown for this long are deleted.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// More than an A4 page at 900 dpi has.
+const MAX_PIXELS: u64 = 80_000_000;
 
 /// Write to the cache under a name made from the content. Returns the path.
 pub fn write_cached(dir: &Path, bytes: &[u8], ext: &str) -> Option<String> {
@@ -51,9 +53,19 @@ pub fn clean_cache(dir: &Path) {
     }
 }
 
+/// None for what is no picture, and for one so large that it would fill the memory: a file
+/// of a few KB can hold a billion white pixels.
 pub fn decode(bytes: &[u8]) -> Option<RgbaImage> {
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    (img.width() > 0 && img.height() > 0).then_some(img)
+    let reader = || {
+        let reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+        reader.with_guessed_format().ok()
+    };
+    let (w, h) = reader()?.into_dimensions().ok()?;
+    let pixels = u64::from(w) * u64::from(h);
+    if !(1..=MAX_PIXELS).contains(&pixels) {
+        return None;
+    }
+    Some(reader()?.decode().ok()?.to_rgba8())
 }
 
 pub fn encode_png(img: &RgbaImage) -> Option<Vec<u8>> {
@@ -403,5 +415,17 @@ mod tests {
         assert_eq!(img.dimensions(), (20, 10));
         assert_eq!(img.get_pixel(5, 5).0, [255, 0, 0, 255]);
         assert!(draw_svg("<svg").is_none());
+    }
+
+    #[test]
+    fn a_picture_that_would_fill_the_memory_is_none() {
+        let mut gif = std::io::Cursor::new(Vec::new());
+        let dot = image::DynamicImage::from(paper(1, 1));
+        dot.write_to(&mut gif, image::ImageFormat::Gif).unwrap();
+        let mut gif = gif.into_inner();
+        assert!(decode(&gif).is_some());
+        // width and height
+        gif[6..10].copy_from_slice(&[0x10, 0x27, 0x10, 0x27]);
+        assert!(decode(&gif).is_none(), "10,000 x 10,000");
     }
 }

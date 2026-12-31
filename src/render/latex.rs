@@ -35,6 +35,7 @@ fn parse(source: &str) -> Vec<Node> {
     let mut p = Parser {
         chars: inner.chars().collect(),
         at: 0,
+        depth: 0,
     };
     p.nodes(&End::Never)
 }
@@ -88,9 +89,13 @@ enum End {
     Cell,
 }
 
+/// Deeper than any maths goes: a file full of `{` must not overflow the stack.
+const DEEPEST: usize = 50;
+
 struct Parser {
     chars: Vec<char>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -156,6 +161,10 @@ impl Parser {
     }
 
     fn one(&mut self, c: char, out: &mut Vec<Node>) {
+        if self.depth == DEEPEST {
+            return;
+        }
+        self.depth += 1;
         match c {
             '{' => {
                 let inner = self.nodes(&End::Char('}'));
@@ -175,6 +184,7 @@ impl Parser {
             c if c.is_whitespace() => text(out, " "),
             c => text(out, c.encode_utf8(&mut [0; 4])),
         }
+        self.depth -= 1;
     }
 
     /// The argument of a command: a {group} or a single token.
@@ -360,7 +370,7 @@ impl Parser {
             Some('.') | None => String::new(),
             Some('\\') => {
                 let mut out = Vec::new();
-                self.command(&mut out);
+                self.one('\\', &mut out);
                 flat(&out)
             }
             Some(c) => c.into(),
@@ -623,10 +633,17 @@ fn pad(s: &str, width: usize, align: Align) -> String {
 }
 
 fn stacked(nodes: &[Node]) -> Block {
+    stack(nodes).0
+}
+
+/// Also tells whether a part of it takes more than one line.
+fn stack(nodes: &[Node]) -> (Block, bool) {
+    let mut has_tall = false;
     let mut out = Block::text(String::new());
     let mut raw = String::new(); // text not added yet
     for node in nodes {
         if let Some(block) = tall(node) {
+            has_tall = true;
             // space at the ends counts here: there is something next to it
             let before = spaced(&format!("{raw}{SPACE}x"));
             let mut before = before.strip_suffix('x').unwrap_or("").to_string();
@@ -653,16 +670,16 @@ fn stacked(nodes: &[Node]) -> Block {
     // a blank between a tall part and what follows
     let gap = raw.starts_with(SPACE) && !rest.is_empty() && !rest.starts_with([' ', ',', '.', ')']);
     out.push(Block::text(if gap { format!(" {rest}") } else { rest }));
-    out
+    (out, has_tall)
 }
 
 /// A part that takes more than one line, or None.
 fn tall(node: &Node) -> Option<Block> {
     match node {
-        Node::Group(inner) => inner
-            .iter()
-            .any(|n| tall(n).is_some())
-            .then(|| stacked(inner)),
+        Node::Group(inner) => {
+            let (block, has_tall) = stack(inner);
+            has_tall.then_some(block)
+        }
         Node::Fraction(over, under) => {
             let (over, under) = (flat(over), flat(under));
             let line = "─".repeat(over.width().max(under.width()) + 2);
@@ -907,6 +924,27 @@ mod tests {
             ("^2", "²"),
         ] {
             assert_eq!(inline(source), text, "{source}");
+        }
+    }
+
+    /// It would take the engine down, and with it every kernel.
+    #[test]
+    fn depth_costs_neither_the_stack_nor_for_ever() {
+        for (open, close) in [
+            ("{", "}"),
+            ("\\frac{", "}{b}"),
+            ("\\hat ", ""),
+            ("\\left(", "\\right)"),
+            ("\\left\\left", ""),
+            ("\\sqrt[", "]{b}"),
+            ("\\begin{pmatrix}", "\\end{pmatrix}"),
+            ("x^{", "}"),
+        ] {
+            for n in [40, 100_000] {
+                let source = format!("$${}\\frac{{a}}{{b}}{}$$", open.repeat(n), close.repeat(n));
+                display(&source);
+                inline(&source);
+            }
         }
     }
 
