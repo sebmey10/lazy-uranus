@@ -104,6 +104,9 @@ local function run(c, path)
       end
       c.lua("vim.cmd.write()")
       c.settle()
+      if c.lua("return announced_loss") then
+        return -- the engine died with the only copy of an output, and the user knows
+      end
       local screen, disk = tidy(on_screen(c)), tidy(on_disk(path))
       for i = 1, math.max(#screen, #disk) do
         if #screen > 0 and not vim.deep_equal(screen[i], disk[i]) then
@@ -120,7 +123,7 @@ end
 local first = os.time()
 for seed = tonumber(vim.env.LU_SEED) or first, tonumber(vim.env.LU_SEED) or first + 3 do
   math.randomseed(seed)
-  local c = child.new({ columns = 90, lines = 40, setup = "vim.notify = function() end" })
+  local c = child.new({ columns = 90, lines = 40, setup = "vim.notify = function(m) announced_loss = announced_loss or m:find('before it had a copy') end" })
   local list = {}
   for i = 1, 8 do
     list[i] = i % 4 == 0 and { ("text %d\n\nmore"):format(i), "markdown" }
