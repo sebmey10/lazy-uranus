@@ -34,11 +34,6 @@ def pids_of(nb):
     return [int(p) for p in nb.output(0).split()]
 
 
-def connection_files():
-    dirs = [os.environ.get("XDG_RUNTIME_DIR"), Path.home() / ".local/share"]
-    return [f for d in dirs if d for f in Path(d, "lazy-uraynus").glob("kernel-*.json")]
-
-
 def test_engine_killed():
     e = Engine()
     pids = pids_of(Notebook(e, STUBBORN))
@@ -101,30 +96,28 @@ def test_guards_go_with_their_kernels():
 
 
 def test_connection_files_are_private_and_temporary():
-    with Engine() as e:
+    runtime = tempfile.mkdtemp(prefix="uraynus-test-")  # nobody else's kernels
+    dir = Path(runtime, "lazy-uraynus")
+    with Engine({"XDG_RUNTIME_DIR": runtime}) as e:
         nb = Notebook(e, "print('up')")
         nb.finish()  # makes the folder
-        dir = Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".local/share", "lazy-uraynus")
         left = dir / "kernel-left-by-a-crash.json"
         left.write_text("{}")
         os.utime(left, (1, 1))
         nb.call("restart")
-        nb.finish()
-        assert not left.exists()
-    before = set(connection_files())
-    with Engine() as e:
-        nb = Notebook(e, "print('up')")
         nb.run()
         seen = set()
-        while nb.state(0) != "done":
-            for f in connection_files():
+        while not any(p["cell"] == nb.ids[0] and p["state"] == "done" for p in nb.events("cell", nb.since)):
+            for f in dir.glob("kernel-*.json"):
                 try:
-                    seen.add(f.stat().st_mode & 0o777)
+                    seen.add((f.name, f.stat().st_mode & 0o777))
                 except FileNotFoundError:
                     pass
-            time.sleep(0.005)
-        assert seen <= {0o600} and seen, seen
-        assert set(connection_files()) == before, "gone as soon as the kernel is up"
+            time.sleep(0.002)
+        assert not left.exists()
+        modes = {mode for name, mode in seen if name != left.name}
+        assert modes == {0o600}, seen
+        assert not list(dir.glob("kernel-*.json")), "gone as soon as the kernel is up"
 
 
 def test_neovim_killed():
