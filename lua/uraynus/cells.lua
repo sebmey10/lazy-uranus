@@ -291,11 +291,19 @@ function M.is_stale(c, cs)
   return cs.ran ~= nil and cs.count ~= nil and cs.ran ~= c.text
 end
 
---- The row of a line that a traceback names. IPython doesn't count blank lines at the start.
----@param line integer 1-based
-function M.row_of(c, line)
+--- The row of a line that a traceback names.
+---@param line integer 1-based, without the blank lines at the start: IPython takes them off
+---@param code? string what the line says: a formatter may have moved it since
+function M.row_of(c, line, code)
   local _, blank = (c.text:match("^%s*\n") or ""):gsub("\n", "")
-  return c.first + blank + line - 1
+  line = line + blank
+  local best
+  for i, text in ipairs(code and code ~= "" and vim.split(c.text, "\n") or {}) do
+    if vim.trim(text) == code and (not best or math.abs(i - line) < math.abs(best - line)) then
+      best = i
+    end
+  end
+  return c.first + (best or line) - 1
 end
 
 ---@return uraynus.Cell?

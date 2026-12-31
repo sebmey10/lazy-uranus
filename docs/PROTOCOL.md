@@ -104,8 +104,8 @@ chunks. Some groups are described by their name and defined on first use
 recoloured for `page`), the index of its placeholder in `lines`, the size in pixels it is meant
 to be shown at (half of the file's for a "retina" plot).
 
-`rendered.error` is null or `{count, line, message}`: the 1-based line that failed in the
-cell with that execution count.
+`rendered.error` is null or `{count, line, code, message}`: the 1-based line that failed in the
+cell with that execution count, and what it says.
 
 A finished cell can get more `cell` events: from a thread it left running, or from
 `display(…).update()` in another cell. They carry its final state again.

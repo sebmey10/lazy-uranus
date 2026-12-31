@@ -719,6 +719,15 @@ do -- IPython counts from the first line that isn't blank
   check(c.find("1 / 0   ←") ~= nil, "the arrow is at the line that failed, below blank lines too")
   c.keys("G[J")
   check(c.lua("return vim.fn.getline('.')") == "1 / 0", "and so is the cursor after [J")
+  c.lua([[
+    local x = nb.layout(buf)[1]
+    nb.bufs[buf].cells[x.id].rendered.error.code = "1 / 0"
+    vim.api.nvim_buf_set_lines(buf, x.first, x.last + 1, false, { "a = 1", "", "", "", "1 / 0", "" })
+    nb.bufs[buf].cells[x.id].ran = nb.layout(buf)[1].text
+    view.touch(buf, nb.layout(buf)[1])
+  ]])
+  c.settle()
+  check(c.find("1 / 0   ←") ~= nil, "and after a formatter moved it")
   c.stop()
 end
 

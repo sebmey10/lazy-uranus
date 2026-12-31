@@ -143,7 +143,7 @@ local function open_attachments(res, title)
 end
 
 --- Where a line of a traceback points to.
----@return {cell?: integer, file?: string, line: integer}?
+---@return {cell?: integer, file?: string, line: integer, code?: string}?
 function M.place(lines, at)
   local function header(text)
     local count = text:match("Cell In%s*%[(%d+)%]") or text:match("<ipython%-input%-(%d+)%-")
@@ -165,6 +165,7 @@ function M.place(lines, at)
     local place = header(lines[i])
     if place then
       place.line = i < at and tonumber(number) or place.line or 1
+      place.code = i < at and number and lines[at]:match("^%s*%-*>?%s*%d+%s+(.-)%s*$") or nil
       return place
     elseif lines[i] == "" or i < at and not number and not lines[at]:find("^%s") then
       return nil
@@ -211,7 +212,7 @@ local function follow(float)
       api.nvim_set_current_win(nb_win)
     end
     vim.cmd("normal! m'")
-    place.line = cells.row_of(target, place.line) + 1
+    place.line = cells.row_of(target, place.line, place.code) + 1
   end
   api.nvim_win_set_cursor(0, { math.min(place.line, api.nvim_buf_line_count(0)), 0 })
   vim.cmd("normal! ^zv")

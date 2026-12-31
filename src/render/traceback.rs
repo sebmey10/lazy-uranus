@@ -159,6 +159,7 @@ fn syntax_error(items: &[String]) -> Option<(Vec<Line>, Option<ErrorAt>)> {
     let at = ErrorAt {
         count,
         line,
+        code: body.first().map_or("", |l| l.trim()).to_string(),
         message: message[0].to_string(),
     };
     Some((out, Some(at)))
@@ -191,7 +192,7 @@ fn short_traceback(
         return None;
     }
     let own = frames.iter().find_map(|f| match f {
-        Frame::Cell(n, line, _) => Some((*n, *line)),
+        Frame::Cell(n, line, code) => Some((*n, *line, code)),
         _ => None,
     });
 
@@ -254,9 +255,10 @@ fn short_traceback(
     if frames.len() > 1 || own.is_none() {
         lines.push(dim("<leader>jo shows the full traceback"));
     }
-    let at = own.map(|(count, line)| ErrorAt {
+    let at = own.map(|(count, line, code)| ErrorAt {
         count,
         line,
+        code: code.trim().to_string(),
         message: message.lines().next().unwrap_or(ename).to_string(),
     });
     Some((lines, at))

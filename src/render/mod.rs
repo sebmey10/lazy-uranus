@@ -57,6 +57,8 @@ pub struct ErrorAt {
     pub count: i64,
     /// 1-based line in that cell
     pub line: usize,
+    /// what that line says: a formatter may have moved it since
+    pub code: String,
     pub message: String,
 }
 
