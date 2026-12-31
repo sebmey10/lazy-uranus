@@ -13,6 +13,7 @@ M.EXPR = "%!v:lua.require'uraynus.column'.render()"
 M.WIDTH = 6
 
 local BLANK = (" "):rep(M.WIDTH)
+local BOX = "%%@v:lua.require'uraynus.mouse'.column_click@%s%%X"
 
 --- What the window would show without us, as a status column format.
 local function user_column(win, format)
@@ -22,8 +23,9 @@ local function user_column(win, format)
   elseif format ~= "" then
     return format
   end
-  local numbers = vim.wo[win].number or vim.wo[win].relativenumber
-  return "%C%s" .. (numbers and "%=%l " or "")
+  local w = vim.wo[win]
+  local numbers = (w.number or w.relativenumber) and ("%%=%%%dl "):format(w.numberwidth - 1)
+  return "%C%s" .. (numbers or "")
 end
 
 local function box_part(view, st, row, virtual)
@@ -38,13 +40,13 @@ local function box_part(view, st, row, virtual)
   local b, border = view:box(c)
   if row == c.row and not virtual then
     local label = #view:label(c) > 0
-    return ("%%#%s#%s%s"):format(border, b.tl .. b.h:rep(3) .. b.td, label and " " or b.h)
+    return BOX:format(("%%#%s#%s%s"):format(border, b.tl .. b.h:rep(3) .. b.td, label and " " or b.h))
   end
   local button, hl = "   ", "UraynusStrip"
   if row == c.first and vim.v.virtnum == 0 then
     button, hl = view:button(c)
   end
-  return ("%%#%s#%s%%#%s#%s%%#%s#%s%%* "):format(border, b.v, hl, button, border, b.v)
+  return BOX:format(("%%#%s#%s%%#%s#%s%%#%s#%s%%* "):format(border, b.v, hl, button, border, b.v))
 end
 
 function M.render()

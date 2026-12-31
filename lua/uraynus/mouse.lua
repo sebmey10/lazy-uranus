@@ -52,6 +52,7 @@ end
 --- What is there to press at this place?
 ---@param view uraynus.View
 ---@return fun()? press
+---@return boolean? every also for the second click of a double click
 local function target(view, pos)
   local row, n = resolve(view, pos)
   local c = cells.cell_at(view.buf, row)
@@ -90,7 +91,7 @@ local function target(view, pos)
   elseif in_column and part == "fold" then
     return function()
       actions.toggle_output(c)
-    end
+    end, true
   elseif row == c.row and not n then
     local _, spots = view:actions(c)
     local name = button_at(spots, col)
@@ -125,22 +126,41 @@ local function target(view, pos)
   end
 end
 
----@param key string the click, passed on when there is nothing to press
-function M.click(key)
-  local pos = vim.fn.getmousepos()
+local function press_at(pos, first)
   local view = require("uraynus.view").views[pos.winid]
-  local press = view and pos.line > 0 and target(view, pos)
+  if not view or pos.line == 0 then
+    return false
+  end
+  local press, every = target(view, pos)
   if not press then
-    return api.nvim_feedkeys(vim.keycode(key), "n", false)
+    return false
   end
   api.nvim_set_current_win(pos.winid)
-  if key ~= "<LeftMouse>" then
-    return -- the second half of a double click: the first one did it
-  end
   if api.nvim_get_mode().mode:find("^[vV\22]") then
     vim.cmd("normal! \27")
   end
-  press()
+  if first or every then
+    press() -- else the second half of a double click: the first click did it
+  end
+  return true
+end
+
+---@param key string the click, passed on when there is nothing to press
+function M.click(key)
+  if not press_at(vim.fn.getmousepos(), key == "<LeftMouse>") then
+    api.nvim_feedkeys(vim.keycode(key), "n", false)
+  end
+end
+
+--- A click on the left column while another window has the focus: the keys of the notebook
+--- don't apply there.
+function M.column_click(_, clicks, button)
+  if button == "l" and require("uraynus.config").mouse then
+    local pos = vim.fn.getmousepos()
+    vim.schedule(function()
+      press_at(pos, clicks == 1)
+    end)
+  end
 end
 
 return M

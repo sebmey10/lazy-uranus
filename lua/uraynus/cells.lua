@@ -145,7 +145,7 @@ local function update(buf, st, first, last, new_last)
   end
   local ids = ids_in(buf, st, from, to)
   for k, c in ipairs(new) do
-    c.id = ids[c.start]
+    c.id = c.row and ids[c.row]
     local old = c.id and by_id[c.id] or not c.id and by_row[c.start]
     if old and old.gone then
       for _, field in ipairs(parsed) do
@@ -174,6 +174,9 @@ local function update(buf, st, first, last, new_last)
     c.row = c.row and c.row + delta
     c.start, c.first, c.last, c.anchor = c.start + delta, c.first + delta, c.last + delta, c.anchor + delta
     out[#out + 1] = c
+  end
+  if cells[j + 1] and delta ~= 0 then
+    cells[j + 1].rev = cells[j + 1].rev + 1 -- what hangs on its first line may have stayed behind
   end
   return out
 end
@@ -272,10 +275,10 @@ function M.settle(buf)
   local ids = ids_in(buf, st, 0, api.nvim_buf_line_count(buf))
   local live = {}
   for _, c in ipairs(cells) do
-    local id = ids[c.start] or c.id
-    if id and (live[id] or not c.row) then
+    local id = c.row and (ids[c.row] or c.id)
+    if id and live[id] then
       id = nil
-    elseif id and not ids[c.start] then
+    elseif id and not ids[c.row] then
       mark(buf, st, c, id)
     end
     c.id = id
