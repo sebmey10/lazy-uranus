@@ -260,7 +260,11 @@ local function clip(text, max)
   return table.concat(lines, "\n")
 end
 
-local not_data = { module = true, type = true, ["function"] = true, method = true, builtin_function_or_method = true }
+--- Functions, classes and modules are described by their documentation, not their value.
+local function is_definition(info)
+  return info["Init signature"] ~= nil
+    or vim.list_contains({ "module", "function", "method", "builtin_function_or_method", "ufunc" }, info.Type)
+end
 
 --- Markdown about the name at a position, or nil.
 ---@param documented boolean the language server already described it: only add live values
@@ -287,7 +291,7 @@ function M.hover(buf, position, documented, cb)
     if not it or not it.Type then
       return cb(nil)
     end
-    if not_data[it.Type] or it.Signature or it["Init signature"] then
+    if is_definition(it) then
       if documented then
         return cb(nil)
       end
