@@ -4,6 +4,7 @@
 -- kernel, which also sorts and filters (src/explore.py). In the buffer a row is a line, so
 -- moving, scrolling and searching are Neovim's own; the block follows the cursor.
 local api = vim.api
+local vtext = require("uraynus.vtext")
 local rpc = require("uraynus.rpc")
 local ui = require("uraynus.ui")
 
@@ -59,22 +60,14 @@ function M.ask(nb, what, args, done, cell)
   end)
 end
 
-local function width_of(text)
-  return api.nvim_strwidth(text)
-end
+local width_of = api.nvim_strwidth
 
 --- `text` cut or padded to `width` screen columns.
 local function fit(text, width, right)
-  local w = width_of(text)
-  if w > width then
-    text = vim.fn.strcharpart(text, 0, width)
-    while width_of(text) > width - 1 do
-      text = vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
-    end
-    text = text .. "…"
-    w = width_of(text)
+  if width_of(text) > width then
+    text = vtext.split(text, width - 1) .. "…"
   end
-  local blanks = (" "):rep(width - w)
+  local blanks = (" "):rep(width - width_of(text))
   return right and blanks .. text or text .. blanks
 end
 M.fit = fit
@@ -166,11 +159,7 @@ local function draw_frame(t)
   local width = api.nvim_win_get_width(t.win)
   local function edge(left, right)
     -- the right part goes first when there is little room
-    local used = 0
-    for _, chunk in ipairs(left) do
-      used = used + width_of(chunk[1])
-    end
-    local room = width - used - width_of(right)
+    local room = width - vtext.width(left) - width_of(right)
     if room > 0 then
       left[#left + 1] = { ("─"):rep(room), "UraynusCellBorder" }
       left[#left + 1] = { right, "UraynusFaint" }

@@ -320,7 +320,8 @@ function M.menu()
   ui.menu("Kernel", items)
 end
 
---- One line for a statusline: `Python 3 ● busy`.
+--- One line for a statusline: `Python 3 ● busy`. The name comes from the notebook: a `%` in
+--- it must not be read as code.
 function M.status(buf)
   local st = notebook().bufs[buf or api.nvim_get_current_buf()]
   if not st then
@@ -329,7 +330,8 @@ function M.status(buf)
   local k = st.kernel
   local icon = ({ idle = "○", busy = "●", dead = "✗", missing = "✗" })[k.state] or "◌"
   local label = k.state == "off" and "" or " " .. k.state
-  return ("%s %s%s%s"):format(k.display_name or "no kernel", icon, label, k.gpu and " · GPU" or "")
+  local name = (k.display_name or "no kernel"):gsub("%%", "%%%%")
+  return ("%s %s%s%s"):format(name, icon, label, k.gpu and " · GPU" or "")
 end
 
 return M

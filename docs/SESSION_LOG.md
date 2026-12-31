@@ -3,6 +3,14 @@
 Newest first. One entry per working session: what changed, what was verified, what is
 left. Keep entries short; details belong in commits, decisions in DECISIONS.md.
 
+## 2026-12-31 (0.2.0)
+- Three rounds of work by several agents: new front end, engine lifecycle, lossless saves,
+  renderer, install, completion, pictures, text cells, variables and tables, sections, remote
+  kernels; then hardening and a review. Decisions 28-64.
+- Verified: all suites on Neovim 0.11, 0.13 and nightly; a fresh LazyVim install and an update
+  from 0.1.0; kitty, Ghostty, foot and tmux on Linux.
+- Left: see the roadmap.
+
 ## 2026-12-14 (rename to lazy-uraynus)
 - Renamed everything from lazy-uranus / uranus to lazy-uraynus / uraynus (decision 27).
   Pure rename, no behaviour change. Built on top of `fix/editing-and-looks`.

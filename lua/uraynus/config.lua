@@ -69,7 +69,15 @@ M.defaults = {
 ---@type uraynus.Config
 M.options = vim.deepcopy(M.defaults)
 
+-- options whose default is nil
+local optional = { "binary", "image_dots", "format_on_save" }
+
 function M.setup(opts)
+  for name in pairs(opts or {}) do
+    if M.defaults[name] == nil and not vim.list_contains(optional, name) then
+      require("uraynus.ui").notify(("There is no option `%s` (:help uraynus-options)"):format(name), "WARN")
+    end
+  end
   M.options = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
   return M.options
 end

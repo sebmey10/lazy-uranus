@@ -75,17 +75,18 @@ Agents forget everything between sessions; the repository must not. Every sessio
 
 ## Project map (so nobody has to crawl it)
 
-- `src/main.rs` — engine entry: JSON-lines RPC with Neovim, notebook/kernel state, iopub handling.
-- `src/kernel/` — `wire.rs` (Jupyter wire protocol + HMAC), `spec.rs` (kernelspec / venv discovery), `mod.rs` (launch, ZeroMQ channels, interrupt, shutdown).
+- `src/main.rs` — engine entry: reads requests, writes answers and events. `handlers.rs` (the requests), `state.rs` (open notebooks), `start.rs` (kernels come and go), `run.rs` (the queue), `events.rs` (messages from kernels), `outputs.rs` (outputs as the notebook stores them), `widgets.rs` (ipywidgets as text), `explore.rs` + `explore.py` (variables and tables).
+- `src/kernel/` — `mod.rs` (a running kernel), `local.rs` (ZeroMQ), `remote.rs` (Jupyter server), `wire.rs` (wire protocol + HMAC), `process.rs` (process groups), `spec.rs` (which kernel), `pyenv.rs` (finding environments), `env.rs` (preparing one, GPUs), `picks.rs` (kernels chosen by hand).
 - `src/notebook.rs` — lossless `.ipynb` model and the percent-format buffer conversion; `notebook/json.rs` (the file's own JSON layout), `disk.rs` (safe writes), `legacy.rs` (nbformat 2/3).
 - `src/recovery.rs`, `lua/uraynus/recovery.lua` — crash recovery, files that can't be opened as notebooks.
 - `src/pictures.rs` — pictures of text cells (files, attachments, web), pictures for the terminal.
 - `src/render/` — outputs → styled virtual lines. `mod.rs` picks the best form of an output; `screen.rs` (cursor movement, `\r`), `text.rs` (ANSI, folding), `traceback.rs`, `table.rs`, `html.rs`, `markdown.rs`, `latex.rs`, `chart.rs` (plotly/vega pages), `image.rs` (cache, recolouring), `cells.rs` (block characters), `sixel.rs`.
 - `tests/notebooks/` — every kind of output, to look at after a change to the renderer.
-- `lua/uraynus/` — Neovim side: `notebook.lua` (buffer, disk reload), `cells.lua` (layout, ids), `view.lua` + `box.lua` + `column.lua` (drawing), `output.lua` (output lines), `actions.lua` (commands and their keys), `edit.lua` (changing cells), `sections.lua` (headings, folds), `float.lua` (output windows), `variables.lua` + `viewer.lua` (variables panel, tables), `kernel.lua`, `remote.lua`, `input.lua` (`input()`), `notify.lua` (long runs), `clipboard.lua` (pictures), `markdown.lua` + `inline.lua` (rendered text cells), `prose.lua` (typing in them), `images.lua` + `sixel.lua` + `terminal.lua` (pictures), `toolbar.lua` (winbar buttons, lualine), `mouse.lua`, `lsp.lua` + `ipython.lua` (language servers, format on save), `complete.lua` (completion and hover from the kernel), `rpc.lua`, `install.lua`, `keys.lua`, `ui.lua` (highlights), `health.lua`, `config.lua`.
+- `lua/uraynus/` — Neovim side: `notebook.lua` (buffer, disk reload), `cells.lua` (layout, ids), `view.lua` + `box.lua` + `column.lua` (drawing), `output.lua` (output lines), `actions.lua` (commands and their keys), `edit.lua` (changing cells), `sections.lua` (headings, folds), `float.lua` (output windows), `variables.lua` + `viewer.lua` (variables panel, tables), `vtext.lua` (width and cuts of virtual text), `kernel.lua`, `remote.lua`, `input.lua` (`input()`), `notify.lua` (long runs), `clipboard.lua` (pictures), `markdown.lua` + `inline.lua` (rendered text cells), `prose.lua` (typing in them), `images.lua` + `sixel.lua` + `terminal.lua` (pictures), `toolbar.lua` (winbar buttons, lualine), `mouse.lua`, `lsp.lua` + `ipython.lua` (language servers, format on save), `complete.lua` (completion and hover from the kernel), `rpc.lua`, `install.lua`, `keys.lua`, `ui.lua` (highlights), `health.lua`, `config.lua`.
+- `lua/uranus/init.lua` — the old name, for old configs.
 - `plugin/uraynus.lua` — autocmds (`BufReadCmd`/`BufWriteCmd *.ipynb`) and `:Uraynus`.
 - `lazy.lua`, `build.lua` — lazy.nvim spec and install hook.
-- `tests/*.lua` — headless Neovim end-to-end tests against a real ipykernel.
+- `tests/*.lua` — headless Neovim tests, most against a real ipykernel; `tests/lib/child.lua` drives a second Neovim with keys and clicks. `tests/docs.lua` compares README, help and PROTOCOL.md with the code. `tests/engine/` — the engine alone, in Python.
 
 ## Checks before you push
 

@@ -34,7 +34,7 @@ end
 ---@param env table<string, string>
 function M.sequence(env, title, text)
   local function clean(s)
-    return (s:gsub("[%c;]", " "))
+    return (s:gsub("[%c;]", " "):gsub("\194[\128-\159]", " ")) -- also the control codes above 127
   end
   title, text = clean(title), clean(text)
   local term, program = env.TERM or "", env.TERM_PROGRAM or ""

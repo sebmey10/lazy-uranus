@@ -10,11 +10,13 @@ local api = vim.api
 local config = require("uraynus.config")
 local cells = require("uraynus.cells")
 local box = require("uraynus.box")
+local vtext = require("uraynus.vtext")
 local column = require("uraynus.column")
 local images = require("uraynus.images")
 local output = require("uraynus.output")
 local markdown = require("uraynus.markdown")
 local sixel = require("uraynus.sixel")
+local ui = require("uraynus.ui")
 
 local M = {}
 
@@ -110,14 +112,16 @@ function View:draw_top(c)
     local edge = box.edge(self, c, {}, used, actions, corner)
     return put(self.buf, c.row, 0, { virt_text = edge, virt_text_pos = "eol" })
   end
-  local label = box.cut(box.label(self, c), self.width - 3)
+  local label = vtext.cut(box.label(self, c), self.width - 3)
   if #label > 0 then
     label[#label + 1] = { " " }
   end
-  self:draw_over(c.row, box.edge(self, c, label, box.width_of(label), actions, corner))
+  self:draw_over(c.row, box.edge(self, c, label, vtext.width(label), actions, corner))
   local line = text_at(self.buf, c.row)
   if #line > self.width then
-    put(self.buf, c.row, 0, { end_col = #line, conceal = "" }) -- a long title would show on the next row
+    -- a long title doesn't show twice, but Neovim still leaves the rows it wraps to
+    put(self.buf, c.row, 0, { end_col = #line, conceal = "" })
+    self:draw_right(c, c.row)
   end
 end
 
@@ -131,7 +135,8 @@ function View:draw_over(row, chunks)
 end
 
 --- The right edge, on every screen row of a line that has room for it: a wrapped line of
---- code goes through the edge instead of losing a character to it.
+--- code goes through the edge instead of losing a character to it. The first screen row of a
+--- marker line has its corner already.
 function View:draw_right(c, row)
   local b, border = box.border(self, c)
   local lnum, width = row + 1, self.width
@@ -144,8 +149,9 @@ function View:draw_right(c, row)
     end
   end
   local size = vim.fn.virtcol({ lnum, "$" }, false, self.win) - 1
+  local corner = row == c.row
   if not self.wrap or size < width then
-    return edge(0, size)
+    return not corner and edge(0, size)
   end
   local text = text_at(self.buf, row)
   --- Is there text in this column? A line that is broken at a word leaves some free at the
@@ -153,13 +159,17 @@ function View:draw_right(c, row)
   local function taken(virtcol)
     local col = vim.fn.virtcol2col(self.win, lnum, virtcol)
     local char = vim.fn.strcharpart(text:sub(col), 0, 1)
-    local start = vim.fn.virtcol({ lnum, col }, true, self.win)[1]
-    return not char:find("^%s") and start + vim.fn.strdisplaywidth(char) > virtcol
+    local first, last = unpack(vim.fn.virtcol({ lnum, col }, true, self.win))
+    local fits = last <= virtcol -- a wide character that doesn't goes to the next row
+    return not char:find("^%s") and fits and first + vim.fn.strdisplaywidth(char) > virtcol
   end
-  for from = 1, size, width do
+  for from = corner and width + 1 or 1, size, width do
     local to = from + width - 1
-    if to > size or not taken(to) then
-      edge(vim.fn.virtcol2col(self.win, lnum, from) - 1, math.min(size - from + 1, width))
+    if corner or to > size or not taken(to) then
+      -- held by a character inside the row: the first one, when it is wide and did not fit
+      -- at the end of the row before, counts as part of that row
+      local col = to > size and #text or vim.fn.virtcol2col(self.win, lnum, from + 2) - 1
+      edge(col, math.min(size - from + 1, width))
     end
   end
 end
@@ -175,7 +185,7 @@ function View:draw_error(c, row)
   if room > 0 then
     local text = "  ←" .. (cs.folded and " " .. err.message or "")
     put(self.buf, row, 0, {
-      virt_text = box.cut({ { text, "UraynusPromptError" } }, room),
+      virt_text = vtext.cut({ { text, "UraynusPromptError" } }, room),
       virt_text_pos = "eol",
       hl_mode = "combine",
       priority = 90,
@@ -185,8 +195,8 @@ end
 
 --- A cell or a section folded from its `# %%` line down: say what is in there.
 function View:draw_folded(c)
-  local text = box.cut(require("uraynus.sections").summary(self.buf, c), self.width)
-  text[#text + 1] = { (" "):rep(math.max(self.width - box.width_of(text), 0)), "Folded" }
+  local text = vtext.cut(require("uraynus.sections").summary(self.buf, c), self.width)
+  text[#text + 1] = { (" "):rep(math.max(self.width - vtext.width(text), 0)), "Folded" }
   self:draw_over(c.row, text)
 end
 
@@ -397,7 +407,7 @@ end
 local function redraw(win, from, to)
   -- Neovim draws when all changes are made; while a command is typed only when told to
   local flush = api.nvim_get_mode().mode:find("^[cr]") ~= nil
-  api.nvim__redraw({ win = win, range = { from, to }, flush = flush })
+  ui.redraw({ win = win, range = { from, to }, flush = flush })
 end
 
 function View:redraw_cell(c)
@@ -757,7 +767,9 @@ function M.attach(win)
     below = {},
     lines_drawn = 0,
   }, View)
-  api.nvim__ns_set(v.ns, { wins = { win } })
+  if api.nvim__ns_set then -- else a notebook in two windows shows the outputs of both in each
+    api.nvim__ns_set(v.ns, { wins = { win } })
+  end
   M.views[win] = v
   v:sync()
 end

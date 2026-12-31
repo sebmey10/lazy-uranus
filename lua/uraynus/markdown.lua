@@ -7,6 +7,7 @@
 local config = require("uraynus.config")
 local inline = require("uraynus.inline")
 local rpc = require("uraynus.rpc")
+local vtext = require("uraynus.vtext")
 
 local M = {}
 
@@ -66,17 +67,6 @@ local function read(ctx, text)
   end)
 end
 
---- A line of markdown as plain text (for the outline).
-function M.plain(text)
-  local out = {}
-  for _, row in ipairs(inline.chunks(read({ links = {}, missing = {} }, text), text)) do
-    for _, chunk in ipairs(row) do
-      out[#out + 1] = chunk[1]
-    end
-  end
-  return table.concat(out)
-end
-
 --- Style a part of the line as inline markdown.
 ---@param from integer byte in line.text, 1-based
 ---@param base? string highlight of all of it
@@ -114,7 +104,9 @@ local function styled(line, ctx, from, base)
       seg.show, seg.hl = parsed.pictures[1].alt, { "UraynusFaint" }
     end
     if #seg.hl > 0 or seg.url then
-      mark(line, s, e, { hl_group = seg.hl, url = seg.url })
+      -- Neovim hands the address to the terminal as it is, codes for the terminal included
+      local url = seg.url and seg.url:gsub("%c", ""):gsub("\194[\128-\159]", "")
+      mark(line, s, e, { hl_group = seg.hl, url = url })
     end
     if seg.show then
       conceal(line, s, e)
@@ -130,20 +122,12 @@ end
 
 -- ───────────────────────────── rows of virtual text ─────────────────────────────
 
-local function width_of(chunks)
-  local w = 0
-  for _, c in ipairs(chunks) do
-    w = w + api.nvim_strwidth(c[1])
-  end
-  return w
-end
-
 --- Break chunks at blanks into rows of at most `width` columns.
 ---@param chunks table[]
 ---@param width integer
 ---@return table[][]
 function M.wrap(chunks, width)
-  if width_of(chunks) <= width then
+  if vtext.width(chunks) <= width then
     return { chunks }
   end
   local rows, row, used = {}, {}, 0
@@ -152,7 +136,7 @@ function M.wrap(chunks, width)
   end
   local blank, word = nil, {} -- a word can have several colours
   local function put_word()
-    local w, gap = width_of(word), blank and api.nvim_strwidth(blank[1]) or 0
+    local w, gap = vtext.width(word), blank and api.nvim_strwidth(blank[1]) or 0
     if used > 0 and used + gap + w > width then
       next_row()
     elseif blank then
@@ -162,13 +146,9 @@ function M.wrap(chunks, width)
     for _, piece in ipairs(word) do
       local text = piece[1]
       while used + api.nvim_strwidth(text) > width do -- a word that is wider than a row
-        local n = width - used
-        while n > 0 and api.nvim_strwidth(vim.fn.strcharpart(text, 0, n)) > width - used do
-          n = n - 1
-        end
-        n = math.max(n, used == 0 and 1 or 0)
-        row[#row + 1] = { vim.fn.strcharpart(text, 0, n), piece[2] }
-        text = vim.fn.strcharpart(text, n)
+        local head, rest = vtext.split(text, width - used, used == 0 and 1 or 0)
+        row[#row + 1] = { head, piece[2] }
+        text = rest
         next_row()
       end
       row[#row + 1] = { text, piece[2] }
@@ -295,7 +275,7 @@ local function table_block(lines, first, last, align, ctx)
           vim.list_extend(chunks, row)
         end
         cells[i][c] = chunks
-        widths[c] = math.max(widths[c], width_of(chunks))
+        widths[c] = math.max(widths[c], vtext.width(chunks))
       end
     end
   end
@@ -319,7 +299,7 @@ local function table_block(lines, first, last, align, ctx)
         local row = {}
         for c = 1, columns do
           local part = wrapped[c][r] or {}
-          local pad = fitted[c] - width_of(part)
+          local pad = fitted[c] - vtext.width(part)
           local left = align[c] == "right" and pad or align[c] == "center" and math.floor(pad / 2) or 0
           row[#row + 1] = { (" "):rep(left + (c > 1 and GAP or 0)), "UraynusMarkdown" }
           vim.list_extend(row, part)
@@ -435,7 +415,7 @@ local function heading(line, ctx, level, from)
     local title = line.text:sub(from):gsub("%s+#+%s*$", "")
     local width = 0
     for _, row in ipairs(inline.chunks(read(ctx, title), title)) do
-      width = math.max(width, width_of(row))
+      width = math.max(width, vtext.width(row))
     end
     line.below = { { ("━"):rep(math.max(width, 1)), "UraynusMdH1Rule" } }
   end

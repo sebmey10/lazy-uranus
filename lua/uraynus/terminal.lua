@@ -37,7 +37,7 @@ local SIXEL = { foot = true }
 --- Can sixels be painted in step with Neovim's own drawing? Not in tmux, where places on the
 --- screen are other ones.
 function M.can_paint()
-  return api.nvim_ui_send ~= nil and not vim.env.TMUX
+  return api.nvim_ui_send ~= nil and api.nvim__inspect_cell ~= nil and not vim.env.TMUX
 end
 
 local function choose(sixel)
@@ -50,7 +50,7 @@ end
 
 local function parse(name)
   -- "kitty(0.32.2)", "ghostty 1.2.0", "foot(1.16.2)", "WezTerm 20240203-…", "xterm-kitty"
-  M.name = name:gsub("^xterm%-", ""):match("^[%a ]*%a"):lower()
+  M.name = (name:gsub("^xterm%-", ""):match("^[%a ]*%a") or ""):lower() -- "xterm-256color": none
   M.version = vim.tbl_map(tonumber, vim.split(name:match("[%d.]+") or "", ".", { plain = true, trimempty = true }))
 end
 

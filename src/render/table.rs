@@ -34,6 +34,8 @@ pub struct Table {
 
 /// Space between columns.
 const GAP: usize = 2;
+/// Cells that are looked at: with spans a few KB of HTML can ask for billions.
+const MOST_CELLS: usize = 4_000_000;
 /// Text columns are shortened to these widths, in turn, to make a table fit.
 const TEXT_WIDTHS: [usize; 5] = [60, 45, 32, 24, 16];
 
@@ -58,13 +60,18 @@ struct Column {
 impl Grid {
     fn new(table: &Table) -> Self {
         let mut rows: Vec<Vec<Option<Cell>>> = vec![Vec::new(); table.rows.len()];
+        let widest = MOST_CELLS / rows.len().max(1);
         for (r, row) in table.rows.iter().enumerate() {
             let mut c = 0;
             for cell in row {
                 while rows[r].get(c).is_some_and(Option::is_some) {
                     c += 1;
                 }
+                if c >= widest {
+                    break;
+                }
                 let (down, right) = (cell.rowspan.max(1), cell.colspan.max(1));
+                let right = right.min(widest - c);
                 for (i, below) in rows.iter_mut().skip(r).take(down).enumerate() {
                     if below.len() < c + right {
                         below.resize(c + right, None);
@@ -472,6 +479,20 @@ mod tests {
                 "       fr  0.30  0.40",
             ]
         );
+    }
+
+    #[test]
+    fn spans_do_not_fill_the_memory() {
+        let cell = Cell {
+            colspan: 1000,
+            rowspan: 1000,
+            ..Cell::default()
+        };
+        let t = Table {
+            rows: vec![vec![cell; 50]; 1000],
+            ..Table::default()
+        };
+        assert!(Grid::new(&t).columns <= 4000);
     }
 
     #[test]

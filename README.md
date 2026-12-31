@@ -29,13 +29,13 @@ no kernel to pick.
 - For Python: [uv](https://docs.astral.sh/uv/) or Python 3. For other languages, their
   Jupyter kernel (IJulia, IRkernel, …).
 - For plots as real pictures: kitty, Ghostty (also inside tmux) or foot (with Neovim 0.12+).
-  Other terminals draw them with block characters. Text wraps best with Neovim 0.13.
-  Other terminals show them as coloured blocks.
+  Other terminals draw them with coloured block characters.
+- Text cells wrap best with Neovim 0.13.
 
 The plugin has an engine written in Rust. lazy.nvim downloads it for Linux, macOS and
 Windows when you install or update, and checks its checksum. Where there is no download for
-your version or machine it is built from source, which needs [Rust](https://rustup.rs)
-and takes about a minute.
+your version or machine it is built from source, which needs [Rust](https://rustup.rs) 1.89
+or newer and takes a minute or two.
 
 ### Without LazyVim
 
@@ -179,10 +179,12 @@ These are the defaults. You only need the ones you change.
     max_output_lines = 40,     -- longer output is cut, <leader>jo shows all (0: never cut)
     wrap_output = true,
     images = true,             -- real pictures where the terminal can; "sixel", "blocks", false
+    image_blocks = true,       -- coloured blocks where it can't
+    image_dots = nil,          -- how fine: "quadrant", "sextant", "octant"; nil: what fits
     image_max_height = 24,     -- in lines
     image_max_width = 100,     -- in columns
+    recolor_plots = true,      -- plots on white paper take your theme's colours, on screen only
     remote_images = true,      -- load pictures of text cells from the web
-    image_blocks = true,       -- coloured blocks where it can't
     border = "auto",           -- thick on the selected cell; "heavy" or "rounded" for all
     insert_buttons = true,     -- "+ Code  + Text" on the selected cell's bottom edge
     cell_actions = true,       -- "Run above  Run below  Delete" on its top edge
@@ -190,6 +192,7 @@ These are the defaults. You only need the ones you change.
     statusline = true,         -- kernel in lualine when the toolbar is off
     mouse = true,
     conceal_markdown = true,   -- hide the `# ` in front of text
+    wrap = true,               -- wrap long lines at a word; false: your own 'wrap'
     format_on_save = nil,      -- nil: like LazyVim; true: always; false: never
     folds = true,              -- za on headings and cells; false: your own 'foldmethod'
     notify_after = 10,         -- tell when a run this long (seconds) ends; false: never
@@ -233,7 +236,7 @@ cargo build --release && cargo test --release
 nvim --headless -u NONE -c "luafile tests/e2e.lua" -c cq   # and the other files in tests/
 ```
 
-The suites need `pip install ipykernel matplotlib pandas`; `tests/lsp.lua` also uses `ruff` and
+The suites need `pip install ipykernel ipywidgets tqdm matplotlib pandas`; `tests/lsp.lua` also uses `ruff` and
 `basedpyright`, `tests/auto_env.lua` needs uv and network.
 
 To release, raise the version in `Cargo.toml` and push a tag with that number (`v0.2.0`). The

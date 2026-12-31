@@ -15,6 +15,8 @@ local M = {}
 ---@field segments uraynus.Segment[]
 ---@field pictures {source: string, alt: string, width?: integer}[]
 
+local DEEPEST = 20 -- styles in each other; more is no text but an attempt to hang the editor
+
 M.PICTURE = "▣ " -- in front of the name of a picture
 
 -- stylua: ignore
@@ -109,8 +111,12 @@ function M.parse(text, links, maths)
     add(from, to, {}, { show = "" })
   end
 
+  local unclosed = {} ---@type table<string, boolean> marks with no end from some place on
   --- Where emphasis that opened with `mark` before `from` ends, if it does.
   local function closing(mark, from, last)
+    if unclosed[mark .. last] then
+      return nil
+    end
     local i = from
     while i <= last do
       local c = text:sub(i, i)
@@ -133,12 +139,19 @@ function M.parse(text, links, maths)
         i = i + 1
       end
     end
+    unclosed[mark .. last] = true
   end
 
   local function with(hl, group)
     local out = vim.list_extend({}, hl)
     out[#out + 1] = group
     return out
+  end
+
+  local function picture(from, to, hl, p)
+    pictures[#pictures + 1] = p
+    local name = M.is_file_name(p.alt) and vim.fs.basename(p.source):sub(1, 40) or p.alt
+    add(from, to, with(hl, "UraynusMdLink"), { show = M.PICTURE .. name, picture = true })
   end
 
   local parse
@@ -219,11 +232,7 @@ function M.parse(text, links, maths)
     if not dest or e - 1 > last then
       return nil
     end
-    alt = alt:sub(2, -2)
-    local source = target(dest:sub(2, -2))
-    pictures[#pictures + 1] = { source = source, alt = alt }
-    local name = M.is_file_name(alt) and vim.fs.basename(source):sub(1, 40) or alt
-    add(i, e - 1, with(hl, "UraynusMdLink"), { show = M.PICTURE .. name, picture = true })
+    picture(i, e - 1, hl, { source = target(dest:sub(2, -2)), alt = alt:sub(2, -2) })
     return e - 1
   end
 
@@ -285,9 +294,7 @@ function M.parse(text, links, maths)
       local alt = M.attribute(tag, "alt") or ""
       if source then
         local width = tonumber((M.attribute(tag, "width") or tag:match("width:%s*(%d+)px") or ""):match("^(%d+)p?x?$"))
-        pictures[#pictures + 1] = { source = source, alt = alt, width = width }
-        local label = M.is_file_name(alt) and vim.fs.basename(source):sub(1, 40) or alt
-        add(i, e - 1, with(hl, "UraynusMdLink"), { show = M.PICTURE .. label, picture = true })
+        picture(i, e - 1, hl, { source = source, alt = alt, width = width })
       else
         hide(i, e - 1)
       end
@@ -304,7 +311,7 @@ function M.parse(text, links, maths)
       hide(i, e - 1)
     else
       add(i, e - 1, with(hl, "UraynusMdBullet"), { show = SHOWN[name] or "", newline = name == "br" or nil })
-      if STYLES[name] and not tag:find("/>$") then
+      if STYLES[name] and not tag:find("/>$") and #open < DEEPEST then
         open[#open + 1] = { tag = name, hl = STYLES[name], url = name == "a" and M.attribute(tag, "href") or nil }
       end
     end
@@ -358,7 +365,7 @@ function M.parse(text, links, maths)
 
   function parse(from, last, hl, more)
     local i, begin = from, from
-    while i <= last do
+    while i <= last and #hl < DEEPEST do
       local start = starts[text:sub(i, i)]
       plain = start and begin < i and { begin, i - 1, hl, more } or nil
       local e = start and start(i, last, hl, more)

@@ -902,7 +902,11 @@ pub fn filetype_for(language: &str) -> String {
         "f#" | "fsharp" => "fsharp".into(),
         "bash" | "sh" => "sh".into(),
         "wolfram language" | "mathematica" => "mma".into(),
-        other => other.into(),
+        other => {
+            // Neovim takes no other characters
+            let allowed = |c: &char| c.is_ascii_alphanumeric() || "._-".contains(*c);
+            other.chars().filter(allowed).collect()
+        }
     }
 }
 

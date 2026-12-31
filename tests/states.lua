@@ -144,4 +144,32 @@ c = open()
 c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = vim.fn.tempname() require('uraynus.config').options.auto_install = false")
 try_all(c, "the engine is missing")
 c.stop()
+
+-- ───────────── :checkhealth ─────────────
+do
+  c = open()
+  c.lua("vim.cmd('checkhealth uraynus')")
+  local report
+  vim.wait(20000, function()
+    report = table.concat(c.api("buf_get_lines", 0, 0, -1, false), "\n")
+    return report:find("Other notebook plugins ~\n[^\n]+") ~= nil
+  end, 100)
+  check(report:find("pictures and HTML output: [^\n]*lazy%-uraynus") ~= nil, "health names the folders the engine writes to")
+  check(not report:find("ERROR"), "health finds no error here")
+  c.stop()
+end
+
+-- ───────────── a config from before the plugin was renamed ─────────────
+do
+  c = child.new({ setup = [[
+    _G.told = {}
+    vim.notify = function(m) told[#told + 1] = m end
+    require("uranus").setup({ boxed_cells = true, border = "heavy", binary = nil })
+  ]] })
+  local told = c.lua("return table.concat(told, '\\n')")
+  check(told:find('write require("uraynus")', 1, true) and told:find("no option `boxed_cells`", 1, true), "is told what to change: " .. told)
+  check(c.lua("return require('uraynus.config').border") == "heavy", "and goes on working")
+  c.stop()
+end
+
 finish()

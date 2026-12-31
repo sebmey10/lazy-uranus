@@ -341,6 +341,18 @@ do
   c.stop()
 end
 
+-- ───────────── characters of two columns ─────────────
+do
+  local c = child.new({ columns = 60 })
+  -- the "b" leaves one column free at the end of the row
+  c.open({ { "a = 1" }, { "b" .. ("数据"):rep(20) }, { "b" .. ("数据"):rep(13) .. "据" }, { "b" .. ("数据"):rep(40) } })
+  boxes_closed(c, "the edge is there on rows of wide characters")
+  c.lua("vim.api.nvim_buf_set_lines(buf, nb.layout(buf)[2].row, nb.layout(buf)[2].row + 1, false, { '# %% " .. ("数据"):rep(30) .. "' })")
+  c.settle()
+  boxes_closed(c, "a title is cut to fit")
+  c.stop()
+end
+
 -- ───────────── the toolbar fits ─────────────
 do
   local c = child.new({ columns = 120 })
@@ -538,6 +550,23 @@ do
   c.keys("<Esc>")
   row, col = c.find("Outline")
   c.click(row, col)
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+-- ───────────── Neovim's private functions may go any day ─────────────
+do
+  local c = child.new({ setup = "local api = vim.api api.nvim__redraw, api.nvim__ns_set, api.nvim__inspect_cell = nil, nil, nil" })
+  c.open({ { "x = 1", "code", "out\n" }, { "y = 2" } })
+  c.keys("Gox")
+  c.keys("<Esc>")
+  check(c.find("┃ ▶   y = 2") and c.find("▾   out"), "boxes and outputs without them")
+  c.lua([[
+    local st = nb.bufs[buf]
+    require("uraynus.rpc").handlers.cell({ nb = st.nb, cell = "cell1", state = "done", rendered = { lines = { { { "new" } } }, images = {}, files = {} } })
+  ]])
+  c.settle()
+  check(c.find("▾   new"), "a new output is drawn")
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end

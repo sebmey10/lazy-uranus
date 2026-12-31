@@ -134,7 +134,7 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             Ok(specs.iter().map(describe).collect())
         }
 
-        "start" | "restart" | "set_kernel" => {
+        "restart" | "set_kernel" => {
             let nb_id = p_str(p, "nb")?;
             let doc = st.doc(nb_id)?;
             if req.method == "set_kernel" {
@@ -143,9 +143,7 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
                 doc.kernel.remote = None;
                 picks::set(&doc.nb.path, name);
             }
-            if req.method != "start" || doc.kernel.state == KState::Off {
-                start_kernel(app, st, nb_id, req.method == "restart");
-            }
+            start_kernel(app, st, nb_id, req.method == "restart");
             Ok(json!(true))
         }
 
@@ -292,7 +290,7 @@ fn open(st: &mut State, p: &Value) -> Result<Value> {
         "language": language, "filetype": notebook::filetype_for(&language), "comment": doc.comment,
         "cells": cells, "python": python,
         "notice": doc.nb.notice, "recovery": found, "in_use": doc.recovery.other(),
-        "kernel": doc.nb.metadata["kernelspec"]["display_name"],
+        "kernel": doc.nb.metadata["kernelspec"]["display_name"].as_str(),
         "kernel_state": match doc.kernel.state {
             KState::Ready if doc.current.is_some() => "busy",
             KState::Ready => "idle",

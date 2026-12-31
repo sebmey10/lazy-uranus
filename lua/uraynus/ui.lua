@@ -124,8 +124,6 @@ function M.setup_highlights()
     UraynusError = "UraynusPromptError",
     UraynusDim = "UraynusFaint",
     UraynusImage = "Special",
-    UraynusRule = "UraynusCellBorder",
-    UraynusAnsiBold = "Bold",
   }) do
     set(name, { link = link })
   end
@@ -230,6 +228,17 @@ function M.blocks_option()
   return { cols = config.image_max_width, rows = config.image_max_height, dots = dots }
 end
 
+--- Draw a part of the screen again. The function for that isn't part of Neovim's stable API
+--- (yet): without it everything is drawn again.
+---@param opts {win?: integer, range?: integer[], flush?: boolean}
+function M.redraw(opts)
+  if vim.api.nvim__redraw then
+    vim.api.nvim__redraw(opts)
+  else
+    vim.cmd("redraw!")
+  end
+end
+
 ---@param level? "INFO"|"WARN"|"ERROR"
 function M.notify(message, level)
   vim.notify(message, vim.log.levels[level or "INFO"], { title = "lazy-uraynus" })
@@ -275,6 +284,7 @@ function M.show_text(title, text, ft)
     return
   end
   local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].filetype = ft or "text"
   vim.bo[buf].modifiable = false
