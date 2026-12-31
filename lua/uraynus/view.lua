@@ -783,6 +783,18 @@ function M.attach(win)
   v:sync()
 end
 
+--- With 'splitkeep' (LazyVim sets it) Neovim doesn't count virtual lines when a window gets
+--- smaller, and the cursor can end up below the window.
+function M.resized(win)
+  if M.views[win] and api.nvim_win_is_valid(win) then
+    api.nvim_win_call(win, function()
+      if vim.fn.winline() > vim.fn.winheight(0) then
+        vim.cmd("normal! zb")
+      end
+    end)
+  end
+end
+
 function M.detach(win)
   local v = M.views[win]
   if not v then

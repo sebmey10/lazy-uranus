@@ -406,11 +406,11 @@ mod tests {
         assert_eq!(out.get_pixel(10, 10).0[3], 0, "the corner is paper");
         assert_eq!(out.get_pixel(40, 30).0, blue);
         assert_eq!(out.get_pixel(50, 30).0, [255; 4], "white inside stays");
-        // but a mask that is half white is a picture
+        // but a mask with a white quarter is a picture
         let mut img = paper(100, 100);
         for y in 20..80 {
             for x in 20..80 {
-                if x < y + 20 {
+                if x < 50 || y >= 50 {
                     img.put_pixel(x, y, Rgba([30, 60, 160, 255]));
                 }
             }

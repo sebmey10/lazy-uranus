@@ -230,6 +230,16 @@ do -- an output above pushes the cell one types in down
   c.stop()
 end
 
+do -- LazyVim's 'splitkeep': a panel that opens below must not cover the cursor
+  local c = child.new({ lines = 40, setup = "vim.o.splitkeep, vim.o.scrolloff = 'screen', 4" })
+  c.open({ { "a = 1", "code", ("line\n"):rep(12) }, { ("x\n"):rep(14) .. "last = 1" }, { "b = 2" } })
+  c.keys("/last<CR>")
+  c.lua("vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, { split = 'below', win = -1, height = 12 })")
+  c.settle()
+  check(c.lua("return vim.fn.winline() <= vim.fn.winheight(0)") and c.find("last = 1") ~= nil, "the cursor stays in a window that gets smaller")
+  c.stop()
+end
+
 -- ───────────── outputs follow their cells ─────────────
 do
   local c = child.new({ lines = 40 })
