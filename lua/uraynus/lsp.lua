@@ -64,24 +64,45 @@ local function is_import(text)
   return text:match("^%s*import%s") or text:match("^%s*from%s")
 end
 
---- Turn an answer about the masked text into one about the buffer, in place.
-local function restore_answer(value, buf, mask)
+--- The notebook a part of an answer is about: what it says itself, else its surroundings.
+local function subject(value, around)
+  local uri = value.uri or value.targetUri or vim.tbl_get(value, "textDocument", "uri")
+  if uri then
+    return M.notebook_of({ textDocument = { uri = uri } })
+  end
+  return around
+end
+
+--- Is this place in the line at the end that only the masked text has (names used in hidden
+--- lines), or a hint inside a hidden line?
+local function is_outside(item, buf, mask)
+  local count = api.nvim_buf_line_count(buf)
+  local line = vim.tbl_get(item, "range", "start", "line")
+  local hint = vim.tbl_get(item, "position", "line")
+  return line and line >= count or hint and (hint >= count or mask.hidden[hint])
+end
+
+--- Turn an answer about masked text into one about the buffer, in place. An answer can be
+--- about several files (a rename), and about none of them being a notebook.
+---@param buf? integer the notebook this part is about
+local function restore_answer(value, buf)
   if type(value) ~= "table" then
     return
   end
+  buf = subject(value, buf)
+  local mask = buf and masked(buf)
   if vim.islist(value) then
-    -- the masked text has one extra line at the end (names used in hidden lines)
-    local count = api.nvim_buf_line_count(buf)
     for i = #value, 1, -1 do
-      local item = value[i]
-      local line = vim.tbl_get(item, "range", "start", "line")
-      local hint = vim.tbl_get(item, "position", "line")
-      if line and line >= count or hint and (hint >= count or mask.hidden[hint]) then
+      local about = type(value[i]) == "table" and subject(value[i], buf)
+      if about and masked(about) and is_outside(value[i], about, masked(about)) then
         table.remove(value, i)
       end
     end
   end
   if type(value.newText) == "string" then
+    if not mask then
+      return
+    end
     value.newText = ipython.restore(value.newText, mask.originals)
     local range = value.range
     local at_row_start = range and range.start.character == 0 and vim.deep_equal(range.start, range["end"])
@@ -96,8 +117,14 @@ local function restore_answer(value, buf, mask)
     end
     return
   end
-  for _, v in pairs(value) do
-    restore_answer(v, buf, mask)
+  for key, v in pairs(value) do
+    if key == "changes" then
+      for uri, edits in pairs(v) do
+        restore_answer(edits, M.notebook_of({ textDocument = { uri = uri } }))
+      end
+    else
+      restore_answer(v, buf)
+    end
   end
 end
 
@@ -133,7 +160,9 @@ local function with_live_value(buf, params, callback)
   end
 end
 
-local last_notebook ---@type integer? resolve requests don't say which buffer they are for
+--- The notebook that completion items and code actions were last asked for: resolving one
+--- doesn't say where it came from. nil when that was another file.
+local last_asked ---@type integer?
 
 --- Stand between Neovim and a Python server, for notebook buffers only.
 local function wrap(client)
@@ -167,20 +196,18 @@ local function wrap(client)
       end)
       return true, -1
     end
-    last_notebook = buf or last_notebook
+    if method == "textDocument/completion" or method == "textDocument/codeAction" then
+      last_asked = buf
+    end
     if buf and method == "textDocument/completion" then
       callback = require("uraynus.complete").listen(buf, params, callback)
     elseif buf and method == "textDocument/hover" and client.name ~= "ruff" then
       callback = with_live_value(buf, params, callback)
     end
-    local target = buf or (method:find("/resolve$") and last_notebook)
-    if target and restored_methods[method] then
-      local original = callback
+    if restored_methods[method] then
+      local about, original = buf or method:find("/resolve$") and last_asked or nil, callback
       callback = function(err, result)
-        local mask = api.nvim_buf_is_loaded(target) and masked(target)
-        if mask then
-          restore_answer(result, target, mask)
-        end
+        restore_answer(result, about)
         original(err, result)
       end
     end
@@ -188,11 +215,7 @@ local function wrap(client)
   end
 
   client.handlers["workspace/applyEdit"] = function(err, params, ctx)
-    local target = last_notebook
-    local mask = target and api.nvim_buf_is_loaded(target) and masked(target)
-    if mask then
-      restore_answer(params.edit, target, mask)
-    end
+    restore_answer(params.edit)
     return vim.lsp.handlers["workspace/applyEdit"](err, params, ctx)
   end
 end

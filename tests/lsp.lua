@@ -102,6 +102,14 @@ else
     check(vim.deep_equal(got, want), label .. ": " .. table.concat(got, " "))
   end
 
+  -- (servers read the folder when they start)
+  local util = {}
+  for i = 1, 60 do
+    util[i] = "# " .. i
+  end
+  vim.list_extend(util, { "def helper():", "    return 1" })
+  vim.fn.writefile(util, dir .. "/util_of_test.py")
+
   local lines = {
     "# %% [markdown]",
     "# x = 1  two spaces stay  ",
@@ -166,6 +174,21 @@ else
   local renamed = text(buf)
   check(renamed:find("%time result = 1 + 1", 1, true) and renamed:find("display(result)", 1, true), "rename reaches the %time line")
   check(not renamed:find("uraynus", 1, true) and renamed:find("%%bash\necho \"don't", 1, true) ~= nil, "and touches nothing else")
+
+  -- a rename that reaches another file, further down than the notebook is long
+  buf = open({ "# %%", "from util_of_test import helper", "", "# %%", "helper()", "!echo {helper()}" })
+  start(buf, "basedpyright")
+  vim.wait(2000)
+  local uses = request("basedpyright", "textDocument/references", 4, 1, { context = { includeDeclaration = true } })
+  local at = vim.tbl_map(function(r)
+    return vim.fs.basename(r.uri) .. ":" .. r.range.start.line
+  end, uses or {})
+  table.sort(at)
+  check(#at == 3 and at[3] == "util_of_test.py:60", "references in other files: " .. table.concat(at, " "))
+  rename, client = request("basedpyright", "textDocument/rename", 4, 1, { newName = "assist" })
+  vim.lsp.util.apply_workspace_edit(rename, client.offset_encoding)
+  check(text(buf):find("import assist\n\n# %%\nassist()", 1, true) ~= nil, "rename in the notebook")
+  check(api.nvim_buf_get_lines(vim.fn.bufnr(dir .. "/util_of_test.py"), 60, 61, false)[1] == "def assist():", "and in the module")
 
   -- a completion that adds an import, in a notebook that starts with text
   buf = open({ "# %% [markdown]", "# Title", "", "# %%", "OrderedDic" })

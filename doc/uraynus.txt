@@ -40,7 +40,7 @@ In notebooks. `<leader>j` is the `prefix` option.
   <leader>jR        run all                  <leader>ju    run all above
   <leader>je        run this and all below   <leader>ji    interrupt
   <leader>j0        restart the kernel       <leader>jX    restart and run all
-  <leader>jk        choose a kernel          <leader>jh    kernel's documentation
+  <leader>jk        choose a kernel          <leader>jh    ask the kernel
 
   <leader>ja        new cell above           <leader>jb    new cell below
   <leader>jB        new text cell below      <leader>jd    delete the cell
@@ -57,8 +57,8 @@ In notebooks. `<leader>j` is the `prefix` option.
 <S-CR> and <C-CR> need a terminal that can tell them from <CR>: kitty,
 Ghostty, WezTerm and foot can.
 
-With the mouse: the left column of a cell runs it, the arrow next to an
-output folds it, and the bar at the top has Run all, + Code, + Text, Outline and the
+With the mouse: the left column of a cell runs it, the arrow next to an output
+folds it, and the bar at the top has Run all, + Code, + Text, Outline and the
 kernel's menu.
 
 ==============================================================================
