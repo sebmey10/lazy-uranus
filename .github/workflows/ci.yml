@@ -32,6 +32,16 @@ jobs:
       - run: cargo clippy --release --locked -- -D warnings
       - run: cargo test --release --locked
 
+  # The oldest Rust that works is told in Cargo.toml and the README.
+  oldest-rust:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.89.0
+      - run: cargo check --locked
+
   # People get the engine of the plugin's version, so once a version is released its
   # engine must not change any more.
   version:

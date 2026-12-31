@@ -141,9 +141,6 @@ impl Opts {
         if let Some(n) = p["width"].as_u64() {
             self.width = n.max(20) as usize;
         }
-        if let Some(dir) = p["image_dir"].as_str() {
-            self.image_dir = dir.into();
-        }
         if let Some(blocks) = p.get("blocks") {
             let size = |name: &str, default| blocks[name].as_u64().unwrap_or(default) as u32;
             self.blocks = blocks.is_object().then(|| Blocks {

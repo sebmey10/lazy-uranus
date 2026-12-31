@@ -226,10 +226,12 @@ The defaults: >lua
       wrap_output = true,
       images = true,            -- real pictures where the terminal can;
                                 -- "sixel", "blocks", false
+      image_blocks = true,      -- coloured blocks where it can't
+      image_dots = nil,         -- how fine: "quadrant", "sextant", "octant"
       image_max_height = 24,    -- lines
       image_max_width = 100,    -- columns
+      recolor_plots = true,     -- white plots in the colours of the theme
       remote_images = true,     -- pictures of text cells from the web
-      image_blocks = true,      -- coloured blocks where it can't
       border = "auto",          -- thick when selected; "heavy", "rounded"
       insert_buttons = true,    -- "+ Code  + Text" on the bottom edge
       cell_actions = true,      -- Run above, Run below, Delete
@@ -237,6 +239,7 @@ The defaults: >lua
       statusline = true,        -- kernel in lualine when there is no toolbar
       mouse = true,
       conceal_markdown = true,  -- hide the "# " in front of text
+      wrap = true,              -- wrap at a word; false: as 'wrap' is set
       format_on_save = nil,     -- nil: like LazyVim; true; false
       folds = true,             -- fold sections and cells; false: as set
       notify_after = 10,        -- seconds; false: never

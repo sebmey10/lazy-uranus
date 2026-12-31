@@ -21,7 +21,7 @@ and `picture` and `for_terminal`, which take a moment.
 |---|---|---|
 | `hello` | – | `{version}` (Cargo version; Lua warns when it differs from the plugin) |
 | `open` | `path`, `reload?`, `recover?`, `lines?`, `markers?` | `{nb, lines, markers, cells, filetype, comment, kernel, kernel_state, python, notice, recovery, in_use…}` (buffer text in percent format) |
-| `configure` | `max_lines?`, `width?`, `page?: {bg, fg} \| false`, `blocks?: {cols?, rows?, dots?} \| false`, `image_dir?`, `auto_kernel?` (see below) | the outputs that look different now: a list of `cell` events |
+| `configure` | `max_lines?`, `width?`, `page?: {bg, fg} \| false`, `blocks?: {cols?, rows?, dots?} \| false`, `auto_kernel?` (see below) | the outputs that look different now: a list of `cell` events |
 | `sync` | `nb`, `lines`, `markers` | `{markers}`: buffer → notebook model; cell ids follow the extmark `markers` |
 | `save` | `nb`, `lines`, `markers`, `path?`, `force?`, `rename?` | `{markers}`: sync, then write. An error, and nothing written, when the file was changed by another program, is read-only, or is another existing file, unless `force` (`:w!`). `rename`: the notebook lives at `path` from now on (`:saveas`) |
 | `snapshot` | `nb`, `lines`, `markers` | `true`: the buffer's text for the recovery copy; the notebook itself is untouched |
@@ -30,7 +30,7 @@ and `picture` and `for_terminal`, which take a moment.
 | `execute_code` | `nb`, `code` | `true`: run code that isn't a cell (a selection). Its `cell` events carry the id `selection`; nothing of it is saved, the execution count stays, and a failure stops no waiting cell |
 | `interrupt` | `nb` | `true`; see "Running cells" |
 | `kernels` | `cwd` | `[{name, display_name, language, source, needs_ipykernel, path}]`, best first; `path` is the environment or interpreter |
-| `start` / `restart` | `nb` | `true`; progress as `kernel` events |
+| `restart` | `nb` | `true`; progress as `kernel` events |
 | `set_kernel` | `nb`, `name` | `true`; remembered for this notebook on this machine |
 | `connect` | `nb`, `url`, `name?` | see "Remote kernels" |
 | `shutdown` / `disconnect` / `close` | `nb` | `true`. `disconnect` leaves a remote kernel running and goes back to local ones; `close` does too, and forgets the notebook |
@@ -165,7 +165,7 @@ browser shows it (`http://host:8888/?token=…`, also `…/user/me/lab`), answer
 
 `running` says who uses a kernel that runs already (or its state); null means "start a new
 one". `connect {nb, url, name}` then uses that one: `true`, and `kernel` events as for
-`start`. `set_kernel` goes back to a local kernel.
+`restart`. `set_kernel` goes back to a local kernel.
 
 - The token is kept in memory only. It is not in the notebook, in events or in errors.
 - `close` and quitting Neovim **leave the kernel running**; `connect` finds it again.

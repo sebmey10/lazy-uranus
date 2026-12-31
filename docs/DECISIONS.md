@@ -16,7 +16,7 @@ date, decision, why, what it rules out.
    and 1-space indent).
 5. **Outputs are virtual lines**, never buffer text: undo, LSP and formatting never see
    them. Images use snacks.nvim (kitty protocol) when available, else colored
-   half-blocks rendered by the engine.
+   half-blocks rendered by the engine. (Pictures: superseded by 38 and 54.)
 6. **`buftype` stays normal** (no `acwrite`): Neovim 0.11's `vim.lsp.enable` only
    attaches to `buftype == ""` buffers. BufReadPre/BufReadPost/BufWritePost are fired by
    hand because BufReadCmd/BufWriteCmd suppress them, and LazyVim hangs LSP loading on
@@ -34,16 +34,19 @@ date, decision, why, what it rules out.
     a padding virtual line), outputs sit below the box, markdown has no frame, the cell
     under the cursor is brighter. Box colours are blended from `Normal` so every
     colorscheme gets them. `boxed_cells = false` keeps the classic Jupyter rules.
+    The look is that of 22, 49 and 50 now; `boxed_cells` is gone.
 12. **Insert buttons live only under the selected cell**, not between every pair of
     cells: a terminal has no hover, and a bar after every cell would double the
     clutter. Clicks on virtual lines are resolved by comparing `getmousepos()` screen
     rows with `screenpos()` of the owning line (Neovim reports the next real line).
+    Superseded by 49.
 13. **Outlined boxes with a button column** (2026-12, from the maintainer's sketch): top
     edge is an overlay on the `# %%` row, the `│ ▶ │` column is inline virtual text at
     col 0 of every code row (`right_gravity = false`, so typing stays to its right), the
     right edge is `virt_text_win_col`, the bottom edge is the first virtual line under
     the cell. Inline virtual text needs Neovim 0.10; 0.9 falls back to shaded panels.
     Clicks in the column (5 cells) on any box row, real or virtual, run the cell.
+    Superseded by 49 and 50: the left side is in 'statuscolumn' now.
 14. **Zero-setup Python kernels** (2026-12, asked by the maintainer: "no setup, it should
     know better than I do"). The engine prepares an environment before the first kernel
     start: ipykernel into a bare project venv, `uv sync` for a uv project without a venv,
@@ -66,15 +69,17 @@ date, decision, why, what it rules out.
 18. **The box grows to hold the line being typed** (2026-12, from real use: new cells
     "couldn't be typed into"). `layout()` extends a cell's `anchor` to an empty cell's
     blank line and to a trailing blank line under the cursor; the engine still strips
-    trailing blanks on sync, so nothing changes in the saved notebook.
+    trailing blanks on sync, so nothing changes in the saved notebook. Superseded by 49.
 19. **The plugin draws the cursor line in notebook windows** (`cursorlineopt=number`,
     an `hl_eol` extmark on the cursor row). The native CursorLine paints the whole
     screen line, inline virtual text included, so it ran through the ▶ column.
+    No longer needed since the column isn't text (49).
 20. **Markdown HTML and tables are drawn as replacement lines**: the line's text is
     concealed and an inline virtual text with the rendered chunks takes its place
     (multi-group chunks, 0.10+). The cursor's line is left raw, so editing shows the
     source as before. Headings can't be bigger in a terminal; they get weight instead
-    (bold, tinted band for H1–H3, rule under H1/H2).
+    (bold, tinted band for H1–H3, rule under H1/H2). Superseded by 59 and 60, except for
+    headings: weight and colour, and a rule under H1.
 21. **Heavy box borders by default** (asked for thicker lines); `border = "rounded"`
     keeps the earlier thin look.
     Superseded by 22: thick borders now mark the selected cell.
@@ -138,7 +143,7 @@ date, decision, why, what it rules out.
     is recognised and replaced; a file that only has the text (`# %%` first) opens as a
     notebook. `:saveas a.py` makes the buffer that script. `x://…/a.ipynb` is not ours.
 40. **Every output that arrives makes the buffer modified**, not only a finished cell: it is
-    what `:q` and a reload from disk go by.
+    what `:q` and a reload from disk go by. Since 47 already the start of a run does.
 41. **An interrupt is followed by a harmless question to the kernel**: ipykernel sees a
     signal during `await` only when its event loop wakes up.
 42. **'formatoptions' loses `r` and `o` while the cursor is on a code cell's `# %%` line**:
@@ -205,3 +210,16 @@ date, decision, why, what it rules out.
 61. **The comment sign of text cells is never shown and the cursor can't enter it.** Lists go
     on after Enter and pasted lines get the sign by looking at what changed, not with
     mappings: those belong to completion and pairs plugins.
+62. **A notebook is somebody else's file** (2026-12-31). What it says is shown, never run: names
+    are escaped where Neovim would read `%{…}`, addresses of links lose their control characters
+    (Neovim passes them to the terminal as they are), nesting and sizes have limits, because an
+    output that takes the engine down takes every kernel along. `tests/hostile.lua` has the
+    examples. Pictures of text cells are loaded from the web when they come on screen, as in
+    Jupyter (`remote_images`), but never from a Windows share, which would be told the user's
+    name and password hash. Interactive charts run their JavaScript in the browser, only when
+    asked for.
+63. **The filetype of a notebook has priority over everybody else's**: snacks.nvim calls a file
+    above 1.5 MB a "bigfile" and switches off completion, folds and more. The plots in it are
+    what is big, not the text.
+64. **`require("uranus")` still works**, with a message that it has another name. The command
+    `:Uranus` and the option `boxed_cells` are gone; options nobody knows are named at setup.

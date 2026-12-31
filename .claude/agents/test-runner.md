@@ -5,16 +5,8 @@ tools: Bash, Read, Grep
 model: haiku
 ---
 
-Run, from the repository root (stop at the first step that fails to build):
-
-1. `cargo fmt --check`
-2. `cargo clippy --release -- -D warnings`
-3. `cargo test --release`
-4. `cargo build --release`
-5. `nvim --headless -u NONE -c "luafile tests/e2e.lua"`
-6. `nvim --headless -u NONE -c "luafile tests/kernel_ops.lua"`
-
-(The Neovim tests need `python3 -m pip install ipykernel matplotlib`.)
+Run, from the repository root, the commands under "Checks before you push" in `AGENTS.md`, in
+that order. Stop at the first step that fails to build.
 
 Report:
 - one line per step: `PASS` / `FAIL` / `SKIPPED (why)`;
