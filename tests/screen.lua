@@ -215,6 +215,21 @@ do
   c.stop()
 end
 
+do -- an output above pushes the cell one types in down
+  local c = child.new({ lines = 20 })
+  c.open({ { "a = 1" }, { "b = 2" } })
+  c.keys("GA3")
+  c.lua([[
+    local x = nb.layout(buf)[1]
+    nb.bufs[buf].cells[x.id] = { state = "done", count = 1, rendered = { lines = {}, images = {}, files = {}, truncated = 0 } }
+    for i = 1, 14 do nb.bufs[buf].cells[x.id].rendered.lines[i] = { { "line " .. i } } end
+    view.touch(buf, x)
+  ]])
+  c.settle()
+  check(c.find("b = 23") ~= nil and c.find("+ Code ━") ~= nil, "its box stays whole on the screen")
+  c.stop()
+end
+
 -- ───────────── outputs follow their cells ─────────────
 do
   local c = child.new({ lines = 40 })

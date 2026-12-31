@@ -572,6 +572,7 @@ function View:sync()
     end
   end
   local grown = self.cell and self.drawn[self.cell] ~= self.cell.rev
+  local line = self.win == api.nvim_get_current_win() and vim.fn.winline()
   -- the cells on screen now; the others too unless there are very many (a big notebook that
   -- was just opened or got another width): then they follow bit by bit
   local _, first = cells.drawn_at(st, vim.fn.line("w0", self.win) - 1)
@@ -583,6 +584,9 @@ function View:sync()
         M.sync(self.buf)
       end
     end, 5)
+  end
+  if not grown and line and self.cell and self.row >= self:bottom(self.cell) then
+    grown = vim.fn.winline() ~= line -- an output above pushed the cell down
   end
   if grown then
     self:reveal()
