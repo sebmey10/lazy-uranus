@@ -12,9 +12,16 @@ function M.setup(buf)
   end
   if config.mouse then
     for _, click in ipairs({ "<LeftMouse>", "<2-LeftMouse>", "<3-LeftMouse>", "<4-LeftMouse>" }) do
-      map({ "n", "i", "x" }, click, function()
+      local function on_click()
         require("uraynus.mouse").click(click)
-      end, "Click (▶ runs the cell)")
+      end
+      -- also outside of notebooks: a click on ▶ may come while another window has the focus
+      for _, mode in ipairs({ "n", "i" }) do
+        if vim.fn.maparg(click, mode) == "" then
+          vim.keymap.set(mode, click, on_click, { desc = "Click (notebook buttons)" })
+        end
+      end
+      map({ "n", "i", "x" }, click, on_click, "Click (▶ runs the cell)")
     end
   end
   if not config.keys then

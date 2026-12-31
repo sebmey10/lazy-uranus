@@ -317,7 +317,7 @@ end
 local function replace(line, s, e, chunks)
   conceal(line, s, e)
   if #chunks > 0 then
-    mark(line, s, s, { virt_text = chunks, virt_text_pos = "inline", priority = 215 })
+    insert(line, s, chunks)
   end
 end
 

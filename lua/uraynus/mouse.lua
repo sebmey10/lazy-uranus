@@ -126,40 +126,23 @@ local function target(view, pos)
   end
 end
 
-local function press_at(pos, first)
+---@param key string the click, passed on when there is nothing to press
+function M.click(key)
+  local pos = vim.fn.getmousepos()
   local view = require("uraynus.view").views[pos.winid]
-  if not view or pos.line == 0 then
-    return false
+  local press, every
+  if view and pos.line > 0 then
+    press, every = target(view, pos)
   end
-  local press, every = target(view, pos)
   if not press then
-    return false
+    return api.nvim_feedkeys(vim.keycode(key), "in", false) -- i: before the drag that may follow
   end
   api.nvim_set_current_win(pos.winid)
   if api.nvim_get_mode().mode:find("^[vV\22]") then
     vim.cmd("normal! \27")
   end
-  if first or every then
+  if key == "<LeftMouse>" or every then
     press() -- else the second half of a double click: the first click did it
-  end
-  return true
-end
-
----@param key string the click, passed on when there is nothing to press
-function M.click(key)
-  if not press_at(vim.fn.getmousepos(), key == "<LeftMouse>") then
-    api.nvim_feedkeys(vim.keycode(key), "n", false)
-  end
-end
-
---- A click on the left column while another window has the focus: the keys of the notebook
---- don't apply there.
-function M.column_click(_, clicks, button)
-  if button == "l" and require("uraynus.config").mouse then
-    local pos = vim.fn.getmousepos()
-    vim.schedule(function()
-      press_at(pos, clicks == 1)
-    end)
   end
 end
 
