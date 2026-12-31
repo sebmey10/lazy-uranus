@@ -15,7 +15,7 @@ run() {
   esac
   local suite=$!
   while kill -0 $suite 2>/dev/null; do
-    if [ $((SECONDS - start)) -gt 400 ]; then
+    if [ $((SECONDS - start)) -gt 300 ]; then
       echo "FAIL it hangs" >>"$log"
       kill -9 $suite
     fi
