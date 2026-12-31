@@ -724,12 +724,15 @@ mod tests {
     #[test]
     fn charts_become_pages() {
         let o = opts("charts");
-        let spec = json!({"data": [{"y": [1, 2]}], "layout": {"title": {"text": "Loss"}}});
+        let title = "\u{1b}[31mLoss\u{7}</script><!--";
+        let spec = json!({"data": [{"y": [1, 2]}], "layout": {"title": {"text": title}}});
         let data = json!({"application/vnd.plotly.v1+json": spec, "text/plain": "Figure()"});
         let r = render(&[display_data(data)], &o);
         let html = std::fs::read_to_string(&r.files[0]).unwrap();
         assert!(html.contains("Plotly.newPlot") && html.contains("\"y\":[1,2]"));
-        assert!(line_text(&r.lines[0]).contains("interactive plotly chart “Loss” · <leader>jo"));
+        assert!(!html.contains("Loss\u{7}<"), "a title can't end the script");
+        let label = "interactive plotly chart “Loss</script><!--” · <leader>jo";
+        assert!(line_text(&r.lines[0]).contains(label), "{:?}", r.lines);
         // the library's own page is used when there is one
         let altair =
             json!({"text/html": "<script>vegaEmbed()</script>", "text/plain": "alt.Chart(...)"});

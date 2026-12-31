@@ -1,6 +1,7 @@
 //! Interactive charts (plotly, vega): a terminal can't run their JavaScript, so they
 //! become standalone HTML pages for the browser.
 
+use super::text::plain;
 use serde_json::Value;
 
 const PLOTLY_JS: &str = "https://cdn.plot.ly/plotly-4.4.0.min.js";
@@ -37,13 +38,16 @@ fn chart_title(kind: &str, spec: &Value) -> String {
         &spec["title"]
     };
     match title.as_str().or(title["text"].as_str()) {
-        Some(t) => format!("interactive {kind} chart “{t}”"),
+        Some(t) => {
+            let title = plain(t).replace('\n', " ");
+            format!("interactive {kind} chart “{title}”")
+        }
         None => format!("interactive {kind} chart"),
     }
 }
 
 fn chart_page(kind: &str, spec: &Value) -> String {
-    let json = spec.to_string().replace("</", "<\\/");
+    let json = spec.to_string().replace('<', "\\u003c"); // no text in it can end the script
     if kind == "plotly" {
         return format!(
             "<script src=\"{PLOTLY_JS}\"></script>\
