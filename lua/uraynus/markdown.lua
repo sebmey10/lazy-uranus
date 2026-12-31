@@ -22,6 +22,8 @@ local api = vim.api
 ---@field block? {[1]: integer, [2]: integer} lines that show their source together
 ---@field below? table[] chunks: a virtual line under it
 ---@field pictures {source: string, alt: string, width?: integer}[] shown below the line
+---@field whole string the line as it is in the buffer
+---@field alone? boolean it looks like this whatever the other lines are
 
 --- Maths as the engine reads it: source → lines, false while it is asked.
 ---@type table<string, string[]|false>
@@ -535,16 +537,24 @@ end
 ---@param comment string comment leader of the notebook's language
 ---@param raw boolean a raw cell: no markdown in it
 ---@param changed fun() called when it looks different: maths was read
+---@param before? uraynus.MarkdownLine[] what it was until now: lines that are the same are kept
 ---@return uraynus.MarkdownLine[]
-function M.parse(text, comment, raw, changed)
+function M.parse(text, comment, raw, changed, before)
   local lines = {}
+  local known = {} ---@type table<string, uraynus.MarkdownLine[]>
+  for _, line in ipairs(before or {}) do
+    if line.alone then
+      known[line.whole] = known[line.whole] or {}
+      table.insert(known[line.whole], line)
+    end
+  end
   local ctx = { links = {}, missing = {} } ---@type uraynus.MarkdownContext
   for i, l in ipairs(vim.split(text, "\n", { plain = true })) do
     local s = 0
     if l:sub(1, #comment) == comment then
       s = #comment + (l:sub(#comment + 1, #comment + 1) == " " and 1 or 0)
     end
-    local line = { s = s, text = l:sub(s + 1), marks = {}, pictures = {} }
+    local line = { s = s, text = l:sub(s + 1), whole = l, marks = {}, pictures = {} }
     lines[i] = line
     mark(line, s, #l, { hl_group = raw and "UraynusRaw" or "UraynusMarkdown", priority = 200 })
     local name, url = line.text:match("^%s*%[([^%]^][^%]]*)%]:%s*<?([^%s>]+)")
@@ -610,8 +620,12 @@ function M.parse(text, comment, raw, changed)
       line.rows = function(width)
         return { { { ("─"):rep(math.min(width, 60)), "UraynusMdTable" } } }
       end
+    elseif next(ctx.links) == nil and next(known[line.whole] or {}) then
+      lines[i] = table.remove(known[line.whole])
     else
+      local missing = #ctx.missing
       text_line(line, ctx)
+      line.alone = next(ctx.links) == nil and #ctx.missing == missing
     end
     i = i + 1
   end
@@ -647,30 +661,36 @@ end
 
 -- ───────────────────────────── placing it ─────────────────────────────
 
+---@class uraynus.PlacedLine
+---@field look string
+---@field below integer virtual lines under it
+---@field [integer] {[1]: integer, [2]: integer} its extmarks: id and column
+
 --- Set the marks of a text cell.
 ---@param lines uraynus.MarkdownLine[]
 ---@param first integer row of the first line
 ---@param cursor_row integer that line shows its source
 ---@param selected? integer[] rows from … to that are selected
 ---@param width integer columns of the text area
----@param set fun(row: integer, col: integer, opts: table) set an extmark
+---@param start fun(line: uraynus.MarkdownLine, row: integer, look: string): uraynus.PlacedLine, boolean
+---  called for each line; the second result says that it looks like that already
+---@param set fun(row: integer, col: integer, opts: table) set an extmark of that line
 ---@param picture fun(line: uraynus.MarkdownLine, i: integer): table[] the pictures of a line, as rows
 ---@return integer below how many virtual lines there are under the last line
-function M.place(lines, first, cursor_row, selected, width, set, picture)
+function M.place(lines, first, cursor_row, selected, width, start, set, picture)
   local hide = config.conceal_markdown
+  local function is_selected(row)
+    return selected ~= nil and row >= selected[1] and row <= selected[2]
+  end
   local function visible(chunks, row)
-    if not selected or row < selected[1] or row > selected[2] then
+    if not is_selected(row) then
       return chunks
     end
     return vim.tbl_map(function(c)
       return { c[1], vim.list_extend(type(c[2]) == "table" and { unpack(c[2]) } or { c[2] }, { "Visual" }) }
     end, chunks)
   end
-  local below
-  for i, line in ipairs(lines) do
-    local row = first + i - 1
-    local block = line.block or { i, i }
-    local source = not hide or cursor_row - first + 1 >= block[1] and cursor_row - first + 1 <= block[2]
+  local function place(line, i, row, source)
     if line.fill then
       set(row, 0, { line_hl_group = line.fill, priority = 150 })
     end
@@ -682,7 +702,7 @@ function M.place(lines, first, cursor_row, selected, width, set, picture)
         set(row, m[1], vim.tbl_extend("force", { strict = false }, m[2]))
       end
     end
-    below = line.below and hide and { line.below } or {}
+    local below = line.below and hide and { line.below } or {}
     if not source and line.hidden then
       set(row, 0, { end_row = row, conceal_lines = "" })
     elseif not source and line.rows then
@@ -704,8 +724,19 @@ function M.place(lines, first, cursor_row, selected, width, set, picture)
     if #below > 0 then
       set(row, 0, { virt_lines = below, right_gravity = false })
     end
+    return #below
   end
-  return #below
+  local placed, known
+  for i, line in ipairs(lines) do
+    local row = first + i - 1
+    local block = line.block or { i, i }
+    local source = not hide or cursor_row - first + 1 >= block[1] and cursor_row - first + 1 <= block[2]
+    placed, known = start(line, row, ("%s %s %d"):format(source, is_selected(row), width))
+    if not known then
+      placed.below = place(line, i, row, source)
+    end
+  end
+  return placed.below
 end
 
 return M

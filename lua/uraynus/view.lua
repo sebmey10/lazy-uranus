@@ -35,6 +35,7 @@ local M = {}
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
 ---@field drawn table<uraynus.Cell, integer> `rev` of the cell when those were made
 ---@field shown table<uraynus.Cell, table> the extmark with its virtual lines, as it was set
+---@field placed table<uraynus.Cell, table<uraynus.MarkdownLine, uraynus.PlacedLine>> extmarks of a text cell's lines
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
 ---@field room table<uraynus.Cell, integer> virtual lines a running cell had before
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
@@ -342,6 +343,47 @@ function View:clear_marks(c)
   self.marks[c] = nil
 end
 
+--- Set the marks of a text cell's lines: of those that look different now, since this happens
+--- for every move of the cursor.
+function View:place_text(c)
+  local before, now = self.placed[c] or {}, {}
+  local placed
+  local function is_at(m, row)
+    return vim.deep_equal(api.nvim_buf_get_extmark_by_id(self.buf, self.ns, m[1], {}), { row, m[2] })
+  end
+  local function start(line, row, look)
+    placed = before[line]
+    if placed and placed.look == look and #line.pictures == 0 then
+      if #placed == 0 or is_at(placed[1], row) and is_at(placed[#placed], row) then
+        before[line], now[line] = nil, placed
+        return placed, true
+      end
+    end
+    placed = { look = look }
+    now[line] = placed
+    return placed, false
+  end
+  local function set(row, col, opts)
+    opts.undo_restore = false
+    placed[#placed + 1] = { api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts), col }
+  end
+  local function picture(line, i)
+    return self:text_pictures(c, line, i)
+  end
+  self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, start, set, picture)
+  self:clear_text(before)
+  self.placed[c] = now
+end
+
+---@param lines? table<uraynus.MarkdownLine, uraynus.PlacedLine>
+function View:clear_text(lines)
+  for _, placed in pairs(lines or {}) do
+    for _, m in ipairs(placed) do
+      api.nvim_buf_del_extmark(self.buf, self.ns, m[1])
+    end
+  end
+end
+
 --- Are these the virtual lines a code cell has already, at the same place?
 function View:has_lines(c, row, opts)
   local id, old = (self.marks[c] or {})[1], self.shown[c]
@@ -367,13 +409,14 @@ function View:update(c)
     if c.markdown_text ~= c.text then
       c.markdown_text = c.text
       c.markdown = markdown.parse(c.text, state(self.buf).comment, c.kind == "raw", function()
-        c.markdown_text = nil
+        c.markdown_text, c.markdown = nil, nil
         M.touch(self.buf, c)
-      end)
+      end, c.markdown)
     end
-    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, mark, function(line, i)
-      return self:text_pictures(c, line, i)
-    end)
+    self:place_text(c)
+  elseif self.placed[c] then
+    self:clear_text(self.placed[c]) -- it was a text cell
+    self.placed[c] = nil
   end
 
   local folded, last
@@ -582,6 +625,8 @@ function View:sync()
     for c in pairs(self.marks) do
       if c.gone then
         self:clear_marks(c)
+        self:clear_text(self.placed[c])
+        self.placed[c] = nil
         self.parts[c], self.drawn[c], self.shown[c], self.pictures[c], self.spots[c] = nil, nil, nil, nil, nil
       end
     end
@@ -781,6 +826,7 @@ function M.attach(win)
     pictures = {},
     spots = {},
     shown = {},
+    placed = {},
     below = {},
   }, View)
   api.nvim__ns_set(v.ns, { wins = { win } })
@@ -805,7 +851,7 @@ function M.reset(buf)
   images.forget_sources(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
-    v.marks, v.drawn, v.parts, v.room, v.pictures = {}, {}, {}, {}, {}
+    v.marks, v.placed, v.drawn, v.parts, v.room, v.pictures = {}, {}, {}, {}, {}, {}
     v.cell, v.row = nil, nil
     v:sync()
   end
