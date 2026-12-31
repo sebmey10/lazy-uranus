@@ -33,26 +33,54 @@ In notebooks. `<leader>j` is the `prefix` option.
   <C-CR>            run the cell
   <CR>              on a cell's top edge: run the cell
   ]j  [j            next / previous cell
+  ]J  [J            next / previous cell that failed
   ij  aj            text object: a cell's code / the whole cell
   K                 type, shape and value of a variable, and its documentation
 
   <leader>jr        run                      <leader>jn    run, go to next
   <leader>jR        run all                  <leader>ju    run all above
-  <leader>je        run this and all below   <leader>ji    interrupt
-  <leader>j0        restart the kernel       <leader>jX    restart and run all
+  <leader>je        run this and all below   <leader>jl    run this line only
+  <leader>ji        interrupt                <leader>j0    restart the kernel
+  <leader>jX        restart, run all         <leader>jU    restart, run to here
   <leader>jk        choose a kernel          <leader>jh    ask the kernel
 
   <leader>ja        new cell above           <leader>jb    new cell below
-  <leader>jB        new text cell below      <leader>jd    delete the cell
+  <leader>jB        new text cell below      <leader>jd    delete (cut) the cell
+  <leader>jp        paste a cell below       <leader>jP    paste a cell above
+  <leader>jD        duplicate the cell       <leader>js    split at the cursor
   <leader>jy        make it code             <leader>jm    make it text
-  <leader>jt        switch code / text       <leader>js    split at the cursor
-  <leader>jM        merge with the next      <leader>jK    move up
-  <leader>jJ        move down
+  <leader>jt        switch code / text       <leader>jM    merge with the next
+  <leader>jK        move up                  <leader>jJ    move down
 
-  <leader>jo        full output, images and charts
-  <leader>jz        fold the output          <leader>jO    outline
+  <leader>jo        full output, pictures    <leader>jz    fold the output
+  <leader>jY        copy the output          <leader>jI    copy its picture
   <leader>jc        clear the output         <leader>jC    clear all outputs
+  <leader>jg        go to the running cell   <leader>jO    outline
   <leader>jE        export as a script       <leader>jN    new notebook
+
+Several cells ~
+    In visual mode, run (`r`), `d`, `D`, `y`, `m`, `t`, `M`, `K` and `J` are about all
+    cells the selection touches. In normal mode they take a count: the number of
+    cells, or for `K` and `J` how far. |.| repeats a change, |u| takes it back in one
+    step. `12<leader>jg` goes to the cell with number 12.
+
+A line or a selection ~                                    *uraynus-selection*
+    `<leader>jl` runs the statement under the cursor, or in visual mode the
+    selected text (as do <S-CR>, <C-CR> and `<leader>jr` inside one cell). The
+    result is shown in a small window that goes away when the cursor moves;
+    `<leader>jo` opens it. The cell keeps its output and number.
+
+Folds ~                                                       *uraynus-folds*
+    A heading folds everything down to the next one of its level, a cell folds,
+    and so do functions in it: |zc|, |zo|, |za|, |zM|, |zR|. To |dd|, `<leader>jr` and
+    the other keys a closed section is one thing. What was collapsed in Jupyter is
+    closed when the notebook opens; the file is not changed by folding.
+
+The output window ~                                          *uraynus-output*
+    <CR>, gf    go to the code this line of a traceback is about, or open the
+                picture on this line
+    gx          open the picture or the web page
+    q, <Esc>    close
 
 <S-CR> and <C-CR> need a terminal that can tell them from <CR>: kitty,
 Ghostty, WezTerm and foot can.
@@ -64,16 +92,23 @@ kernel's menu.
 ==============================================================================
 3. COMMANDS                                                         *:Uraynus*
 
-:Uraynus new [path]          make a notebook and open it
-:Uraynus run                 run the cell
+:Uraynus new [path]          make a notebook and open it; a folder is fine too
+:Uraynus run                 run the cell, or the selected ones
+:Uraynus run-line            run the line, or the selection
 :Uraynus run-all
 :Uraynus run-above
 :Uraynus run-below
 :Uraynus interrupt
 :Uraynus restart
 :Uraynus restart-run-all
+:Uraynus restart-run-here    restart and run down to this cell
 :Uraynus kernel              choose a kernel
+:Uraynus connect [address]   use a kernel on a Jupyter server
+:Uraynus disconnect          leave it running and go back to a local kernel
+:Uraynus goto [number]       to the running cell, or to the one with this number
 :Uraynus output              full output of the cell
+:Uraynus yank-output         copy it
+:Uraynus copy-image [path]   copy the picture in it, or save it as a file
 :Uraynus fold-output
 :Uraynus clear               clear all outputs
 :Uraynus outline
@@ -132,6 +167,18 @@ For a Python notebook the first run takes, in this order:
 
 `auto_kernel = false` turns off everything that installs something.
 
+The number of a cell is dimmed when the kernel that made its output is gone.
+
+A question from input() waits until you are in the notebook and not typing.
+<Esc> stops the cell.
+
+Another machine ~                                            *uraynus-remote*
+    `:Uraynus connect` asks for the address of a Jupyter server as its log or the
+    browser shows it (http://host:8888/?token=…); without a token in it you are
+    asked for that. Then choose a kernel that runs, or a new one. The toolbar says
+    where the kernel is. Closing the notebook or Neovim leaves it running, and
+    connecting again finds it. The token is kept in memory only.
+
 ==============================================================================
 7. OPTIONS                                                   *uraynus-options*
 
@@ -154,6 +201,8 @@ The defaults: >lua
       mouse = true,
       conceal_markdown = true,  -- hide the "# " in front of text
       format_on_save = nil,     -- nil: like LazyVim; true; false
+      folds = true,             -- fold sections and cells; false: as set
+      notify_after = 10,        -- seconds; false: never
       auto_install = true,      -- get the engine when it is missing
       auto_kernel = true,       -- set up a Python kernel when there is none
       shutdown_on_close = true, -- stop the kernel with the buffer

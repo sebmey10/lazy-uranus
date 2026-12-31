@@ -133,3 +133,18 @@ date, decision, why, what it rules out.
 38. **Sextants (2×3) are the default blocks**: foot, Ghostty, kitty, WezTerm and Alacritty
     (≥ 0.13.2) draw them without a font. Octants (2×4) look better but need foot ≥ 1.20 or
     Ghostty. SVG is drawn by `resvg` (3 MB more in the binary) so that it shows everywhere.
+39. **What a selection says is shown in a small window, not in the cell** (2026-12-31). VS Code
+    has an extra pane for it, molten replaces the output. Here the cell's output and number are
+    those of the whole cell, always. The engine runs it as a cell of its own (`selection`) with
+    `store_history: false`, so the counts of real cells have no holes.
+40. **Editing commands work on "the cells meant"** (`edit.targets`): a selection, a closed fold,
+    or a count. They are plain changes of lines run through `operatorfunc`, which gives `.`,
+    one undo step and registers for nothing.
+41. **Sections are ordinary folds** from a `foldexpr` that adds headings and cells on top of
+    Treesitter's levels, so every fold key and `:mksession` work. Collapsing is not written to
+    the file: looking at a notebook must not change it.
+42. **`<Esc>` at an `input()` prompt interrupts the cell.** An empty answer would keep
+    `while not input(…)` asking for ever. The prompt waits until the user is in the notebook in
+    normal mode, else it would swallow what is typed for another window.
+43. **A notebook has unsaved changes from the moment a cell runs**, not when it ends: its old
+    output is gone by then, and `:q` must not end a training run without a word.

@@ -73,7 +73,9 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
         // another program gave the file a new name; the kernel goes on
         "moved" => {
             let path = std::path::absolute(p_str(p, "path")?)?;
-            st.doc(p_str(p, "nb")?)?.nb.path = path;
+            let doc = st.doc(p_str(p, "nb")?)?;
+            follow_to(doc, &path);
+            doc.nb.path = path;
             Ok(json!(true))
         }
 
@@ -307,11 +309,16 @@ fn save(doc: &mut Doc, p: &Value) -> Result<()> {
     if path == old {
         doc.recovery.saved(&doc.nb);
     } else if doc.nb.path != old {
-        doc.recovery.saved(&doc.nb);
-        doc.recovery = Recovery::start(recovery::dir().as_deref(), &path);
-        doc.recovery.saved(&doc.nb);
+        follow_to(doc, &path);
     }
     Ok(())
+}
+
+/// The recovery copy goes by the file's name.
+fn follow_to(doc: &mut Doc, path: &Path) {
+    doc.recovery.saved(&doc.nb);
+    doc.recovery = Recovery::start(recovery::dir().as_deref(), path);
+    doc.recovery.saved(&doc.nb);
 }
 
 fn load(path: &Path) -> Result<Notebook> {

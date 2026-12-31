@@ -228,8 +228,9 @@ local function follow_move(path)
   local now = stamp(path)
   for _, st in pairs(M.bufs) do
     if now and st.disk == now and not st.detached and not vim.uv.fs_stat(st.path) then
-      st.path = path
       rpc.request_sync("moved", { nb = st.nb, path = path })
+      -- a buffer with the old name that stays open is another notebook from now on
+      st.nb, st.detached = st.nb .. " (moved away)", true
       return
     end
   end
