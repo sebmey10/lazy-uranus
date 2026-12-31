@@ -310,7 +310,7 @@ function M.clear(all)
     local cs = st.cells[id] or {}
     require("uraynus.images").close(cs)
     if cs.state == "running" or cs.state == "queued" then
-      cs.rendered = nil
+      cs.rendered, cs.count = nil, nil
     else
       st.cells[id] = nil
     end

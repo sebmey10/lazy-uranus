@@ -74,7 +74,7 @@ What isn't given stays as it was; it applies to what is rendered from then on.
 
 | event | params |
 |---|---|
-| `cell` | `nb`, `cell`, `state` (`queued` `running` `done` `error` `aborted`), and unless only the state changed: `count`, `rendered: {lines, images, files, truncated, error}` |
+| `cell` | `nb`, `cell`, `state` (`queued` `running` `done` `error` `aborted`, or `idle`: it doesn't run after all), and unless only the state changed: `count`, `rendered: {lines, images, files, truncated, error}` |
 | `kernel` | `nb`, `state` (`preparing` `starting` `idle` `busy` `dead` `missing` `off`), `name`, `display_name`, `gpu?`, `python?`, `message?` |
 | `input_request` | `nb`, `cell`, `prompt`, `password` |
 | `log` | `level` (`info` `warn` `error`), `message`: for the user to read |

@@ -308,6 +308,7 @@ def test_a_deleted_cell_does_not_run():
         nb.call("sync", lines=lines, markers=[{"line": 0, "id": "cell0"}, {"line": 2, "id": "cell2"}])
         nb.wait_state(2, "done")
         assert not (nb.dir / "ran").exists()
+        assert nb.state(1) == "idle", "it isn't left waiting, in case undo brings it back"
 
 
 def test_a_port_taken_by_another_program():

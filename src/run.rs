@@ -63,7 +63,9 @@ pub fn send_next(app: &App, doc: &mut Doc, nb_id: &str) {
     };
     while let Some(next) = doc.queue.pop_front() {
         if !doc.nb.cells.iter().any(|c| c.id == next.cell) {
-            continue; // deleted while it waited
+            // deleted while it waited; undo can bring it back
+            cell_event(app, nb_id, &next.cell, "idle");
+            continue;
         }
         let Ok(msg_id) = conn.execute(&next.code) else {
             // the kernel just died; the event that says so cleans up
