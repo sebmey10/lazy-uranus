@@ -152,9 +152,9 @@ api.nvim_win_set_cursor(0, { 9, 0 })
 view.sync(buf)
 do
   local lines = nb.layout(buf)[1].markdown
-  local first = text_of(lines[1].inline[1][2])
+  local first = text_of(lines[1].whole)
   check(first:find("│ Course: │", 1, true) and not first:find("<h2>", 1, true), "table row drawn with borders, HTML gone")
-  check(text_of(lines[2].inline[1][2]):find("┼", 1, true) and lines[1].above and lines[3].below, "table separator and borders")
+  check(text_of(lines[2].whole):find("┼", 1, true) and lines[1].above and lines[3].below, "table separator and borders")
   check(vim.fn.strdisplaywidth(lines[5].below[1][1]) == #"Big heading", "H1 has a rule as long as its text")
 end
 

@@ -29,6 +29,9 @@ M.defaults = {
   format_on_save = nil,
   -- Hide the comment leader of markdown cells so they read like prose
   conceal_markdown = true,
+  -- Wrap long lines at a word in notebook windows: text cells are prose, a line each
+  -- paragraph. false = leave 'wrap' as it is
+  wrap = true,
   -- Offer to download / build the engine automatically when it's missing
   auto_install = true,
   -- Zero-setup kernels: when a Python notebook has no usable kernel, install

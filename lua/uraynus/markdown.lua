@@ -8,7 +8,8 @@ local PICTURE = "▣ " -- in front of the name of an image
 
 ---@class uraynus.MarkdownLine
 ---@field marks table[] {col, options}: highlights and hidden characters, drawn with the line
----@field inline table[] {col, chunks}: text shown in between, or instead of, the line's own
+---@field inline table[] {col, chunks}: text shown in between the line's own
+---@field whole? table chunks shown instead of the line
 ---@field above? table virtual line
 ---@field below? table virtual line
 
@@ -28,6 +29,12 @@ end
 
 local function insert(line, col, chunks)
   line.inline[#line.inline + 1] = { col, chunks }
+end
+
+--- Show `chunks` instead of the line.
+local function replace(line, chunks)
+  conceal(line, line.s, line.s + #line.text)
+  line.whole = chunks
 end
 
 --- Inline spans: code, bold, italic, strike, links, images, math.
@@ -313,14 +320,6 @@ local function chunks_width(chunks)
   return w
 end
 
---- Show `chunks` instead of the line's text from byte col `s` to `e`.
-local function replace(line, s, e, chunks)
-  conceal(line, s, e)
-  if #chunks > 0 then
-    insert(line, s, chunks)
-  end
-end
-
 -- ───────────── tables ─────────────
 
 local function is_table_row(text)
@@ -393,7 +392,7 @@ local function table_block(block)
         table.insert(chunks, { "│", "UraynusMdTable" })
       end
     end
-    replace(l, l.s, l.s + #l.text, chunks)
+    replace(l, chunks)
   end
   block[1].above = rule("┌", "┬", "┐")
   block[#block].below = rule("└", "┴", "┘")
@@ -428,7 +427,7 @@ local function plain_line(line)
       heading_rule(line, level, chunks)
       mark(line, s, e, { hl_group = "UraynusMdH" .. level, priority = 205 })
     end
-    replace(line, s, e, chunks)
+    replace(line, chunks)
     return
   end
   if level then
@@ -440,7 +439,7 @@ local function plain_line(line)
     return
   end
   if text:match("^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
-    replace(line, s, e, { { string.rep("─", 60), "UraynusRule" } })
+    replace(line, { { string.rep("─", 60), "UraynusRule" } })
     return
   end
   local quote = text:match("^(%s*>+%s?)") or ""
@@ -496,11 +495,7 @@ function M.parse(text, comment, raw)
       mark(line, s, e, { hl_group = "UraynusMdCode", hl_eol = true, priority = 205 })
       if not fence then
         fence = ticks
-        conceal(line, s, e)
-        local lang = line.text:match("^%s*[`~]+%s*(%S*)")
-        if lang ~= "" then
-          insert(line, s, { { lang, "UraynusMdFence" } })
-        end
+        replace(line, { { line.text:match("^%s*[`~]+%s*(%S*)"), "UraynusMdFence" } })
       elseif ticks and ticks:sub(1, 1) == fence:sub(1, 1) and #ticks >= #fence then
         fence = nil
         conceal(line, s, e)
@@ -520,7 +515,7 @@ function M.parse(text, comment, raw)
 
   if not config.conceal_markdown then
     for _, line in ipairs(lines) do
-      line.inline, line.above, line.below = {}, nil, nil
+      line.inline, line.whole, line.above, line.below = {}, nil, nil, nil
       line.marks = vim.tbl_filter(function(m)
         return not m[2].conceal
       end, line.marks)
@@ -529,11 +524,19 @@ function M.parse(text, comment, raw)
   return lines
 end
 
+--- Does a line shown in place of another one take more than a row? Then it has to be part
+--- of the line, for Neovim to wrap it.
+---@param width? integer of the text area, when lines wrap
+local function is_long(line, width)
+  return width and chunks_width(line.whole) > width
+end
+
 --- Draw one line while Neovim draws it.
 ---@param line uraynus.MarkdownLine
 ---@param show "all"|"source"|"typing" source: the cursor is here, only the comment sign is
 ---  hidden; typing: nothing is hidden
-function M.draw(buf, ns, row, line, show)
+---@param width? integer of the text area, when lines wrap
+function M.draw(buf, ns, row, line, show, width)
   local function put(col, opts)
     opts.ephemeral = true
     opts.strict = false
@@ -547,14 +550,18 @@ function M.draw(buf, ns, row, line, show)
       put(m[1], m[2])
     end
   end
+  if show == "all" and line.whole and not is_long(line, width) then
+    put(0, { virt_text = line.whole, virt_text_win_col = 0, hl_mode = "combine" })
+  end
 end
 
 --- Place what takes room of its own: rules, table borders, text shown in between.
 ---@param lines uraynus.MarkdownLine[]
 ---@param first integer row of the first line
 ---@param cursor_row integer that line shows its source
+---@param width? integer of the text area, when lines wrap
 ---@param place fun(row: integer, col: integer, opts: table) set an extmark
-function M.place(lines, first, cursor_row, place)
+function M.place(lines, first, cursor_row, width, place)
   for i, line in ipairs(lines) do
     local row = first + i - 1
     if line.above then
@@ -566,6 +573,9 @@ function M.place(lines, first, cursor_row, place)
     if row ~= cursor_row then
       for _, part in ipairs(line.inline) do
         place(row, part[1], { virt_text = part[2], virt_text_pos = "inline", strict = false })
+      end
+      if line.whole and is_long(line, width) then
+        place(row, line.s, { virt_text = line.whole, virt_text_pos = "inline", strict = false })
       end
     end
   end

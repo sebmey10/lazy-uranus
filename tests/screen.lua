@@ -96,7 +96,7 @@ do
   local long = "result = some_function(" .. ("argument, "):rep(20) .. ")"
   local list = { { "a = 1\n" .. long .. "\nb = 2", "code", "one\ntwo\n" }, { "text", "markdown" }, { "c = 3\nd = 4" } }
   for _, width in ipairs({ 30, 60, 80, 200 }) do
-    local c = child.new({ columns = width, lines = 24, setup = "vim.o.wrap = false" })
+    local c = child.new({ columns = width, lines = 24, setup = "require('uraynus.config').options.wrap = false vim.o.wrap = false" })
     c.open(list)
     boxes_closed(c, ("boxes are closed, %d columns"):format(width))
     c.keys("jj$")
@@ -104,7 +104,7 @@ do
     check(c.errors() == "", ("no errors, %d columns %s"):format(width, c.errors()))
     c.stop()
   end
-  local c = child.new({ columns = 60, lines = 24, setup = "vim.o.wrap = true" })
+  local c = child.new({ columns = 60, lines = 24 })
   c.open(list)
   local rows = {}
   for r, line in ipairs(c.screen()) do
@@ -197,7 +197,7 @@ do
 end
 
 do
-  local c = child.new({ setup = "vim.o.wrap = false" })
+  local c = child.new()
   c.open({ { "# T\n\n|a|b|\n|-|-|\n|1|<b>2</b>|\n\n![x](a/b.png) &amp; ![](pics/q.png)\n\n---\n```python\nx=1\n```", "markdown" }, { "c" } })
   local screen = table.concat(c.screen(), "\n")
   for _, want in ipairs({ "│ a │ b │", "├───┼───┤", "│ 1 │ 2 │", "└───┴───┘", "▣ x & ▣ q.png", "       python\n", "       ─────" }) do

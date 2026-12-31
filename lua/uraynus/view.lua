@@ -342,7 +342,8 @@ function View:draw_markdown(c, row)
   end
   local line = c.markdown and c.markdown[row - c.first + 1]
   if line then
-    markdown.draw(self.buf, ns, row, line, row ~= self.row and "all" or self.inserting and "typing" or "source")
+    local show = row ~= self.row and "all" or self.inserting and "typing" or "source"
+    markdown.draw(self.buf, ns, row, line, show, self.wrap and self.width or nil)
     if row == c.first and not c.text:find("%w") then
       put(self.buf, row, 0, { virt_text = { { "Write text here", "UraynusPlaceholder" } }, virt_text_pos = "eol" })
     end
@@ -447,7 +448,7 @@ function View:update(c)
       c.markdown_text = c.text
       c.markdown = markdown.parse(c.text, state(self.buf).comment, c.kind == "raw")
     end
-    markdown.place(c.markdown, c.first, self.row, mark)
+    markdown.place(c.markdown, c.first, self.row, self.wrap and self.width or nil, mark)
   end
 
   local bottom = self:bottom(c)
@@ -695,14 +696,19 @@ function M.attach(win)
   else
     format = v and v.user_column or vim.go.statuscolumn
   end
-  if config.conceal_markdown then
-    set(win, "conceallevel", 2)
-    set(win, "concealcursor", "nvc") -- the cursor's line decides for itself what to hide
-  end
   require("uraynus.toolbar").attach(win)
   if v then
     v.user_column = format
     return
+  end
+  if config.conceal_markdown then
+    set(win, "conceallevel", 2)
+    set(win, "concealcursor", "nvc") -- the cursor's line decides for itself what to hide
+  end
+  if config.wrap then
+    set(win, "wrap", true)
+    set(win, "linebreak", true)
+    set(win, "breakindent", true)
   end
   local taken, slot = {}, 1
   for _, other in pairs(M.views) do
@@ -717,6 +723,7 @@ function M.attach(win)
     slot = slot,
     ns = api.nvim_create_namespace("uraynus.view." .. slot),
     user_column = format,
+    wrap = vim.wo[win].wrap,
     inserting = false,
     marks = {},
     drawn = {},
@@ -762,7 +769,11 @@ local function on_win(_, win, buf, top, bottom)
     end)
     return false
   end
-  v.wrap = vim.wo[win].wrap
+  if v.wrap ~= vim.wo[win].wrap then
+    v.wrap = not v.wrap
+    v.drawn = {}
+    M.schedule(buf)
+  end
   v.drawing = true
   if win == api.nvim_get_current_win() then
     -- was a fold opened or closed over the end of a cell?
