@@ -272,16 +272,16 @@ mod tests {
         let p = d.file("a.ipynb", "one");
         let stamp = Stamp::of(&p, b"one").unwrap();
         check(&p, Some(&stamp)).unwrap();
-        // same content written again: nothing to lose
-        let later = SystemTime::now() + std::time::Duration::from_secs(5);
-        File::options()
-            .write(true)
-            .open(&p)
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
+        // (the clock of a file system has steps of up to 16 ms, so the times are set by hand)
+        let write_later = |content: &str| {
+            fs::write(&p, content).unwrap();
+            let file = File::options().write(true).open(&p).unwrap();
+            let later = SystemTime::now() + std::time::Duration::from_secs(5);
+            file.set_modified(later).unwrap();
+        };
+        write_later("one"); // the same content: nothing to lose
         check(&p, Some(&stamp)).unwrap();
-        fs::write(&p, "two").unwrap();
+        write_later("two");
         let e = check(&p, Some(&stamp)).unwrap_err().to_string();
         assert!(e.contains("changed on disk"), "{e}");
         // a file we never read
