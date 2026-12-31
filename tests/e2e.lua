@@ -77,7 +77,7 @@ check(all:find("42", 1, true) ~= nil and not all:find("Out[", 1, true), "execute
 check(all:find("ValueError: boom", 1, true) ~= nil, "traceback rendered")
 
 local label = {}
-for _, chunk in ipairs(mine:label(nb.layout(buf)[2])) do
+for _, chunk in ipairs(require("uraynus.box").label(mine, nb.layout(buf)[2])) do
   label[#label + 1] = chunk[1]
 end
 check(table.concat(label):match("^1  %d+ms$") ~= nil, "the box shows the count and the time (" .. table.concat(label) .. ")")

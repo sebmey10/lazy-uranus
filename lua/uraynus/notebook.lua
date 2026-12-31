@@ -19,6 +19,9 @@ local M = {}
 ---@field elapsed? number seconds
 ---@field ran? string source the output belongs to
 ---@field folded? boolean output hidden
+---@field earlier? boolean the kernel that made the output is gone
+---@field stopping? boolean the interrupt is on its way
+---@field asking? boolean waits for an answer to input()
 ---@field follow? true|string keep the output in view as it grows: the cell was run by itself
 ---  (string: where the window was scrolled to for that)
 
@@ -27,9 +30,11 @@ local M = {}
 ---@field comment string comment leader of the notebook's language
 ---@field cells table<string, uraynus.CellState> by cell id; kept for deleted cells, undo brings them back
 ---@field kernel {state: string, display_name?: string, python?: string, gpu?: string}
+---@field path string the file as it was last read or written
 ---@field disk? string stamp of the file when it was last read or written
 ---@field formatoptions? string the user's, while the cursor is on a code cell's `# %%` line
 ---@field detached? boolean the engine that knew this notebook is gone
+---@field folds? table<string, string> what Jupyter had folded, until a window shows it
 ---@field layout uraynus.Cell[] see cells.lua, like everything below
 ---@field ids table<integer, string> extmark → cell id
 
@@ -97,7 +102,8 @@ end
 --- A cell as `open` describes it.
 ---@return uraynus.CellState
 local function state_of(c)
-  return { count = c.count, rendered = c.rendered, state = c.count and "done" or nil }
+  local busy = c.state == "running" or c.state == "queued"
+  return { count = c.count, rendered = c.rendered, state = busy and c.state or c.count and "done" or nil }
 end
 
 --- Hand an open buffer to an engine that doesn't know it (the last one crashed). Unsaved
@@ -161,9 +167,10 @@ function M.call(buf, method, params)
   end
 end
 
---- The same without waiting. Errors are shown; `done` gets the result.
+--- The same without waiting. `done` gets the result; errors are shown, or given to `failed`.
 ---@param done? fun(result: any)
-function M.send(buf, method, params, done)
+---@param failed? fun(err: string)
+function M.send(buf, method, params, done, failed)
   local st = M.bufs[buf]
   if st.detached then
     local ok, err = M.reattach(buf)
@@ -174,7 +181,9 @@ function M.send(buf, method, params, done)
   params = vim.tbl_extend("force", params or {}, { nb = st.nb })
   rpc.request(method, params, function(err, res)
     vim.schedule(function()
-      if err then
+      if err and failed then
+        failed(err)
+      elseif err then
         ui.notify(err, "ERROR")
       elseif done then
         done(res)
@@ -232,12 +241,28 @@ local function fill(buf, res)
   vim.bo[buf].modified = false
   for _, c in ipairs(res.cells) do
     st.cells[c.cell] = state_of(c)
+    st.cells[c.cell].earlier = st.kernel.state == "off" -- made by a kernel that is gone
+    st.cells[c.cell].folded = res.folds[c.cell] == "output"
   end
   cells.reset(buf, res.markers)
   for _, c in ipairs(cells.layout(buf)) do
     local cs = st.cells[c.id]
     if cs and cs.count then
       cs.ran = c.text -- saved outputs are taken to match the saved code
+    end
+  end
+end
+
+--- The file of an open notebook got another name (a file explorer, `git mv`), and this is
+--- it: the kernel goes on with it.
+local function follow_move(path)
+  local now = stamp(path)
+  for _, st in pairs(M.bufs) do
+    if now and st.disk == now and not st.detached and not vim.uv.fs_stat(st.path) then
+      rpc.request_sync("moved", { nb = st.nb, path = path })
+      -- a buffer with the old name that stays open is another notebook from now on
+      st.nb, st.detached = st.nb .. " (moved away)", true
+      return
     end
   end
 end
@@ -251,6 +276,7 @@ function M.read(buf, path, recover)
   end
   -- LazyVim loads nvim-lspconfig on BufReadPre; a BufReadCmd suppresses it
   fire("BufReadPre", buf)
+  follow_move(path)
   local res, err = rpc.request_sync("open", { path = path, reload = true, recover = recover }, 30000)
   if not res then
     M.detach(buf)
@@ -265,12 +291,17 @@ function M.read(buf, path, recover)
     comment = res.comment,
     cells = {},
     kernel = { state = res.kernel_state or "off", display_name = res.kernel, python = res.python },
+    path = path,
     disk = stamp(path),
     attached = old and old.attached,
     formatoptions = old and old.formatoptions,
+    folds = res.folds,
   }
   cells.init(M.bufs[buf]) -- language servers ask for the cells while the text is put in
   fill(buf, res)
+  if old and old.nb ~= res.nb and not M.by_path(old.nb) then
+    rpc.request("close", { nb = old.nb }) -- `:file other.ipynb | edit`
+  end
   vim.bo[buf].swapfile = false
   if vim.bo[buf].bufhidden == "" then
     vim.bo[buf].bufhidden = "hide" -- cells go on while another file is shown, also with 'nohidden'
@@ -278,6 +309,13 @@ function M.read(buf, path, recover)
   vim.b[buf].uraynus = true
   vim.b[buf].uraynus_ft = res.filetype -- for filetype detection (plugin/uraynus.lua)
   M.attach(buf)
+  if not old then
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      if api.nvim_win_get_cursor(win)[1] == 1 then
+        api.nvim_win_set_cursor(win, { 2, 0 }) -- in the cell, not on its edge
+      end
+    end
+  end
   require("uraynus.lsp").use_python(buf, res.python)
   -- Filetype detection, LazyVim's "LazyFile" plugins (LSP, gitsigns, …) and the last cursor
   -- position all hang off BufReadPost, which a BufReadCmd suppresses too.
@@ -286,7 +324,7 @@ function M.read(buf, path, recover)
     vim.bo[buf].filetype = res.filetype
   end
   vim.bo[buf].readonly = vim.uv.fs_stat(path) ~= nil and not vim.uv.fs_access(path, "W")
-  vim.bo[buf].modified = recover or false
+  vim.bo[buf].modified = recover or require("uraynus.kernel").is_waiting(M.bufs[buf])
   recovery.attach(buf, function()
     return vim.tbl_extend("error", { nb = M.bufs[buf].nb }, text_and_ids(buf))
   end)
@@ -361,7 +399,7 @@ function M.save(buf, path, force)
   end
   if own then
     vim.bo[buf].modified = false
-    M.bufs[buf].disk = stamp(path)
+    M.bufs[buf].disk, M.bufs[buf].path = stamp(path), path
   end
   return true
 end
@@ -399,6 +437,9 @@ function M.attach(buf)
   local st = M.bufs[buf]
   if not st.attached then
     st.attached = true
+    -- snacks.nvim's smooth scrolling has the cursor lag behind: <S-CR> twice, quickly, would
+    -- run a cell on the way instead of the next one
+    vim.b[buf].snacks_scroll = false
     api.nvim_buf_attach(buf, false, {
       on_lines = function(_, _, tick, first, last, new_last)
         if not M.bufs[buf] then
@@ -425,6 +466,9 @@ function M.attach(buf)
     -- these run before Neovim draws, so what is drawn is never a step behind
     on({ "TextChanged", "TextChangedI", "TextChangedP" }, function()
       view.sync(buf)
+    end)
+    on({ "TextChanged", "InsertLeave" }, function()
+      require("uraynus.sections").sync(buf)
     end)
     on({ "CursorMoved", "CursorMovedI" }, function()
       view.cursor_moved(api.nvim_get_current_win())

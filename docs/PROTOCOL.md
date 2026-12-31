@@ -26,17 +26,19 @@ order, except `inspect`, `complete` and `connect`, which wait for somebody else.
 | `snapshot` | `nb`, `lines`, `markers` | `true`: the buffer's text for the recovery copy; the notebook itself is untouched |
 | `discard_recovery` / `drop_changes` | `nb` | `true`: forget the changes found on open / the unsaved ones made since |
 | `execute` | `nb`, `cells: [id]` | `true`; progress arrives as `cell` events |
+| `execute_code` | `nb`, `code` | `true`: run code that isn't a cell (a selection). Its `cell` events carry the id `selection`; nothing of it is saved, the execution count stays, and a failure stops no waiting cell |
 | `interrupt` | `nb` | `true`; see "Running cells" |
-| `kernels` | `cwd` | `[{name, display_name, language, source, needs_ipykernel}]`, best first |
+| `kernels` | `cwd` | `[{name, display_name, language, source, needs_ipykernel, path}]`, best first; `path` is the environment or interpreter |
 | `start` / `restart` | `nb` | `true`; progress as `kernel` events |
 | `set_kernel` | `nb`, `name` | `true`; remembered for this notebook on this machine |
 | `connect` | `nb`, `url`, `name?` | see "Remote kernels" |
-| `shutdown` / `close` | `nb` | `true`; `close` also forgets the notebook |
+| `shutdown` / `disconnect` / `close` | `nb` | `true`. `disconnect` leaves a remote kernel running and goes back to local ones; `close` does too, and forgets the notebook |
+| `moved` | `nb`, `path` | `true`: the file has another name now, the kernel stays |
 | `clear` | `nb`, `cells?` | `{cells: [id]}` |
 | `input_reply` | `nb`, `value` | `true` (answer to `input()`; ignored when nothing asks any more) |
 | `inspect` | `nb`, `code`, `cursor_pos` | `{found, text}` |
 | `complete` | `nb`, `code`, `cursor_pos` | the kernel's `complete_reply` content |
-| `output_text` | `nb`, `cell` | `{text, images, files}`: full output for `<leader>jo`. Text over 4 MB loses its middle; a line in it names the file that has all of it |
+| `output_text` | `nb`, `cell` | `{lines, images, files}` like `rendered`: full output for `<leader>jo`, with whole tracebacks and original images. Text over 4 MB loses its middle; a line in it names the file that has all of it |
 | `sixel` | `path`, `width`, `height` (pixels), `bg?` (`"#rrggbb"`) | `{data}`: the picture file as sixel, ready to write to the terminal |
 | `export` | `nb`, `path`, `force?` | `true`: write a percent-format script; an error when the file exists, unless `force` |
 
@@ -62,6 +64,8 @@ What isn't given stays as it was; it applies to what is rendered from then on.
   keeping the ids in `markers`, also of cells that were never saved. This is how a buffer
   is given to a new engine after the old one was killed. Outputs are those of the file, or
   with `recover` those of the recovery copy, which is newer.
+- `folds` says what Jupyter had folded, by cell id: `"section"` (all below a heading),
+  `"source"` or `"output"`.
 - `cells` holds the cells that have something to show, as in `cell` events; `state` is
   `idle`, `running` or `queued`. With `lines`, also those of the file that aren't in the
   buffer: undo can bring them back.
@@ -76,7 +80,7 @@ What isn't given stays as it was; it applies to what is rendered from then on.
 | event | params |
 |---|---|
 | `cell` | `nb`, `cell`, `state` (`queued` `running` `done` `error` `aborted`, or `idle`: it doesn't run after all), and unless only the state changed: `count`, `rendered: {lines, images, files, truncated, error}` |
-| `kernel` | `nb`, `state` (`preparing` `starting` `idle` `busy` `dead` `missing` `off`), `name`, `display_name`, `gpu?`, `python?`, `message?` |
+| `kernel` | `nb`, `state` (`preparing` `starting` `idle` `busy` `dead` `missing` `off`), `name`, `display_name`, `gpu?`, `python?`, `remote` (the server's host, or false), `message?` |
 | `input_request` | `nb`, `cell`, `prompt`, `password` |
 | `log` | `level` (`info` `warn` `error`), `message`: for the user to read |
 

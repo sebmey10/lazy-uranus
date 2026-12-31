@@ -143,3 +143,38 @@ date, decision, why, what it rules out.
     signal during `await` only when its event loop wakes up.
 42. **'formatoptions' loses `r` and `o` while the cursor is on a code cell's `# %%` line**:
     that line is a comment, and code typed after it would be commented out.
+43. **What a selection says is shown in a small window, not in the cell** (2026-12-31). VS Code
+    has an extra pane for it, molten replaces the output. Here the cell's output and number are
+    those of the whole cell, always. The engine runs it as a cell of its own (`selection`) with
+    `store_history: false`, so the counts of real cells have no holes.
+44. **Editing commands work on "the cells meant"** (`edit.targets`): a selection, a closed fold,
+    or a count. They are plain changes of lines run through `operatorfunc`, which gives `.`,
+    one undo step and registers for nothing.
+45. **Sections are ordinary folds** from a `foldexpr` that adds headings and cells on top of
+    Treesitter's levels, so every fold key and `:mksession` work. Collapsing is not written to
+    the file: looking at a notebook must not change it.
+46. **`<Esc>` at an `input()` prompt interrupts the cell.** An empty answer would keep
+    `while not input(…)` asking for ever. The prompt waits until the user is in the notebook in
+    normal mode, else it would swallow what is typed for another window.
+47. **A notebook has unsaved changes from the moment a cell runs**, not when it ends: its old
+    output is gone by then, and `:q` must not end a training run without a word.
+48. **No smooth scrolling in notebooks** (`vim.b.snacks_scroll = false`). LazyVim's animation
+    moves the cursor through the lines on the way for up to 0.3 s, and a key pressed meanwhile is
+    about the cell it happens to be in: `<S-CR>` twice ran the wrong one.
+49. **A box is made of the cell's own lines** (2026-12-31). The top edge is drawn on the
+    `# %%` line, the bottom edge on the blank line in front of the next cell, and one virtual
+    line keeps the boxes apart. So the cursor is always in or on a box, moving it never moves
+    anything on the screen, and it costs no more rows than before. Typing on that blank line
+    makes it part of the box. "+ Code  + Text" sit on the bottom edge, under "Run above / Run
+    below / Delete": a bar that comes and goes between cells is what made the text jump.
+    Supersedes 12 and 18.
+50. **No line between the left column and the code** (changes 13): an empty compartment on
+    every cell was the loudest thing on the screen. The column is still there, as wide, and
+    still runs the cell where one clicks.
+51. **Colours are picked by contrast**, not by a fixed mix: small text at least 4.5:1, lines
+    and headings 3:1, thin borders about 2:1, in every colorscheme. Yellow is "running" (label,
+    ■, Stop, busy), red only "failed". Edited, skipped, stopped and queued are words in grey.
+52. **An error is told once**: the box says that and how long, an arrow where, the output
+    what. With the output folded, the message moves next to the arrow.
+53. **A running cell keeps the rows of its last output** until it is done, so running it again
+    doesn't make everything below jump up and down.

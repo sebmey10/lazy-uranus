@@ -43,7 +43,13 @@ an item is done when it is tested.
 - [x] Block plots in quadrants, charts recoloured for dark themes
 - [x] Outline of the markdown headings (`<leader>jO`)
 - [ ] Sixel images for foot (prototype first: Neovim doesn't track them when scrolling)
-- [ ] Collapsible sections (fold everything under a heading)
+- [x] Collapsible sections (fold everything under a heading)
+- [x] Run a line or a selection, the result next to it
+- [x] Output window: colours, follows, jumps from a traceback
+- [x] Several cells at once, counts, `.`
+- [x] A message when a long run ends out of sight
+- [x] Kernels on a Jupyter server (`:Uraynus connect`)
+- [ ] Export to HTML / PDF through nbconvert
 - [ ] Variables panel
 - [ ] Table viewer for DataFrames (sort, filter, all rows)
 

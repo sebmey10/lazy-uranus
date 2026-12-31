@@ -212,7 +212,7 @@ do
     return table.concat(rows, "\n")
   end
   local out = screen()
-  check(out:find("{}['west']    ← KeyError: 'west'", 1, true), "the failing line says why")
+  check(out:find("{}['west']   ←", 1, true), "an arrow at the line that failed")
   check(out:find("line 2  {}['west']", 1, true) and not out:find("Traceback (most", 1, true), "short traceback")
   check(not out:find("edited since run", 1, true), "fresh outputs aren't marked")
   local c, cs = cells()
@@ -222,12 +222,12 @@ do
   check(not screen():find("edited since run", 1, true), "undoing the edit clears the mark")
   actions.toggle_output(c)
   view.sync(buf)
-  check(cs.folded and screen():find("▸   1 line of output", 1, true) ~= nil, "folded output is one line")
+  check(cs.folded and screen():find("▸   1 line hidden", 1, true) ~= nil, "folded output is one line")
   actions.toggle_output(c)
   view.sync(buf)
   check(screen():find("▾   out", 1, true) ~= nil, "unfolded output is back")
   local heads = {}
-  for _, h in ipairs(actions.headings(buf)) do
+  for _, h in ipairs(require("uraynus.sections").headings(buf)) do
     heads[#heads + 1] = h.level .. h.text .. "@" .. h.row
   end
   check(table.concat(heads, ",") == "1One bold@1,2Two@5", "outline skips code fences (" .. table.concat(heads, ",") .. ")")

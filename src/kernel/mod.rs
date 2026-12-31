@@ -126,13 +126,14 @@ impl KernelConn {
     }
 
     /// Run code. The caller sends one cell at a time and decides what an error stops, so
-    /// the kernel must not drop requests by itself.
-    pub fn execute(&self, code: &str) -> Result<String> {
+    /// the kernel must not drop requests by itself. Without `count` it stays out of the
+    /// history, and the next cell gets the number it would have had.
+    pub fn execute(&self, code: &str, count: bool) -> Result<String> {
         self.send(
             Channel::Shell,
             "execute_request",
             json!({
-                "code": code, "silent": false, "store_history": true,
+                "code": code, "silent": false, "store_history": count,
                 "user_expressions": {}, "allow_stdin": true, "stop_on_error": false,
             }),
             None,

@@ -228,6 +228,7 @@ impl Doc {
             new.outputs = std::mem::take(&mut old.outputs);
             new.execution_count = old.execution_count;
         }
+        nb.selection = self.nb.selection.take();
         self.queue.retain(|w| nb.cell(&w.cell).is_some());
         for places in self.displays.values_mut() {
             places.retain(|(cell, _)| Some(cell) == running.as_ref());
@@ -299,5 +300,6 @@ pub fn kernel_payload(nb_id: &str, doc: &Doc, state: &str) -> Value {
         "display_name": spec.map(|s| s.display_name.clone()),
         "gpu": env::gpu_known(),
         "python": spec.and_then(KernelSpec::python),
+        "remote": doc.kernel.remote.as_ref().map_or(json!(false), |t| json!(t.server.host())),
     })
 }

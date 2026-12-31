@@ -43,9 +43,18 @@ local function parse_marker(line, pattern)
   return "code", rest
 end
 
+local function marker_pattern(comment)
+  return "^[ \t]*" .. vim.pesc(comment) .. "[ \t]*%%%%(.*)$"
+end
+
+---@param comment string comment leader of the language
+function M.is_marker(line, comment)
+  return parse_marker(line, marker_pattern(comment)) ~= nil
+end
+
 --- Parse `lines`, which start at buffer row `from`.
 local function parse(lines, from, comment)
-  local pattern = "^[ \t]*" .. comment .. "[ \t]*%%%%(.*)$"
+  local pattern = marker_pattern(comment)
   local cells = {}
   local cur
   local function close(last)
@@ -135,7 +144,7 @@ local function update(buf, st, first, last, new_last)
   local j = math.max(find(cells, last - 1), i)
   local from = i > 1 and cells[i].start or 0
   local to = cells[j + 1] and cells[j + 1].start + delta or count
-  local new = parse(api.nvim_buf_get_lines(buf, from, to, false), from, vim.pesc(st.comment))
+  local new = parse(api.nvim_buf_get_lines(buf, from, to, false), from, st.comment)
 
   -- a cell that is still there keeps its table
   local by_row, by_id = {}, {}

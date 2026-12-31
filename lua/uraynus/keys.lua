@@ -5,6 +5,41 @@ local api = vim.api
 local actions = require("uraynus.actions")
 local cells = require("uraynus.cells")
 
+--- Run a command. Whatever goes wrong is told in one line.
+---@param fn fun(...)
+function M.guard(fn, ...)
+  local ok, err = pcall(fn, ...)
+  if not ok then
+    vim.schedule(function() -- not from inside a :normal, which would fail in its turn
+      require("uraynus.ui").notify("That didn't work: " .. tostring(err), "ERROR")
+    end)
+  end
+end
+
+local last ---@type {command: uraynus.Command, count: integer} what `.` does again
+
+--- 'operatorfunc' of the commands that change text: that is how `.` learns about them.
+function M.again()
+  if vim.v.count > 0 then
+    last.count = vim.v.count
+  end
+  M.guard(last.command.fn, nil, last.count)
+end
+
+---@param command uraynus.Command
+local function press(command)
+  if not command.changes then
+    return M.guard(command.fn, nil, vim.v.count1)
+  elseif not vim.bo.modifiable then
+    return require("uraynus.ui").notify("This buffer can't be changed", "WARN")
+  elseif api.nvim_get_mode().mode ~= "n" then
+    return M.guard(command.fn, nil, vim.v.count1)
+  end
+  last = { command = command, count = vim.v.count1 }
+  vim.o.operatorfunc = "v:lua.require'uraynus.keys'.again"
+  vim.cmd("normal! g@l")
+end
+
 function M.setup(buf)
   local config = require("uraynus.config")
   local function map(modes, lhs, rhs, desc, opts)
@@ -13,7 +48,7 @@ function M.setup(buf)
   if config.mouse then
     for _, click in ipairs({ "<LeftMouse>", "<2-LeftMouse>", "<3-LeftMouse>", "<4-LeftMouse>" }) do
       local function on_click()
-        require("uraynus.mouse").click(click)
+        M.guard(require("uraynus.mouse").click, click)
       end
       -- also outside of notebooks: a click on ▶ may come while another window has the focus
       for _, mode in ipairs({ "n", "i" }) do
@@ -30,14 +65,12 @@ function M.setup(buf)
 
   for _, command in ipairs(actions.commands) do
     if command.key then
-      local lhs = vim.startswith(command.key, "<") and command.key or config.prefix .. command.key
-      map(command.modes or "n", lhs, function()
-        command.fn()
+      local whole = command.key:find("^<") or command.key:find("^[%[%]]")
+      map(command.modes or "n", whole and command.key or config.prefix .. command.key, function()
+        press(command)
       end, command.desc)
     end
   end
-  map({ "n", "x", "o" }, "]j", function() actions.go(1) end, "Next cell")
-  map({ "n", "x", "o" }, "[j", function() actions.go(-1) end, "Previous cell")
 
   -- the cell as a text object: through mini.ai where it is used (LazyVim)
   if pcall(require, "mini.ai") then
@@ -57,7 +90,7 @@ function M.setup(buf)
     local row = api.nvim_win_get_cursor(0)[1] - 1
     local c = cells.cell_at(buf, row)
     if c and c.row == row and c.kind == "code" then
-      vim.schedule(function() actions.run("cell") end)
+      vim.schedule(function() M.guard(actions.run, "cell") end)
       return ""
     end
     return "<CR>"
@@ -65,7 +98,7 @@ function M.setup(buf)
 
   local ok, which_key = pcall(require, "which-key")
   if ok and which_key.add then
-    which_key.add({ { config.prefix, group = "jupyter", buffer = buf } })
+    which_key.add({ { config.prefix, group = "jupyter", buffer = buf, mode = { "n", "x" } } })
   end
 end
 

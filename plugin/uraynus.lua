@@ -145,6 +145,7 @@ vim.api.nvim_create_user_command("Uraynus", function(opts)
   require("uraynus").command(opts)
 end, {
   nargs = "*",
+  range = true,
   desc = "Jupyter notebooks (lazy-uraynus)",
   complete = function(arg, line)
     if line:match("^%s*Uraynus%s+%S+%s") then

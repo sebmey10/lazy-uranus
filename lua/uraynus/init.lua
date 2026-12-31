@@ -12,35 +12,45 @@ function M.setup(opts)
   M._setup_done = true
 end
 
---- Create a new notebook and open it.
----@param path? string
-function M.new(path)
-  local function open(p)
-    if not p or p == "" then
-      return
-    end
-    if not p:match("%.ipynb$") then
-      p = p .. ".ipynb"
-    end
-    if vim.uv.fs_stat(p) then
-      vim.cmd.edit(vim.fn.fnameescape(p))
-      return
-    end
-    vim.cmd.edit(vim.fn.fnameescape(p))
-    vim.cmd.write()
-    if M.is_notebook() then
-      vim.api.nvim_win_set_cursor(0, { 2, 0 }) -- the first line of the first cell
-    end
-  end
-  if path then
-    return open(path)
-  end
-  local n, name = 0, "Untitled.ipynb"
-  while vim.uv.fs_stat(name) do
+--- A name that isn't taken: Untitled.ipynb, Untitled1.ipynb, …
+local function untitled(dir)
+  local n, path = 0, vim.fs.joinpath(dir, "Untitled.ipynb")
+  while vim.uv.fs_stat(path) do
     n = n + 1
-    name = ("Untitled%d.ipynb"):format(n)
+    path = vim.fs.joinpath(dir, ("Untitled%d.ipynb"):format(n))
   end
-  vim.ui.input({ prompt = "New notebook: ", default = name, completion = "file" }, open)
+  return path
+end
+
+--- Create a new notebook and open it, ready to type. One that exists is opened.
+---@param path? string a file, or the folder it goes in
+function M.new(path)
+  if not path or path == "" then
+    local propose = vim.fn.fnamemodify(untitled(vim.fn.getcwd()), ":t")
+    vim.ui.input({ prompt = "New notebook: ", default = propose, completion = "file" }, function(name)
+      if name and name ~= "" then
+        M.new(name)
+      end
+    end)
+    return
+  end
+  path = vim.fn.fnamemodify(path, ":p")
+  if vim.fn.isdirectory(path) == 1 or path:find("[/\\]$") then
+    path = untitled(path)
+  elseif not path:find("%.ipynb$") then
+    path = path .. ".ipynb"
+  end
+  local exists = vim.uv.fs_stat(path)
+  local ok, err = pcall(vim.cmd.edit, vim.fn.fnameescape(path))
+  if not ok then
+    -- E37: the buffer here has changes and 'hidden' is off
+    return require("uraynus.ui").notify(tostring(err):gsub("^.-(E%d+:)", "%1"), "ERROR")
+  end
+  if not exists and M.is_notebook() then
+    vim.cmd.write()
+    vim.api.nvim_win_set_cursor(0, { 2, 0 }) -- the first line of the first cell
+    vim.cmd.startinsert()
+  end
 end
 
 --- Kernel status for a statusline.
@@ -82,13 +92,16 @@ function M.subcommands()
 end
 
 function M.command(opts)
-  local name = opts.fargs[1] or "new"
-  local fn = M.subcommands()[name]
+  local name, arg = opts.args:match("^(%S+)%s*(.-)%s*$")
+  local fn = M.subcommands()[name or "new"]
   if not fn then
     require("uraynus.ui").notify(("There is no :Uraynus %s"):format(name), "ERROR")
     return
   end
-  fn(opts.fargs[2])
+  if opts.range > 0 then -- from visual mode: do it with the selection
+    vim.cmd("normal! gv")
+  end
+  require("uraynus.keys").guard(fn, arg ~= "" and arg or nil)
 end
 
 return M

@@ -39,7 +39,7 @@ check(vim.wait(30000, function() return cell(2).state == "done" end, 50), "plot 
 local imgs = (cell(2).rendered or {}).images or {}
 check(#imgs == 1 and vim.uv.fs_stat(imgs[1].path) ~= nil, "plot written as image file")
 
-kernel.restart(false)
+kernel.restart()
 check(vim.wait(30000, function() return (nb.bufs[buf].kernel or {}).state == "idle" end, 50), "kernel restarted")
 vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "# %%", "'x' in dir()" })
 vim.api.nvim_win_set_cursor(0, { 6, 0 })

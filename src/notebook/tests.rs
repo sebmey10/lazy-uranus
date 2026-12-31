@@ -643,3 +643,20 @@ fn marker_variants() {
         assert_eq!(hash(l), None, "{l}");
     }
 }
+
+#[test]
+fn what_jupyter_had_folded() {
+    let cell = |kind: &str, meta: Value| {
+        let v = json!({"cell_type": kind, "metadata": meta, "source": "", "outputs": []});
+        Cell::from_json(v).unwrap().folded()
+    };
+    assert_eq!(cell("code", json!({})), None);
+    assert_eq!(cell("code", json!({"collapsed": false})), None);
+    assert_eq!(cell("code", json!({"collapsed": true})), Some("output"));
+    let hidden = json!({"jupyter": {"outputs_hidden": true}});
+    assert_eq!(cell("code", hidden), Some("output"));
+    let hidden = json!({"jupyter": {"source_hidden": true}});
+    assert_eq!(cell("code", hidden), Some("source"));
+    let heading = json!({"jp-MarkdownHeadingCollapsed": true});
+    assert_eq!(cell("markdown", heading), Some("section"));
+}

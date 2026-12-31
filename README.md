@@ -57,25 +57,42 @@ In a notebook. `<leader>j` can be changed with `prefix`.
 | `Shift-Enter` | Run the cell and go to the next |
 | `Ctrl-Enter` | Run the cell |
 | `Enter` on a cell's top edge | Run the cell |
-| `]j` `[j` | Next / previous cell |
-| `ij` `aj` | Text object: a cell's code / the whole cell (`vij`, `yaj`, `daj`) |
-| `K` | Type, shape and value of a variable, above the usual documentation |
 | `<leader>jr` `jn` | Run / run and go to the next |
 | `<leader>jR` `ju` `je` | Run all / all above / this one and all below |
-| `<leader>ji` `j0` `jX` | Interrupt / restart / restart and run all |
+| `<leader>jl` | Run just this line, or the selection; the result is shown next to it |
+| `<leader>ji` `j0` | Interrupt / restart |
+| `<leader>jX` `jU` | Restart and run all / down to this cell |
 | `<leader>jk` | Choose another kernel |
+| `]j` `[j` | Next / previous cell |
+| `]J` `[J` | Next / previous cell that failed |
+| `<leader>jg` | Go to the running cell; `12<leader>jg` to cell 12 |
+| `<leader>jO` | Outline |
+| `ij` `aj` | Text object: a cell's code / the whole cell (`vij`, `yaj`, `daj`) |
 | `<leader>ja` `jb` `jB` | New cell above / below / text cell below |
-| `<leader>jd` | Delete the cell |
-| `<leader>jy` `jm` `jt` | Make it code / text / switch |
-| `<leader>js` `jM` | Split at the cursor / merge with the next |
+| `<leader>jd` | Delete the cell (it goes to the register) |
+| `<leader>jp` `jP` | Paste below / above, as a cell |
+| `<leader>jD` | Duplicate the cell |
 | `<leader>jK` `jJ` | Move up / down |
-| `<leader>jo` | Full output; opens images and interactive charts |
+| `<leader>js` `jM` | Split at the cursor / merge with the next |
+| `<leader>jy` `jm` `jt` | Make it code / text / switch |
+| `<leader>jo` | Full output; opens pictures and interactive charts |
+| `<leader>jY` `jI` | Copy the output / the picture in it |
 | `<leader>jz` | Fold the output |
 | `<leader>jc` `jC` | Clear the output / all outputs |
-| `<leader>jh` | Documentation from the kernel |
-| `<leader>jO` | Outline |
+| `K` `<leader>jh` | Type, shape and value of a variable, and its documentation |
 | `<leader>jE` | Export as a script |
 | `<leader>jN` | New notebook (works anywhere) |
+
+**Several cells at once**: select lines in them and press the key (`Vjjj<leader>jd`), or give a
+count (`3<leader>jr`, `2<leader>jJ`). `.` repeats the last change of a cell, and `u` takes it
+back in one step, outputs included.
+
+**Folding** is Vim's own. `za` on a heading folds its section, in a cell the cell or a function
+in it; `zM` leaves the headings, `zR` opens everything. A folded section is one line: `dd`
+deletes it, `<leader>jr` runs it, `<leader>jJ` moves it.
+
+**In the full output** (`<leader>jo`), text can be searched and yanked. `Enter` on a line of a
+traceback goes to that line, in the notebook or in a file. It follows a cell that runs.
 
 `Shift-Enter` and `Ctrl-Enter` need a terminal that can tell them from `Enter`: kitty,
 Ghostty, WezTerm and foot can. Elsewhere use `<leader>jn` and `<leader>jr`.
@@ -121,6 +138,14 @@ For a Python notebook the first run takes, in this order:
 
 Pick another one with `<leader>jk`. With `auto_kernel = false` nothing is ever installed.
 
+**A kernel on another machine**: `:Uraynus connect` asks for the address of a Jupyter server, as
+its log prints it, and then for the kernel: a new one or one that runs. That kernel goes on when
+you close the notebook; connect again and your variables are there. `:Uraynus disconnect` goes
+back to a local one. The token is never written anywhere.
+
+When a run of more than 10 seconds ends and you are looking at something else, a message tells
+you, also from the desktop in kitty, Ghostty, foot, WezTerm and iTerm2 (`notify_after`).
+
 An NVIDIA GPU or Apple silicon is shown next to the kernel. TensorFlow and JAX take GPU
 memory as they need it, and `!uv pip install torch` picks the build for your GPU. Closing the
 notebook stops the kernel and everything it started, which frees the memory.
@@ -142,13 +167,15 @@ These are the defaults. You only need the ones you change.
     image_max_width = 80,      -- in columns
     image_blocks = true,       -- coloured blocks where it can't
     border = "auto",           -- thick on the selected cell; "heavy" or "rounded" for all
-    insert_buttons = true,     -- "+ Code  + Text" below the selected cell
+    insert_buttons = true,     -- "+ Code  + Text" on the selected cell's bottom edge
     cell_actions = true,       -- "Run above  Run below  Delete" on its top edge
     toolbar = true,            -- the bar at the top of the window
     statusline = true,         -- kernel in lualine when the toolbar is off
     mouse = true,
     conceal_markdown = true,   -- hide the `# ` in front of text
     format_on_save = nil,      -- nil: like LazyVim; true: always; false: never
+    folds = true,              -- za on headings and cells; false: your own 'foldmethod'
+    notify_after = 10,         -- tell when a run this long (seconds) ends; false: never
     auto_install = true,       -- get the engine when it is missing
     auto_kernel = true,        -- set up a Python kernel when there is none
     shutdown_on_close = true,  -- stop the kernel with the buffer
@@ -177,9 +204,8 @@ what to do about each problem.
 
 - Interactive widgets (ipywidgets) are shown as text. plotly and altair charts open in the
   browser with `<leader>jo`.
-- Each notebook has its own kernel, on this machine. There is no connection to a remote Jupyter
-  server.
-- Kernels end with Neovim. Outputs are in the file, variables are gone.
+- Kernels on this machine end with Neovim. Outputs are in the file, variables are gone; the
+  number of such a cell is dimmed.
 - Completion and hover ask the kernel, which answers only between cells.
 
 ## Development

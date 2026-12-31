@@ -24,7 +24,7 @@ See unchecked items in `docs/ROADMAP.md`. Highest value:
 4. Tag `v0.1.0` so `install.lua` can download prebuilt engines.
 
 ## Known gaps
-- Diagnostics virtual text can overflow a box's right edge.
+- A wrapped line that fills its row covers the right edge there: Neovim has no margin for it.
 - e2e "kernelspec recorded" assumes the kernel found is named `python3`.
 - Zero-setup not yet tried on a real GPU, macOS or Windows; poetry/pixi envs not found.
 - ipywidgets are not supported (no comm channel handling).
