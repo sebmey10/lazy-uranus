@@ -214,7 +214,7 @@ def test_a_crash_is_explained():
         nb.finish(0)
         assert "segmentation fault" in nb.output(0), nb.output(0)
         nb.finish(1)
-        assert "exited with code 3" in nb.output(1), nb.output(1)
+        assert nb.output(1) == "DeadKernelError: The kernel exited with code 3", nb.output(1)
 
 
 def test_pending_questions_fail_when_the_kernel_dies():

@@ -144,6 +144,10 @@ impl Tail {
         });
     }
 
+    fn forget(&self) {
+        self.0.lock().unwrap().clear();
+    }
+
     fn text(&self) -> String {
         let kept = self.0.lock().unwrap();
         let text = String::from_utf8_lossy(&kept);
@@ -305,6 +309,7 @@ async fn try_launch(
         }
     };
     drop(file);
+    tail.forget(); // warnings about its start don't explain a death later on
 
     let (stdin_tx, stdin_rx) = stdin.split();
     let (control_tx, control_rx) = control.split();
