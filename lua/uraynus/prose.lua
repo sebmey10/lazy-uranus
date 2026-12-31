@@ -205,7 +205,7 @@ end
 
 local function place_of(buf, row)
   local c = cells.cell_at(buf, row)
-  if c and c.row == row then
+  if c and (c.row == row or vim.fn.foldclosed(row + 1) > 0) then -- `O` writes above the fold
     return "edge"
   end
   return text_cell(buf, row) and "text" or "code"

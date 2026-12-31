@@ -6,6 +6,7 @@ local edit = require("uraynus.edit")
 local float = require("uraynus.float")
 local kernel = require("uraynus.kernel")
 local notebook = require("uraynus.notebook")
+local output = require("uraynus.output")
 local sections = require("uraynus.sections")
 local ui = require("uraynus.ui")
 local view = require("uraynus.view")
@@ -246,6 +247,10 @@ function M.go_to_number(number)
   end
   if target then
     jump_to(buf, target)
+    if target == running then
+      st.cells[target.id].follow = true -- its output is what one wants to see
+      view.touch(buf, target)
+    end
   else
     ui.notify(number and ("No cell has the number %d"):format(number) or "No cell has run yet")
   end
@@ -262,7 +267,7 @@ function M.go_to_failed(direction)
   for step = 1, #layout do
     local c = layout[(index - 1 + direction * step) % #layout + 1]
     local cs = c.id and st.cells[c.id]
-    if cs and (cs.state == "error" or cs.rendered and cs.rendered.error) then
+    if cs and (cs.state == "error" and not output.was_stopped(cs) or cs.rendered and cs.rendered.error) then
       jump_to(buf, c)
       local err = cs.rendered and cs.rendered.error
       if err and err.count == cs.count and c.first + err.line - 1 <= c.anchor then

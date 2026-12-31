@@ -186,7 +186,13 @@ end
 --- A cell or a section folded from its `# %%` line down: say what is in there.
 function View:draw_folded(c)
   local text = box.cut(require("uraynus.sections").summary(self.buf, c), self.width)
-  text[#text + 1] = { (" "):rep(math.max(self.width - box.width_of(text), 0)), "Folded" }
+  text[#text + 1] = { (" "):rep(math.max(self.width - box.width_of(text), 0)), { "UraynusMarkdown" } }
+  local folded_to = vim.fn.foldclosedend(c.row + 1) - 1
+  if self.row >= c.row and self.row <= folded_to then
+    for _, chunk in ipairs(text) do
+      table.insert(chunk[2], "CursorLine")
+    end
+  end
   self:draw_over(c.row, text)
 end
 

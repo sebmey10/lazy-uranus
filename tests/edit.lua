@@ -232,6 +232,8 @@ do
     c.show()
   end
   check(not c.lua("return vim.bo.modified"), "which changes nothing")
+  c.keys("ggOx = 5<Esc>")
+  check(c.lua("return vim.fn.getline('.')") == "x = 5", "O on a folded section writes code")
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
