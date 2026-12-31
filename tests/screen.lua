@@ -257,6 +257,25 @@ do -- the cursor in a closed fold is drawn on it
   c.stop()
 end
 
+do -- folds of a window that isn't the current one
+  local c = child.new({ lines = 30, columns = 120 })
+  c.open({ { "a = 1", "code", "one\ntwo\n" }, { "b = 2" }, { "c = 3" } })
+  c.keys(":vsplit<CR>zM<C-w>w")
+  c.lua([[
+    local other = vim.fn.win_getid(vim.fn.winnr("#"))
+    vim.api.nvim_win_call(other, function() vim.cmd("normal! zR") end)
+    _G.syncs, _G.sync = 0, view.sync
+    view.sync = function(...) syncs = syncs + 1 return sync(...) end
+  ]])
+  c.settle()
+  local _, boxes = c.screen()[c.find("b = 2")]:gsub("│     b = 2", "")
+  check(boxes == 2, "a fold opened in another window: its boxes are whole")
+  local before = c.lua("return syncs")
+  vim.wait(200)
+  check(c.lua("return syncs") <= before + 1, "nothing goes on when nothing happens")
+  c.stop()
+end
+
 -- ───────────── outputs follow their cells ─────────────
 do
   local c = child.new({ lines = 40 })

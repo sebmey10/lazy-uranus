@@ -586,6 +586,20 @@ function View:catch_up(layout, first, last, deadline)
   return true
 end
 
+--- Were folds opened or closed over the end of a cell? For the current window.
+---@param top integer first row on screen
+---@return boolean
+function View:check_folds(top)
+  local changed = false
+  for c in self:cells_on_screen(top) do
+    if self:fold(c) ~= self.folded[c] then
+      self.drawn[c] = nil
+      changed = true
+    end
+  end
+  return changed
+end
+
 --- Bring the window up to date with the buffer, the outputs and the cursor.
 function View:sync()
   local st = state(self.buf)
@@ -607,6 +621,11 @@ function View:sync()
         self:clear(c)
       end
     end
+  end
+  if self.win ~= api.nvim_get_current_win() and self.bottom_row then
+    api.nvim_win_call(self.win, function()
+      self:check_folds(vim.fn.line("w0") - 1)
+    end)
   end
   local grown = self.cell and self.drawn[self.cell] ~= self.cell.rev
   local line = self.win == api.nvim_get_current_win() and vim.fn.winline()
@@ -888,19 +907,11 @@ local function on_win(_, win, buf, top, bottom)
       v.folding = true
       M.schedule(buf)
     end
-    -- was a fold opened or closed over the end of a cell?
-    local st = state(buf)
-    local _, index = cells.drawn_at(st, top)
-    for i = math.max(index, 1), #st.layout do
-      local c = st.layout[i]
-      if c.start > bottom then
-        break
-      end
-      if v:fold(c) ~= v.folded[c] then
-        v.drawn[c] = nil
-        M.schedule(buf)
-      end
+    if v:check_folds(top) then
+      M.schedule(buf)
     end
+  else
+    M.schedule(buf) -- only `sync` can ask about folds of another window
   end
   return true
 end
