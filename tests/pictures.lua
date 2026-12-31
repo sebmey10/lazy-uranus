@@ -240,6 +240,15 @@ do
   check(c.sent() == "", "nothing is sent for block characters")
   local top, bottom = c.find("before"), c.find("after")
   check(top and (not bottom or bottom - top > 5), "the picture is drawn with them")
+  local colours = c.lua([[
+    local resolve = require("uraynus.ui").resolve_hl
+    local out = {}
+    for i, rgb in ipairs({ "ff0000", "1f77b4", "808080", "000000", "ffffff" }) do
+      out[i] = vim.api.nvim_get_hl(0, { name = resolve("UraynusPx_" .. rgb .. "_none")[1] }).ctermfg
+    end
+    return out
+  ]])
+  check(vim.deep_equal(colours, { 196, 31, 244, 16, 231 }), "in colour with 256 of them too: " .. table.concat(colours, " "))
   c.stop()
 end
 
