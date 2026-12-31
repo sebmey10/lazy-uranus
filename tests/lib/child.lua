@@ -33,6 +33,10 @@ function M.new(size)
   end
 
   function c.settle()
+    -- waiting for a key, it would never answer
+    if not vim.wait(2000, function() return not c.api("get_mode").blocking end, 5) then
+      error("Neovim waits for another key: " .. vim.inspect(c.api("get_mode")), 2)
+    end
     for _ = 1, 3 do
       vim.wait(5)
       c.api("eval", "1")
