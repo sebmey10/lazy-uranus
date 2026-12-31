@@ -260,7 +260,7 @@ function M.summary(buf, c)
     running and { "  ● running", "UraynusPromptRunning" } or failed and { "  failed", "UraynusPromptError" } or nil,
   }
   return vim.tbl_map(function(chunk)
-    return { chunk[1], { "UraynusMarkdown", chunk[2] } } -- not the italic of the comment underneath
+    return { chunk[1], { "Folded", chunk[2] } } -- on the same bar as the rest of the line
   end, chunks)
 end
 

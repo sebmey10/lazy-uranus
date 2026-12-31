@@ -193,6 +193,12 @@ do
   check(c.find("a = 1") and c.find("b = 2") and c.find("e = 5"), "zR opens everything")
   c.keys("zM")
   check(c.find("▸   One") and c.find("▸   Two") and not c.find("Sub") and not c.find("d = 4"), "zM closes everything")
+  local bare = c.lua([[
+    return vim.tbl_filter(function(chunk)
+      return chunk[2][1] ~= "Folded"
+    end, require("uraynus.sections").summary(buf, nb.layout(buf)[1]))
+  ]])
+  check(#bare == 0, "all of the text is on the fold's bar")
   c.keys("zR")
   to(c, 5)
   c.keys("zc")
