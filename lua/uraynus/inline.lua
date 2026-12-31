@@ -111,8 +111,12 @@ function M.parse(text, links, maths)
     add(from, to, {}, { show = "" })
   end
 
+  local unclosed = {} ---@type table<string, boolean> marks with no end from some place on
   --- Where emphasis that opened with `mark` before `from` ends, if it does.
   local function closing(mark, from, last)
+    if unclosed[mark .. last] then
+      return nil
+    end
     local i = from
     while i <= last do
       local c = text:sub(i, i)
@@ -132,9 +136,10 @@ function M.parse(text, links, maths)
         end
         i = i + run
       else
-        i = text:find("[\\`*_~]", i + 1) or last + 1
+        i = i + 1
       end
     end
+    unclosed[mark .. last] = true
   end
 
   local function with(hl, group)
