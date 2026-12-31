@@ -84,6 +84,21 @@ vim.api.nvim_create_autocmd("ColorScheme", {
   end,
 })
 
+-- gitsigns compares the buffer with the JSON in git: every line would be "changed", and
+-- staging a hunk would write the buffer's text into the .ipynb in the index.
+vim.api.nvim_create_autocmd("User", {
+  group = group,
+  pattern = "GitSignsUpdate",
+  callback = function(ev)
+    local buf = ev.data and ev.data.buffer
+    if buf and vim.b[buf].uraynus then
+      vim.schedule(function()
+        require("gitsigns").detach(buf)
+      end)
+    end
+  end,
+})
+
 -- Notice changes other programs make to open notebooks (LazyVim runs
 -- :checktime on focus, but a BufReadCmd buffer is not tracked by Vim itself).
 vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold", "FileChangedShellPost" }, {
