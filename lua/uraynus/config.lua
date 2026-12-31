@@ -22,7 +22,7 @@ M.defaults = {
   image_dots = nil,
   -- Show plots on white paper in the colorscheme's colours (never changes the notebook)
   recolor_plots = true,
-  -- "+ Code  + Text" buttons under the selected cell
+  -- "+ Code  + Text" buttons on the selected cell's bottom edge
   insert_buttons = true,
   -- "Run above / Run below / Delete" buttons on the selected cell's top edge
   cell_actions = true,

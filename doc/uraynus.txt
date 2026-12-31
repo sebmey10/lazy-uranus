@@ -103,7 +103,7 @@ Boxes, buttons and outputs are drawn around the text, never part of it.
 Python language servers get the notebook with everything replaced that is not
 Python: `%magic`, `!shell`, `name?`, whole cells such as `%%bash`. Rows and
 columns stay the same, and edits that come back never touch those lines.
-Diagnostics that are only true for scripts (E402, E703, F404, an unused value
+Diagnostics that are only true for scripts (E402, I001, F404, an unused value
 at the end of a cell, `await` outside a function) are dropped. This is done
 for pyright, basedpyright, ruff, ty, pyrefly, pylsp, jedi_language_server,
 zuban and pylyzer.
@@ -147,7 +147,7 @@ The defaults: >lua
       image_max_width = 80,     -- columns
       image_blocks = true,      -- coloured blocks where it can't
       border = "auto",          -- thick when selected; "heavy", "rounded"
-      insert_buttons = true,    -- "+ Code  + Text" below the selected cell
+      insert_buttons = true,    -- "+ Code  + Text" on the bottom edge
       cell_actions = true,      -- Run above, Run below, Delete
       toolbar = true,
       statusline = true,        -- kernel in lualine when there is no toolbar

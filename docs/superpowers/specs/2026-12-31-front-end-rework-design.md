@@ -23,7 +23,8 @@ and mouse columns all needed workarounds. Every keystroke also redrew the whole 
 |---|---|
 | `notebook.lua` | buffer lifecycle: read, write, reload, detach; the per-buffer state; thin public API used by keys/commands |
 | `cells.lua` | layout, ids on extmarks, `cell_at`, sync with the engine |
-| `view.lua` | decoration provider, box edges, labels, insert bar, redraw scheduling |
+| `box.lua` | what is on a box: lines, the button, labels, buttons on the edges |
+| `view.lua` | decoration provider, virtual lines, redraw scheduling |
 | `column.lua` | the status column |
 | `output.lua` | rendered output → virtual lines (wrap, fold), per-cell cache |
 | `images.lua` | snacks.nvim image placements |

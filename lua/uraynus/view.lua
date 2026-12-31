@@ -116,7 +116,9 @@ end
 --- Draw over a whole line. What it hides is hidden with its colours (a search match), but
 --- one can see that the line is selected or that the cursor is there.
 function View:draw_over(row, chunks)
-  local combine = self.visual or row == self.row and cells.drawn_at(state(self.buf), row).kind ~= "code"
+  local c = cells.drawn_at(state(self.buf), row)
+  local bare = c.kind ~= "code" and self.folded[c] ~= "all" -- a box or a fold shows the cursor well enough
+  local combine = self.visual or bare and row == self.row
   put(self.buf, row, 0, { virt_text = chunks, virt_text_win_col = 0, hl_mode = combine and "combine" or "replace" })
 end
 
@@ -138,9 +140,17 @@ function View:draw_right(c, row)
     return edge(0, size)
   end
   local text = text_at(self.buf, row)
+  --- Is there text in this column? A line that is broken at a word leaves some free at the
+  --- end of the row; to Neovim they belong to the character before them.
+  local function taken(virtcol)
+    local col = vim.fn.virtcol2col(self.win, lnum, virtcol)
+    local char = vim.fn.strcharpart(text:sub(col), 0, 1)
+    local start = vim.fn.virtcol({ lnum, col }, true, self.win)[1]
+    return not char:find("^%s") and start + vim.fn.strdisplaywidth(char) > virtcol
+  end
   for from = 1, size, width do
     local to = from + width - 1
-    if to > size or text:sub(vim.fn.virtcol2col(self.win, lnum, to)):find("^%s") then
+    if to > size or not taken(to) then
       edge(vim.fn.virtcol2col(self.win, lnum, from) - 1, math.min(size - from + 1, width))
     end
   end
@@ -268,7 +278,7 @@ function View:lines_after(c)
   local gap = c.last + 1 < api.nvim_buf_line_count(self.buf) and 1 or 0
   -- a cell that runs again keeps the room of its last output: what is below doesn't jump up
   -- and down again
-  for _ = #lines + gap + 1, self.room[c] or 0 do
+  for _ = #lines + gap + 1, not cs.folded and self.room[c] or 0 do
     add("output")
   end
   if gap > 0 then

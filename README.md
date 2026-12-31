@@ -142,7 +142,7 @@ These are the defaults. You only need the ones you change.
     image_max_width = 80,      -- in columns
     image_blocks = true,       -- coloured blocks where it can't
     border = "auto",           -- thick on the selected cell; "heavy" or "rounded" for all
-    insert_buttons = true,     -- "+ Code  + Text" below the selected cell
+    insert_buttons = true,     -- "+ Code  + Text" on the selected cell's bottom edge
     cell_actions = true,       -- "Run above  Run below  Delete" on its top edge
     toolbar = true,            -- the bar at the top of the window
     statusline = true,         -- kernel in lualine when the toolbar is off

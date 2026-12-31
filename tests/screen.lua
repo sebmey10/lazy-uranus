@@ -339,6 +339,32 @@ do
   c.stop()
 end
 
+-- ───────────── wrapped lines ─────────────
+do
+  local c = child.new({ columns = 60 })
+  -- 47 of 50 columns, then a word that doesn't fit: the row ends in free columns
+  c.open({ { ("a"):rep(46) .. "," .. ("b"):rep(20) .. "\nb = 2" }, { ("a"):rep(46) .. ", " .. ("b"):rep(20) } })
+  boxes_closed(c, "the edge is there on a row that a word leaves early")
+  c.keys("jA<Esc>")
+  boxes_closed(c, "also with the cursor in it")
+  c.stop()
+end
+
+-- ───────────── the toolbar fits ─────────────
+do
+  local c = child.new({ columns = 120 })
+  c.open({ { "a = 1" } })
+  local bad
+  for width = 24, 120, 4 do
+    c.lua("vim.o.columns = ... nb.bufs[buf].kernel = { state = 'preparing', display_name = 'Python 3.12 · project', gpu = true }", width)
+    c.lua("vim.cmd.redrawstatus()")
+    local line = c.screen()[1]
+    bad = bad or not (vim.startswith(line, " ▶") and vim.endswith(line, "▾")) and width .. ": " .. line
+  end
+  check(not bad, "the toolbar fits in every width " .. (bad or ""))
+  c.stop()
+end
+
 -- ───────────── what comes after a cell stays in view ─────────────
 do
   local c = child.new({ lines = 20, setup = "vim.o.scrolloff = 4" })
