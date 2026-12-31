@@ -12,13 +12,19 @@ base64 = "0.23.1"
 bytes = "1.12.2"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 dirs = "7.0.0"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 hex = "0.4.3"
 hmac = "0.13.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif"] }
+rustls-native-certs = "0.8.5"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "preserve_order"] }
 sha2 = "0.11.3"
 tokio = { version = "1.54.1", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = "0.30.0"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 zeromq = "0.7.0"
 
@@ -26,7 +32,7 @@ zeromq = "0.7.0"
 libc = "0.2.191"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [[bin]]
 name = "uraynus"
@@ -37,4 +43,3 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
-panic = "abort"

@@ -8,10 +8,10 @@
 //!    and the usual data / ML basics.
 
 use super::spec::{self, KernelSpec};
+use super::{process, pyenv};
 use anyhow::{Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
@@ -70,27 +70,25 @@ fn uv_project(cwd: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// What to do so a Python notebook in `cwd` gets a kernel, or `None` if `specs`
-/// already has the right one.
-pub fn plan(cwd: &Path, specs: &[KernelSpec]) -> Option<Plan> {
-    if specs.iter().any(|s| s.source == "venv") {
-        return None; // a project env with ipykernel: nothing to do
-    }
-    if let Some(env) = spec::project_venvs(cwd).into_iter().next() {
-        return Some(Plan::InstallInto(env));
-    }
-    if let Some(dir) = uv_project(cwd)
+/// What to do so a Python notebook in `cwd` that asks for `wanted` gets a kernel, or
+/// `None` if `specs` already has the right one.
+pub fn plan(cwd: &Path, specs: &[KernelSpec], wanted: Option<&str>) -> Option<Plan> {
+    let best = spec::choose(specs, wanted, "python", true);
+    let asked_for = |s: &KernelSpec| wanted == Some(s.name.as_str()) && s.name != "python3";
+    if !best.as_ref().is_some_and(asked_for)
+        && let Some(dir) = uv_project(cwd)
+        && !specs.iter().any(|s| {
+            s.source == "project" && s.prefix.as_ref().is_some_and(|p| p.starts_with(&dir))
+        })
         && spec::which("uv").is_some()
     {
         return Some(Plan::UvSync(dir));
     }
-    if !specs
-        .iter()
-        .any(|s| s.language.eq_ignore_ascii_case("python"))
-    {
-        return Some(Plan::Managed);
+    match best {
+        None => Some(Plan::Managed),
+        Some(s) if s.needs_ipykernel => s.prefix.map(Plan::InstallInto),
+        Some(_) => None,
     }
-    None
 }
 
 /// Carry out a plan. Errors carry the tail of the tool's output.
@@ -102,9 +100,9 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
     let uv = spec::which("uv");
     match plan {
         Plan::InstallInto(env) => {
-            let py = spec::prefix_python(env)
-                .ok_or_else(|| anyhow!("no python in {}", env.display()))?;
-            if spec::has_ipykernel(&py) {
+            let py =
+                pyenv::python_in(env).ok_or_else(|| anyhow!("no python in {}", env.display()))?;
+            if pyenv::has_ipykernel(env) {
                 return Ok(()); // another notebook just did it
             }
             install(uv.as_deref(), &py, &["ipykernel"]).await
@@ -112,7 +110,7 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
         Plan::UvSync(dir) => run(uv.as_deref().unwrap_or(Path::new("uv")), &["sync"], dir).await,
         Plan::Managed => {
             let dir = managed_dir();
-            if spec::prefix_python(&dir).is_none() {
+            if pyenv::python_in(&dir).is_none() {
                 std::fs::create_dir_all(dir.parent().unwrap_or(&dir))?;
                 let d = dir.to_string_lossy().into_owned();
                 let here = std::env::temp_dir();
@@ -128,7 +126,7 @@ pub async fn prepare(plan: &Plan) -> Result<()> {
                     ),
                 }
             }
-            let py = spec::prefix_python(&dir)
+            let py = pyenv::python_in(&dir)
                 .ok_or_else(|| anyhow!("could not create {}", dir.display()))?;
             install(uv.as_deref(), &py, MANAGED_PACKAGES).await
         }
@@ -152,26 +150,16 @@ async fn install(uv: Option<&Path>, python: &Path, packages: &[&str]) -> Result<
     }
 }
 
-/// Process group of the preparation command in flight, so quitting Neovim stops it.
-static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
-
 async fn run(program: &Path, args: &[&str], cwd: &Path) -> Result<()> {
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    cmd.process_group(0);
-    let child = cmd
-        .spawn()
-        .map_err(|e| anyhow!("could not run {}: {e}", program.display()))?;
-    *RUNNING.lock().unwrap() = child.id();
-    let out = child.wait_with_output().await;
-    *RUNNING.lock().unwrap() = None;
-    let out = out?;
+        .stderr(Stdio::piped());
+    // `_group` stops the tool and its helpers when this future is dropped (Stop, quit).
+    let (child, _group) = process::spawn(&mut cmd)?;
+    let out = child.wait_with_output().await?;
     if out.status.success() {
         return Ok(());
     }
@@ -186,17 +174,6 @@ async fn run(program: &Path, args: &[&str], cwd: &Path) -> Result<()> {
         out.status,
         tail.join("\n")
     )
-}
-
-/// Stop a preparation that is still running (called when the engine exits).
-pub fn stop_preparing() {
-    #[cfg(unix)]
-    if let Some(pid) = RUNNING.lock().unwrap().take() {
-        // SAFETY: kill(2) on the process group we created for the command.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-    }
 }
 
 // ─────────────────────────── GPU ───────────────────────────
@@ -214,40 +191,70 @@ pub fn gpu_known() -> Option<String> {
 }
 
 async fn detect_gpu() -> Option<String> {
-    let nvidia = tokio::process::Command::new("nvidia-smi")
-        .args([
-            "--query-gpu=name,memory.total",
-            "--format=csv,noheader,nounits",
-        ])
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Some("Apple GPU (Metal)".into());
+    }
+    let nvidia = [
+        "--query-gpu=name,memory.total",
+        "--format=csv,noheader,nounits",
+    ];
+    if let Some(text) = ask("nvidia-smi", &nvidia).await
+        && let Some(gpu) = parse_nvidia_smi(&text)
+    {
+        return Some(gpu);
+    }
+    let amd = ["--showproductname", "--showmeminfo", "vram", "--json"];
+    parse_rocm_smi(&ask("rocm-smi", &amd).await?)
+}
+
+async fn ask(tool: &str, args: &[&str]) -> Option<String> {
+    let answer = tokio::process::Command::new(tool)
+        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .output();
-    // A broken driver can make nvidia-smi hang: don't wait for it forever.
-    if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), nvidia).await
-        && out.status.success()
-        && let Some(gpu) = parse_nvidia_smi(&String::from_utf8_lossy(&out.stdout))
-    {
-        return Some(gpu);
-    }
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        return Some("Apple GPU (Metal)".into());
-    }
-    None
+    // A broken driver can make these hang: don't wait forever.
+    let out = tokio::time::timeout(Duration::from_secs(5), answer).await;
+    let out = out.ok()?.ok().filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn gpu_label(count: usize, name: &str, gib: Option<f64>) -> String {
+    let count = if count > 1 {
+        format!("{count}× ")
+    } else {
+        String::new()
+    };
+    let memory = gib.map(|g| format!(" ({g:.0} GB)")).unwrap_or_default();
+    format!("{count}{name}{memory}")
 }
 
 /// `NVIDIA GeForce RTX 4070, 12282` (one line per GPU) → `NVIDIA GeForce RTX 4070 (12 GB)`.
 fn parse_nvidia_smi(text: &str) -> Option<String> {
     let gpus: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let (name, mib) = gpus.first()?.rsplit_once(',')?;
-    let mut label = name.trim().to_string();
-    if let Ok(mib) = mib.trim().parse::<f64>() {
-        label = format!("{label} ({:.0} GB)", mib / 1024.0);
-    }
-    if gpus.len() > 1 {
-        label = format!("{}× {label}", gpus.len());
-    }
-    Some(label)
+    let gib = mib.trim().parse::<f64>().ok().map(|mib| mib / 1024.0);
+    Some(gpu_label(gpus.len(), name.trim(), gib))
+}
+
+/// `{"card0": {"Card Series": "Radeon RX 7900 XTX", "VRAM Total Memory (B)": "25753026560"}}`
+/// (the capitals differ between versions).
+fn parse_rocm_smi(text: &str) -> Option<String> {
+    let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).ok()?;
+    let cards: Vec<_> = all
+        .iter()
+        .filter(|(name, _)| name.starts_with("card"))
+        .collect();
+    let card = cards.first()?.1.as_object()?;
+    let field = |name: &str| {
+        card.iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| value.as_str())
+    };
+    let bytes = field("VRAM Total Memory (B)").and_then(|b| b.parse::<f64>().ok());
+    let gib = bytes.map(|b| b / f64::from(1 << 30));
+    Some(gpu_label(cards.len(), field("Card Series")?, gib))
 }
 
 /// Environment for every kernel: deep-learning frameworks take GPU memory as they
@@ -268,18 +275,13 @@ pub fn kernel_env() -> Vec<(&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
-    fn spec(name: &str, lang: &str, source: &str) -> KernelSpec {
+    fn spec(name: &str, language: &str, source: &'static str) -> KernelSpec {
         KernelSpec {
             name: name.into(),
-            display_name: name.into(),
-            language: lang.into(),
-            argv: vec![],
-            env: HashMap::new(),
-            interrupt_mode: "signal".into(),
-            resource_dir: PathBuf::new(),
-            source: source.into(),
+            language: language.into(),
+            source,
+            ..Default::default()
         }
     }
 
@@ -307,10 +309,21 @@ mod tests {
     }
 
     #[test]
+    fn rocm_smi_output() {
+        let json = r#"{"card0": {"VRAM Total Memory (B)": "25753026560",
+            "Card Series": "Radeon RX 7900 XTX", "Card Vendor": "AMD"}, "system": {}}"#;
+        assert_eq!(
+            parse_rocm_smi(json).as_deref(),
+            Some("Radeon RX 7900 XTX (24 GB)")
+        );
+        assert_eq!(parse_rocm_smi("not json"), None);
+    }
+
+    #[test]
     fn plan_leaves_a_ready_project_alone() {
         let d = tempdir("ready");
-        let specs = vec![spec("venv:/x/.venv", "python", "venv")];
-        assert_eq!(plan(&d, &specs), None);
+        let specs = vec![spec("env:/x/.venv", "python", "project")];
+        assert_eq!(plan(&d, &specs, Some("python3")), None);
     }
 
     #[test]
@@ -325,7 +338,10 @@ mod tests {
         let sub = d.join("notebooks");
         std::fs::create_dir_all(&sub).unwrap();
         let specs = vec![spec("python3", "python", "user")];
-        assert_eq!(plan(&sub, &specs), Some(Plan::UvSync(d.clone())));
+        assert_eq!(
+            plan(&sub, &specs, Some("python3")),
+            Some(Plan::UvSync(d.clone()))
+        );
     }
 
     #[test]
@@ -334,12 +350,15 @@ mod tests {
             return;
         }
         let d = tempdir("none");
-        assert_eq!(plan(&d, &[]), Some(Plan::Managed));
+        assert_eq!(plan(&d, &[], Some("python3")), Some(Plan::Managed));
         // an existing Python kernel (even a global one) is used as is
-        assert_eq!(plan(&d, &[spec("python3", "python", "user")]), None);
+        assert_eq!(
+            plan(&d, &[spec("python3", "python", "user")], Some("python3")),
+            None
+        );
         // a Julia kernel alone doesn't help a Python notebook
         assert_eq!(
-            plan(&d, &[spec("julia-1.10", "julia", "user")]),
+            plan(&d, &[spec("julia-1.10", "julia", "user")], Some("python3")),
             Some(Plan::Managed)
         );
     }
