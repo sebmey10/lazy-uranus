@@ -46,12 +46,20 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        #[cfg(windows)]
+        Some("--ctrl-c") => {
+            let pid = std::env::args().nth(2).and_then(|pid| pid.parse().ok());
+            let pressed = pid.is_some_and(kernel::press_ctrl_c);
+            std::process::exit(i32::from(!pressed));
+        }
         _ => serve().await,
     }
     Ok(())
 }
 
 async fn serve() {
+    #[cfg(windows)]
+    kernel::accept_ctrl_c();
     let (out, out_rx) = Out::new();
     let writer = tokio::spawn(write_lines(out.clone(), out_rx));
     let image_dir = dirs::cache_dir()

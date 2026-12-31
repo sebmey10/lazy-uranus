@@ -32,7 +32,7 @@ pub struct Local {
     #[cfg(unix)]
     interrupts: Option<Arc<Group>>,
     #[cfg(windows)]
-    interrupts: Option<process::win::InterruptEvent>,
+    interrupts: Option<(u32, Arc<process::win::InterruptEvent>)>,
 }
 
 impl Drop for Local {
@@ -55,16 +55,30 @@ impl Local {
             .map_err(|_| anyhow!("the kernel is gone"))
     }
 
-    /// False when this kernel wants an `interrupt_request` message instead.
-    pub fn interrupt(&self) -> bool {
+    /// Interrupt the kernel, and send it a message after that. False when it wants an
+    /// `interrupt_request` message instead.
+    pub fn interrupt(&self, then: &Message) -> Result<bool> {
         let Some(target) = &self.interrupts else {
-            return false;
+            return Ok(false);
         };
         #[cfg(unix)]
-        target.interrupt();
+        {
+            target.interrupt();
+            self.send(Channel::Shell, then)?;
+        }
         #[cfg(windows)]
-        target.set();
-        true
+        {
+            let (pid, event) = target.clone();
+            let then = wire::encode(&self.signer, then)?;
+            let shell = self.shell.clone();
+            tokio::spawn(async move {
+                if !process::win::ctrl_c(pid).await {
+                    event.set();
+                }
+                let _ = shell.send(then);
+            });
+        }
+        Ok(true)
     }
 
     /// Resolves when the process is gone.
@@ -175,6 +189,10 @@ fn describe_exit(status: std::io::Result<ExitStatus>) -> String {
         };
     }
     match status.code() {
+        // what Windows ends a program with
+        Some(code) if code as u32 == 0xC000_0005 => "crashed (segmentation fault)".into(),
+        Some(code) if code as u32 == 0xC000_00FD => "crashed (stack overflow)".into(),
+        Some(code) if code as u32 == 0xC000_0409 => "crashed (abort)".into(),
         Some(code) => format!("exited with code {code}"),
         None => "stopped".into(),
     }
@@ -238,6 +256,11 @@ fn reader<S: SocketRecv + Send + 'static>(
     .abort_handle()
 }
 
+/// In the words of Linux and macOS, or of ZeroMQ on Windows.
+fn port_is_taken(error: &str) -> bool {
+    error.contains("ddress already in use") || error.contains("ddress in use")
+}
+
 /// Start a kernel and wait until it answers. Returns the link and its kernel info.
 pub async fn launch(
     spec: &KernelSpec,
@@ -249,7 +272,7 @@ pub async fn launch(
     // kernel does. Then the kernel says so and exits: try again with other ports.
     for _ in 0..3 {
         match try_launch(spec, cwd, session, events.clone()).await {
-            Err(e) if format!("{e:#}").contains("ddress already in use") => {}
+            Err(e) if port_is_taken(&format!("{e:#}")) => {}
             done => return done,
         }
     }
@@ -272,9 +295,9 @@ async fn try_launch(
     let mut cmd = command(spec, cwd, &file.0)?;
     let by_signal = spec.interrupt_mode != "message";
     #[cfg(windows)]
-    let interrupts = process::win::InterruptEvent::new().filter(|_| by_signal);
+    let event = process::win::InterruptEvent::new().filter(|_| by_signal);
     #[cfg(windows)]
-    if let Some(event) = &interrupts {
+    if let Some(event) = &event {
         cmd.env("JPY_INTERRUPT_EVENT", event.value());
     }
     let (mut child, group) = process::spawn(&mut cmd)?;
@@ -331,6 +354,8 @@ async fn try_launch(
     let (gone_tx, gone) = watch::channel(false);
     #[cfg(unix)]
     let interrupts = by_signal.then(|| group.clone());
+    #[cfg(windows)]
+    let interrupts = child.id().zip(event.map(Arc::new));
     tokio::spawn(own(child, group, stop_rx, gone_tx, tail, events));
     let local = Local {
         signer,
