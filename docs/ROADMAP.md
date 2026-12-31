@@ -71,7 +71,7 @@ an item is done when it is tested.
 - [x] Errors from other plugins' autocmds don't break opening a notebook
 - [x] persistence.nvim / `:mksession` restore reopens notebooks attached
 - [ ] Verify treesitter highlighting with the Python parser installed (buffer filetype is `python`, which LazyVim's treesitter hook keys on; the test environment had no parser)
-- [ ] Verify snacks bigfile behaviour on very large notebooks
+- [x] Verify snacks bigfile behaviour on very large notebooks
 
 ## Release
 - [x] CI: fmt, clippy, unit tests, headless Lua suites on stable + nightly (plus `auto_env` with uv)

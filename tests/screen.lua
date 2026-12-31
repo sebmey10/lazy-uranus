@@ -155,6 +155,23 @@ do
   c.stop()
 end
 
+-- ───────────── a notebook is not a big file ─────────────
+do
+  -- what snacks.nvim's bigfile (on in LazyVim) does with every file over 1.5 MB, or with more
+  -- than 1000 bytes a line: a notebook with some plots is that, its buffer isn't
+  local c = child.new({ setup = [[
+    vim.cmd("filetype on")
+    vim.filetype.add({ pattern = { [".*"] = function() return "bigfile" end } })
+    _G.types = {}
+    vim.api.nvim_create_autocmd("FileType", { callback = function(ev) table.insert(_G.types, ev.match) end })
+  ]] })
+  c.open({ { "a = 1" } })
+  c.keys(":e!<CR>")
+  local types = c.lua("return _G.types")
+  check(#types > 0 and not vim.tbl_contains(types, "bigfile"), "a notebook with plots is not a big file: " .. table.concat(types, " "))
+  c.stop()
+end
+
 -- ───────────── another plugin's input box, one row high ─────────────
 do
   local c = child.new()
