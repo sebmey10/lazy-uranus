@@ -1,0 +1,63 @@
+# TEMPORARY
+name: Trial
+on:
+  push:
+    branches: [claude/polish-ci]
+permissions:
+  contents: read
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+jobs:
+  stress:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, nvim: stable }
+          - { os: macos-latest, nvim: nightly }
+          - { os: macos-latest, nvim: stable }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+      - run: cargo build --release --locked
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ipykernel ipywidgets tqdm matplotlib pandas jupyter-server basedpyright ruff
+      - run: python -c 'import matplotlib.pyplot, pandas'
+      - run: cargo build --release --locked
+      - uses: astral-sh/setup-uv@v10.4.2
+      - if: runner.os == 'Windows'
+        name: A picture on the clipboard
+        run: |
+          cat > clip.lua <<'X'
+          vim.opt.rtp:prepend(vim.fn.getcwd())
+          vim.notify = function(m) _G.told = m end
+          vim.ui.input = function(o) _G.told = "asked" end
+          require("uraynus.clipboard").copy({ path = vim.fs.normalize(vim.fn.getcwd()) .. "/docs/screenshot.png", mime = "image/png", width = 1, height = 1 }, "x")
+          vim.wait(20000, function() return told ~= nil end)
+          print("RESULT " .. tostring(told) .. "\n")
+          vim.cmd("qa!")
+          X
+          nvim --headless -u NONE -l clip.lua
+          powershell.exe -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $i=[Windows.Forms.Clipboard]::GetImage(); Write-Output "CLIP $($i.Width)x$($i.Height)"'
+          rm clip.lua
+      - timeout-minutes: 35
+        run: |
+          for n in 1 2 3 4; do echo "=== round $n $(date)"; tests/run.sh || bad=1; done
+          for n in 1 2 3 4 5 6; do echo "=== round $n $(date)"; tests/run.sh tests/variables.lua tests/files.lua tests/complete.lua || bad=1; done
+          [ -z "$bad" ]
