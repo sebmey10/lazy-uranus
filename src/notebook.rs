@@ -402,10 +402,17 @@ impl Notebook {
             && c.outputs.is_empty()
     }
 
-    pub fn to_json(&self) -> Value {
-        // cell ids came with nbformat 4.5; older files only keep those they have
+    /// Cell ids came with nbformat 4.5; older files only keep those they have.
+    fn has_ids(&self) -> bool {
         let minor = self.root.get("nbformat_minor").and_then(Value::as_i64);
-        let with_ids = minor.is_some_and(|m| m >= 5);
+        minor.is_some_and(|m| m >= 5)
+    }
+
+    pub fn to_json(&self) -> Value {
+        self.to_json_with(self.has_ids())
+    }
+
+    fn to_json_with(&self, with_ids: bool) -> Value {
         let cells = match self.cells.as_slice() {
             [only] if self.is_filler(only) => vec![],
             cells => cells.iter().map(|c| c.to_json(with_ids)).collect(),
@@ -420,6 +427,12 @@ impl Notebook {
 
     pub fn to_string(&self) -> Result<String> {
         json::write(self.to_json(), &self.style)
+    }
+
+    /// The notebook for a recovery copy: with the cell ids, so an editor that is still
+    /// running finds its cells again.
+    pub fn to_copy(&self) -> Result<String> {
+        json::write(self.to_json_with(true), &self.style)
     }
 
     /// Write the notebook. Unless `force`, this refuses to replace a file that is not the
@@ -449,11 +462,16 @@ impl Notebook {
         disk::write(path, (lines.join("\n") + "\n").as_bytes())
     }
 
-    /// Take over the cells of a recovery snapshot, but keep what we know about the file.
-    pub fn restore(&mut self, snapshot: Notebook) {
-        self.cells = snapshot.cells;
-        self.metadata = snapshot.metadata;
-        self.filler = snapshot.filler;
+    /// Take over the cells of a recovery copy, but keep what we know about the file.
+    pub fn restore(&mut self, copy: Notebook) {
+        self.cells = copy.cells;
+        if !self.has_ids() {
+            for c in &mut self.cells {
+                c.extra.shift_remove("id");
+            }
+        }
+        self.metadata = copy.metadata;
+        self.filler = copy.filler;
         self.revision += 1;
     }
 

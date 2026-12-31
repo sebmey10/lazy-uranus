@@ -224,7 +224,7 @@ fn what_is_not_a_notebook_is_refused() {
     ] {
         let e = format!(
             "{:#}",
-            Notebook::from_json("a".into(), text).err().expect(text)
+            Notebook::from_json("a".into(), text).expect_err(text)
         );
         assert!(e.contains(why), "{text}: {e}");
     }

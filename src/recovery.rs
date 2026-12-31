@@ -194,9 +194,9 @@ impl Recovery {
             Some((lines, markers)) => {
                 let mut copy = nb.clone();
                 copy.apply_buffer(lines, markers, comment);
-                copy.to_string()
+                copy.to_copy()
             }
-            None => nb.to_string(),
+            None => nb.to_copy(),
         };
         if let Ok(text) = text {
             // best effort: a full disk must not get in the way of working
@@ -265,4 +265,167 @@ fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A state folder and a notebook with one cell, in a folder of its own.
+    struct Desk(PathBuf);
+    impl Desk {
+        fn new() -> Self {
+            let d = std::env::temp_dir().join(format!("uraynus-rec-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&d).unwrap();
+            fs::write(
+                d.join("a.ipynb"),
+                r#"{"cells":[{"cell_type":"code","execution_count":null,"metadata":{},"outputs":[],"source":["x"]}],"metadata":{},"nbformat":4,"nbformat_minor":4}"#,
+            )
+            .unwrap();
+            Desk(d)
+        }
+        fn open(&self) -> (Notebook, Recovery) {
+            let path = self.0.join("a.ipynb");
+            let nb = Notebook::load(&path).unwrap();
+            let r = Recovery::start(Some(&self.0.join("state")), &path);
+            (nb, r)
+        }
+        fn copies(&self) -> usize {
+            fs::read_dir(self.0.join("state"))
+                .unwrap()
+                .filter(|e| e.as_ref().unwrap().path().extension().unwrap() == "ipynb")
+                .count()
+        }
+    }
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn typed(r: &mut Recovery, text: &str) {
+        r.draft(vec!["# %%".into(), text.into()], vec![]);
+    }
+
+    #[test]
+    fn a_crash_loses_nothing() {
+        let d = Desk::new();
+        let (nb, mut r) = d.open();
+        assert_eq!(r.find(&nb, "#"), None);
+        r.keep(&nb, "#");
+        assert_eq!(d.copies(), 0); // nothing changed yet
+        typed(&mut r, "y");
+        r.keep(&nb, "#");
+        drop((nb, r)); // crash
+
+        let (mut nb, mut r) = d.open();
+        let before = nb.to_string().unwrap();
+        let found = r.find(&nb, "#").unwrap();
+        assert_eq!(found["lines"], json!(["# %%", "y"]));
+        assert_eq!(found["saved_since"], false);
+        // new work before the user has answered doesn't replace what was found
+        typed(&mut r, "z");
+        r.keep(&nb, "#");
+        assert_eq!(d.copies(), 2);
+        r.restore(&mut nb).unwrap();
+        assert_eq!(nb.to_string().unwrap(), before.replace("\"x\"", "\"y\""));
+        r.synced();
+        let path = nb.path.clone();
+        nb.save(&path, false, false).unwrap();
+        r.saved(&nb);
+        assert_eq!(d.copies(), 0);
+    }
+
+    #[test]
+    fn outputs_after_typing_keep_the_typed_text() {
+        let d = Desk::new();
+        let (mut nb, mut r) = d.open();
+        typed(&mut r, "y");
+        r.keep(&nb, "#");
+        let id = nb.cells[0].id.clone();
+        nb.cell_mut(&id).unwrap().execution_count = Some(5);
+        r.keep(&nb, "#");
+        drop((nb, r));
+        let (nb, r) = d.open();
+        assert_eq!(r.find(&nb, "#").unwrap()["lines"], json!(["# %%", "y"]));
+    }
+
+    #[test]
+    fn closing_and_declining_leave_nothing_behind() {
+        let d = Desk::new();
+        let (nb, mut r) = d.open();
+        typed(&mut r, "y");
+        r.keep(&nb, "#");
+        r.drop_changes(&nb); // :q!
+        r.keep(&nb, "#"); // the engine's last act
+        assert_eq!(d.copies(), 0);
+        typed(&mut r, "y");
+        r.keep(&nb, "#");
+        drop((nb, r));
+        let (nb, mut r) = d.open();
+        assert!(r.find(&nb, "#").is_some());
+        r.saved(&nb); // "ask me later" survives a save of other work
+        assert_eq!(d.copies(), 1);
+        r.forget_found();
+        assert_eq!(d.copies(), 0);
+        assert_eq!(r.find(&nb, "#"), None);
+    }
+
+    #[test]
+    fn changes_that_were_undone_are_not_offered() {
+        let d = Desk::new();
+        let (nb, mut r) = d.open();
+        typed(&mut r, "x");
+        r.keep(&nb, "#");
+        drop((nb, r));
+        let (nb, r) = d.open();
+        assert_eq!(r.find(&nb, "#"), None);
+        assert_eq!(d.copies(), 0);
+    }
+
+    #[test]
+    fn a_second_editor_is_noticed_and_has_its_own_copy() {
+        let d = Desk::new();
+        let (nb, mut one) = d.open();
+        assert_eq!(one.other(), None);
+        typed(&mut one, "one");
+        one.keep(&nb, "#");
+        let (nb2, mut two) = d.open();
+        assert!(two.other().is_some());
+        assert_eq!(two.find(&nb2, "#"), None); // that is not a crash
+        typed(&mut two, "two");
+        two.keep(&nb2, "#");
+        assert_eq!(d.copies(), 2);
+        drop((one, two));
+        let (nb, r) = d.open();
+        assert_eq!(r.other(), None);
+        assert_eq!(r.find(&nb, "#").unwrap()["lines"][1], "one");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copies_are_private() {
+        use std::os::unix::fs::MetadataExt;
+        let d = Desk::new();
+        let (nb, mut r) = d.open();
+        typed(&mut r, "secret");
+        r.keep(&nb, "#");
+        let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
+        assert_eq!(mode(&d.0.join("state")), 0o700);
+        assert_eq!(mode(r.file.as_ref().unwrap()), 0o600);
+    }
+
+    #[test]
+    fn no_state_folder_is_no_problem() {
+        let d = Desk::new();
+        let path = d.0.join("a.ipynb");
+        let nb = Notebook::load(&path).unwrap();
+        for dir in [None, Some(path.join("not a folder"))] {
+            let mut r = Recovery::start(dir.as_deref(), &path);
+            typed(&mut r, "y");
+            r.keep(&nb, "#");
+            r.saved(&nb);
+            assert_eq!(r.find(&nb, "#"), None);
+        }
+    }
 }
