@@ -73,29 +73,32 @@ function M.setup_highlights()
   local fg = normal.fg or (dark and 0xe0e0e0 or 0x202020)
   M.page = { bg = ("#%06x"):format(bg), fg = ("#%06x"):format(fg) }
 
-  --- A colour of the colorscheme, with enough contrast for text.
-  local function colour(...)
+  --- A colour of the colorscheme, made lighter or darker until it can be read.
+  local function colour(ratio, ...)
     local hl = get_hl(first(...) or "Normal")
-    return { fg = readable(hl.fg or fg, fg, bg, 4.5), ctermfg = hl.ctermfg }
+    return { fg = readable(hl.fg or fg, dark and 0xffffff or 0, bg, ratio), ctermfg = hl.ctermfg }
   end
-  --- cterm: for 'notermguicolors', from the 24 greys of a 256 colour terminal
-  local function grey(ratio, on_dark, on_light)
-    return { fg = readable(bg, fg, bg, ratio), ctermfg = dark and on_dark or on_light }
+  --- Between background and text, but with a share of the text's own contrast at most: some
+  --- colorschemes have pale text. The numbers are for 'notermguicolors', from the 24 greys
+  --- of a 256 colour terminal.
+  local text = contrast(fg, bg)
+  local function grey(ratio, share, on_dark, on_light)
+    return { fg = readable(bg, fg, bg, math.min(ratio, share * text)), ctermfg = dark and on_dark or on_light }
   end
   local function bold(hl)
     return vim.tbl_extend("force", hl, { bold = true })
   end
-  local accent = colour("Function", "Title")
-  local running = colour("DiagnosticWarn", "WarningMsg")
-  local failed = colour("DiagnosticError", "ErrorMsg")
-  local run = colour("DiagnosticOk", "String")
+  local accent = colour(3, "Function", "Title") -- lines and headings, not small text
+  local running = colour(4.5, "DiagnosticWarn", "WarningMsg")
+  local failed = colour(4.5, "DiagnosticError", "ErrorMsg")
+  local run = colour(4.5, "DiagnosticOk", "String")
 
   -- labels and buttons: there, but quieter than code and results
-  set("UraynusQuiet", grey(5.8, 248, 240))
-  set("UraynusFaint", grey(4.5, 245, 242))
+  set("UraynusQuiet", grey(5.8, 0.9, 248, 240))
+  set("UraynusFaint", grey(4.5, 0.78, 245, 242))
 
   -- boxes
-  set("UraynusCellBorder", grey(1.9, 239, 250))
+  set("UraynusCellBorder", grey(1.9, 1, 239, 250))
   set("UraynusCellBorderActive", accent)
   set("UraynusStrip", {})
   set("UraynusStripRun", run)
@@ -139,7 +142,7 @@ function M.setup_highlights()
   set("UraynusMdH1Rule", accent)
   set("UraynusMdH2", { fg = fg, ctermfg = normal.ctermfg, bold = true })
   for i = 3, 6 do
-    local quiet = bold(grey(5.8, 248, 240))
+    local quiet = bold(grey(5.8, 0.9, 248, 240))
     quiet.italic = i > 3
     set("UraynusMdH" .. i, quiet)
   end
