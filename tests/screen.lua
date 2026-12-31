@@ -60,7 +60,15 @@ do
   inside("o on the last line of the buffer")
   c.keys("<Esc>")
   inside("the last, empty line of the buffer")
-  c.keys("ggdG")
+  c.lua("vim.api.nvim_win_set_cursor(0, { 2, 0 })")
+  local before = c.lua("return vim.api.nvim_buf_get_lines(0, 0, 3, false)")
+  for _, key in ipairs({ "i", "<BS>", "<C-u>", "y", "<BS>", "<BS>" }) do
+    c.keys(key)
+  end
+  inside("<BS> at the start of a cell")
+  check(vim.deep_equal(before, c.lua("return vim.api.nvim_buf_get_lines(0, 0, 3, false)")), "<BS> doesn't join a cell with its edge")
+  check(c.lua("return nb.layout(buf)[1].id") == "cell1", "it is still the same cell")
+  c.keys("<Esc>ggdG")
   c.keys("i# %%<CR>")
   inside("a cell typed by hand")
   check(c.errors() == "", "no errors " .. c.errors())
@@ -114,6 +122,34 @@ do
   c.lua("vim.api.nvim_win_set_width(0, 60) vim.o.columns = 90")
   c.settle()
   boxes_closed(c, "boxes follow the new size")
+  c.stop()
+end
+
+do -- text above the first cell, a long title, a cursor that moves without an event
+  local c = child.new({ lines = 30 })
+  c.open({ { "a = 1" }, { ("name_"):rep(20) .. " = 1", "code" }, { "b = 2" } })
+  c.keys("ggOtop = 1<Esc>")
+  boxes_closed(c, "a cell written above the first one")
+  check(c.lua("return vim.api.nvim_buf_get_lines(buf, 0, 3, false)[2]") == "top = 1", "it got an edge")
+  c.keys("u")
+  check(c.lua("return vim.api.nvim_buf_get_lines(buf, 0, 3, false)[2]") == "a = 1", "one undo takes it back")
+  c.keys("4GJ")
+  boxes_closed(c, "a title longer than the window")
+  c.keys("A x<Esc>")
+  boxes_closed(c, "after typing in it")
+  c.keys("ugg/b = 2") -- still in the command line
+  local row = c.find("b = 2  ")
+  check(row and c.screen()[row]:find("▶") ~= nil, "the box that is found while searching is the selected one")
+  c.keys("<Esc>")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+do -- LazyVim restores the last cursor position, and for a new file that is line 1
+  local c = child.new({ setup = "vim.api.nvim_create_autocmd('BufReadPost', { command = 'call cursor(1, 1)' })" })
+  c.open({ { "a = 1" } })
+  c.lua("vim.cmd.bwipeout() vim.cmd.edit(...)", c.path)
+  check(c.lua("return vim.fn.line('.')") == 2, "a notebook opens with the cursor in its first cell")
   c.stop()
 end
 

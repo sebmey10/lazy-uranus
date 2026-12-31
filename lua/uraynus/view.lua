@@ -115,10 +115,6 @@ function View:draw_top(c)
     label[#label + 1] = { " " }
   end
   self:draw_over(c.row, box.edge(self, c, label, box.width_of(label), actions, corner))
-  local line = text_at(self.buf, c.row)
-  if #line > self.width then
-    put(self.buf, c.row, 0, { end_col = #line, conceal = "" }) -- a long title would show on the next row
-  end
 end
 
 --- Draw over a whole line. What it hides is hidden with its colours (a search match), but
@@ -348,6 +344,10 @@ function View:update(c)
     opts.undo_restore = false
     marks[#marks + 1] = api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts)
   end
+  local title = c.row and not (self.inserting and self.row == c.row) and text_at(self.buf, c.row) or ""
+  if #title >= self.width then
+    mark(c.row, 0, { end_col = #title, conceal = "" }) -- or it would take several rows
+  end
   if c.kind ~= "code" then
     if c.markdown_text ~= c.text then
       c.markdown_text = c.text
@@ -440,7 +440,7 @@ end
 function View:follow()
   local row = api.nvim_win_get_cursor(self.win)[1] - 1
   local c = cells.cell_at(self.buf, row)
-  local old, moved = self.cell, row ~= self.row
+  local old, before_row = self.cell, self.row
   self.row, self.cell = row, c
   local open = c ~= nil and not self:separator(c)
   local changed = {}
@@ -466,8 +466,13 @@ function View:follow()
     if old then
       self:state_of(old).follow = nil
     end
-  elseif c and (open ~= self.open or moved and c.kind ~= "code") then
-    changed[#changed + 1] = c -- in a text cell the cursor's line shows its source
+  elseif c and open ~= self.open then
+    changed[#changed + 1] = c
+  elseif c and row ~= before_row then
+    -- the cursor's line shows its source: in text cells, and an edge while one types
+    if c.kind ~= "code" or self.inserting and (row == c.row or before_row == c.row) then
+      changed[#changed + 1] = c
+    end
   end
   self.open = open
   for _, x in ipairs(changed) do
@@ -810,6 +815,9 @@ local function on_win(_, win, buf, top, bottom)
     v.wrap = not v.wrap
     v.drawn = {}
     M.schedule(buf)
+  end
+  if v.row ~= api.nvim_win_get_cursor(win)[1] - 1 then
+    M.schedule(buf) -- it moves without an event while one searches, jumps with labels, …
   end
   v.drawing, v.top, v.bottom_row, v.lines_drawn, v.drew_top = true, top, bottom, 0, false
   v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
