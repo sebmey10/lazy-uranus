@@ -134,6 +134,15 @@ function M.setup_highlights()
     set("UraynusAnsiBright" .. name, { fg = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8], ctermfg = i + 7 })
   end
 
+  -- variables panel and table viewer
+  local rule = M.blend(bg, fg, 0.28)
+  set("UraynusTableHead", { fg = M.blend(bg, fg, 0.62), sp = rule, underline = true })
+  set("UraynusTableHeadCurrent", { fg = fg, sp = rule, underline = true, bold = true })
+  set("UraynusTableHeadName", { fg = fg, bold = true })
+  set("UraynusTableRow", { bg = M.blend(bg, fg, 0.06) })
+  set("UraynusTableCell", { bg = M.blend(bg, fg, 0.18) })
+  set("UraynusVariable", { link = first("@variable", "Identifier", "Normal") })
+
   -- Text cells. nocombine: they are comments underneath, whose italic must not show.
   -- Heading levels differ by weight and colour, as a terminal has one font size.
   set("UraynusMarkdown", { fg = normal.fg, ctermfg = normal.ctermfg, nocombine = true })

@@ -121,6 +121,8 @@ pub struct Kernel {
     /// msg_id → who waits for the answer. Dropped with the kernel, so nobody waits for a
     /// kernel that is gone.
     pub replies: HashMap<String, oneshot::Sender<Value>>,
+    /// tells who waits for an answer about variables to give up
+    pub stop_asking: Arc<Notify>,
     /// header of the `input_request` waiting for an answer
     pub input: Option<Value>,
 }
@@ -205,6 +207,7 @@ impl Doc {
                 remote: None,
                 starting: None,
                 replies: HashMap::new(),
+                stop_asking: Arc::default(),
                 input: None,
             },
             nb,

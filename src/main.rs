@@ -7,6 +7,7 @@
 //!   event   : {"event": "cell", "params": {...}}
 
 mod events;
+mod explore;
 mod handlers;
 mod kernel;
 mod notebook;
@@ -136,12 +137,16 @@ async fn requests(app: &Shared) {
                 continue;
             }
         };
-        if matches!(req.method.as_str(), "inspect" | "complete" | "connect") {
+        if matches!(
+            req.method.as_str(),
+            "inspect" | "complete" | "connect" | "explore"
+        ) {
             // waits for somebody else: the next requests go on
             let app = app.clone();
             tokio::spawn(async move {
                 let answer = match req.method.as_str() {
                     "connect" => connect(&app, &req).await,
+                    "explore" => explore::explore(&app, &req).await,
                     _ => ask_kernel(&app, &req).await,
                 };
                 reply(&app.out, req.id, answer);

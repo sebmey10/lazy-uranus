@@ -6,9 +6,10 @@
   4. The buffer ....................... |uraynus-buffer|
   5. Diagnostics, completion, format .. |uraynus-lsp|
   6. Kernels .......................... |uraynus-kernels|
-  7. Options .......................... |uraynus-options|
-  8. Lua .............................. |uraynus-lua|
-  9. When something is wrong .......... |uraynus-problems|
+  7. Variables and tables ............. |uraynus-variables|
+  8. Options .......................... |uraynus-options|
+  9. Lua .............................. |uraynus-lua|
+ 10. When something is wrong .......... |uraynus-problems|
 
 ==============================================================================
 1. START                                                       *uraynus-start*
@@ -52,8 +53,10 @@ In notebooks. `<leader>j` is the `prefix` option.
   <leader>jt        switch code / text       <leader>jM    merge with the next
   <leader>jK        move up                  <leader>jJ    move down
 
-  <leader>jo        full output, pictures    <leader>jz    fold the output
+  <leader>jo        full output: text, pictures, charts and tables
+  <leader>jv        variables                <leader>jT    variable as a table
   <leader>jY        copy the output          <leader>jI    copy its picture
+  <leader>jz        fold the output
   <leader>jc        clear the output         <leader>jC    clear all outputs
   <leader>jg        go to the running cell   <leader>jO    outline
   <leader>jE        export as a script       <leader>jN    new notebook
@@ -112,6 +115,8 @@ kernel's menu.
 :Uraynus fold-output
 :Uraynus clear               clear all outputs
 :Uraynus outline
+:Uraynus variables           the variables panel, see |uraynus-variables|
+:Uraynus table [expression]  a table, by default the variable at the cursor
 :Uraynus inspect             kernel's documentation for the word at the cursor
 :Uraynus export [path]       write the notebook as a script
 :Uraynus build               download or build the engine
@@ -180,7 +185,37 @@ Another machine ~                                            *uraynus-remote*
     connecting again finds it. The token is kept in memory only.
 
 ==============================================================================
-7. OPTIONS                                                   *uraynus-options*
+7. VARIABLES AND TABLES                                    *uraynus-variables*
+
+`<leader>jv` goes to a panel with the variables of the notebook in focus, and
+opens it if need be. It is read again after every cell. In it:
+
+  <CR>   open: tables and arrays as a table, the rest as text
+  K      everything about it
+  d      delete it from the kernel, after a question
+  s      newest first, or by name
+  R      look again
+  q      close
+
+`<leader>jT`, `:Uraynus table df` or `<leader>jo` on an output show a pandas or
+polars DataFrame or Series, a NumPy array or a torch tensor as a table. Moving
+and scrolling work as everywhere; only the rows around are loaded. In it:
+
+  h l 0 $        previous, next, first, last column
+  gg G 42G       first, last, 42nd row
+  s              sort by this column: up, down, as it was
+  f              filter: `paris` (this column contains it), `> 5` (this column),
+                 `age > 30 and ok` (a pandas query; SQL for polars; `value > 5`
+                 for arrays). Nothing shows all rows again
+  [ ] i          previous, next slice of a tensor; choose one, as `0, :, 3, :`
+  <CR> y Y       show the cell, copy it, copy the row
+  R q g?         look again, close, all keys
+
+None of this changes your data or shows up in `In` and `Out`. While a cell runs
+the panel waits. Python kernels only.
+
+==============================================================================
+8. OPTIONS                                                   *uraynus-options*
 
 The defaults: >lua
 
@@ -212,7 +247,7 @@ The defaults: >lua
 With lazy.nvim, put the ones you change in `opts`; setup() is called for you.
 
 ==============================================================================
-8. LUA                                                           *uraynus-lua*
+9. LUA                                                           *uraynus-lua*
 
 require("uraynus").status()            the kernel, for a statusline
 require("uraynus").is_notebook(buf)    is this buffer a notebook?
@@ -220,7 +255,7 @@ require("uraynus").new(path)           make a notebook and open it
 require("uraynus.lsp").format(buf)     format the code cells
 
 ==============================================================================
-9. WHEN SOMETHING IS WRONG                                  *uraynus-problems*
+10. WHEN SOMETHING IS WRONG                                 *uraynus-problems*
 
 Start with `:checkhealth uraynus`. It names each problem with its fix.
 

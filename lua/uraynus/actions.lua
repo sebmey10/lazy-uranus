@@ -343,12 +343,26 @@ function M.toggle_output(c)
   end
 end
 
---- The whole output: text in a window, a picture or a chart alone in its own program.
+--- The whole output: text in a window, a picture or a chart alone in its own program, a
+--- DataFrame or a tensor as a table.
 function M.open_output()
   local buf, _, c = here()
-  if c then
-    float.open(buf, float.peeking(buf) and float.SELECTION or c.id)
+  if not c then
+    return
   end
+  if float.peeking(buf) then
+    return float.open(buf, float.SELECTION)
+  end
+  local viewer = require("uraynus.viewer")
+  local items = {}
+  for _, t in ipairs(viewer.tables_of(buf, c)) do
+    items[#items + 1] = { ("Open %s as a table"):format(t.title), function() viewer.open(buf, t.target, t.title) end }
+  end
+  if #items == 0 then
+    return float.open(buf, c.id)
+  end
+  items[#items + 1] = { "All of the output", function() float.open(buf, c.id) end }
+  ui.menu("Output", items)
 end
 
 --- What a cell printed goes to the clipboard, as plain text.
@@ -538,6 +552,8 @@ M.commands = {
   { name = "clear", key = "C", desc = "Clear all outputs", fn = with(M.clear, true) },
   { name = "inspect", key = "h", desc = "What the kernel knows about the word here", fn = with(M.inspect) },
   { name = "export", key = "E", desc = "Export as script", fn = M.export },
+  { name = "variables", key = "v", desc = "Variables", fn = function() require("uraynus.variables").open() end },
+  { name = "table", key = "T", desc = "Table of the variable under the cursor", fn = function(name) require("uraynus.viewer").command(name) end },
 }
 
 return M

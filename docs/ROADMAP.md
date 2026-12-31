@@ -50,8 +50,8 @@ an item is done when it is tested.
 - [x] A message when a long run ends out of sight
 - [x] Kernels on a Jupyter server (`:Uraynus connect`)
 - [ ] Export to HTML / PDF through nbconvert
-- [ ] Variables panel
-- [ ] Table viewer for DataFrames (sort, filter, all rows)
+- [x] Variables panel
+- [x] Table viewer for DataFrames, arrays and tensors (sort, filter, all rows)
 
 ## Controls
 - [x] Winbar toolbar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear, kernel picker

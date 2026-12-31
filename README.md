@@ -75,7 +75,9 @@ In a notebook. `<leader>j` can be changed with `prefix`.
 | `<leader>jK` `jJ` | Move up / down |
 | `<leader>js` `jM` | Split at the cursor / merge with the next |
 | `<leader>jy` `jm` `jt` | Make it code / text / switch |
-| `<leader>jo` | Full output; opens pictures and interactive charts |
+| `<leader>jo` | Full output; opens pictures, interactive charts, and DataFrames as a table |
+| `<leader>jv` | Variables: what the kernel knows |
+| `<leader>jT` | The variable under the cursor as a table |
 | `<leader>jY` `jI` | Copy the output / the picture in it |
 | `<leader>jz` | Fold the output |
 | `<leader>jc` `jC` | Clear the output / all outputs |
@@ -125,6 +127,19 @@ Neovim's own completion have it. While a cell runs it stays quiet.
 **Formatting** follows LazyVim's autoformat (`<leader>uf` turns it off) and uses the
 formatter you have for Python: ruff, black, isort, anything in conform.nvim. It works inside
 each cell. Text cells, magics and cells with a syntax error are left as they are.
+
+## Variables and tables
+
+`<leader>jv` lists what your cells made: the shape, dtype and device of tensors, rows and columns
+of DataFrames, parameters of networks, values, sizes, and the GPU memory in use. It follows along
+while you run cells. `<CR>` opens a variable, `K` tells everything about it, `d` deletes it.
+
+DataFrames (pandas and polars), arrays and tensors open as a table that fills the screen. Only
+what is on screen is loaded, so a hundred million rows are fine. `s` sorts, `f` filters
+(`> 5`, `age > 30 and ok`, or just a word), `y` copies a cell, `[` and `]` go through the slices
+of a tensor, `g?` lists the rest. `:Uraynus table model.wte.weight` takes any expression.
+
+Looking never changes anything: your data, `In` / `Out` and the notebook stay as they are.
 
 ## Kernels
 
