@@ -23,7 +23,7 @@ local count = 0
 --- A new notebook with these buffer lines.
 local function open(lines)
   count = count + 1
-  vim.cmd.edit(("%s/%d.ipynb"):format(dir, count))
+  vim.cmd.edit(("%s/%d (é, x).ipynb"):format(dir, count)) -- characters that every program escapes in its own way
   local buf = api.nvim_get_current_buf()
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   nb.sync(buf)

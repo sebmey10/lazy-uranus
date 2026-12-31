@@ -25,6 +25,9 @@ local masks = {} ---@type table<integer, {tick: integer, mask: uraynus.Masked}>
 --- The buffer as Python servers see it (computed once per change).
 ---@return uraynus.Masked?
 local function masked(buf)
+  if not api.nvim_buf_is_loaded(buf) then
+    return nil -- servers let go of a buffer that is being wiped out
+  end
   local tick = api.nvim_buf_get_changedtick(buf)
   local memo = masks[buf]
   if not memo or memo.tick ~= tick then
@@ -50,11 +53,21 @@ local function uri_of(buf)
   return vim.lsp.util.make_text_document_params(buf).uri
 end
 
+--- One spelling for a file: servers escape more characters than Neovim does (`(`, `,`), and
+--- write the drive in lower case.
+local function plain(uri)
+  return (vim.uri_decode(uri):gsub("^file:///%a:", string.lower))
+end
+
 ---@return integer? buf the notebook a request or notification is about
 function M.notebook_of(params)
   local uri = vim.tbl_get(params or {}, "textDocument", "uri")
-  for buf in pairs(uri and require("uraynus.notebook").bufs or {}) do
-    if uri_of(buf) == uri then
+  if not uri then
+    return
+  end
+  uri = plain(uri)
+  for buf in pairs(require("uraynus.notebook").bufs) do
+    if plain(uri_of(buf)) == uri then
       return buf
     end
   end
