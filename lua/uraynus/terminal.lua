@@ -30,14 +30,20 @@ end
 --- protocol without them.
 local PLACEHOLDERS = { kitty = true, ghostty = true }
 
---- Sixel that is erased by text and scrolls with it. xterm isn't here: it only keeps the
---- last 16 pictures.
-local SIXEL = { foot = true, wezterm = true, contour = true, mlterm = true, ["windows terminal"] = true }
+--- Where drawing sixels in step with Neovim was tried and works. Others can be told to with
+--- `images = "sixel"`; not xterm, which only keeps the last 16 pictures.
+local SIXEL = { foot = true }
+
+--- Can sixels be painted in step with Neovim's own drawing? Not in tmux, where places on the
+--- screen are other ones.
+function M.can_paint()
+  return api.nvim_ui_send ~= nil and not vim.env.TMUX
+end
 
 local function choose(sixel)
   if PLACEHOLDERS[M.name] and vim.o.termguicolors then
     return "kitty"
-  elseif sixel and SIXEL[M.name] and api.nvim_ui_send and not vim.env.TMUX then
+  elseif sixel and SIXEL[M.name] and M.can_paint() then
     return "sixel"
   end
 end
@@ -104,6 +110,9 @@ function M.setup(changed)
             parse(name)
             found(false)
           elseif answer:find("^\27%[%?[%d;]+c") then
+            if M.name == "" and vim.env.WT_SESSION then
+              M.name = "windows terminal"
+            end
             found((";" .. answer:match("[%d;]+") .. ";"):find(";4;", 1, true) ~= nil)
             return true -- the last answer
           end

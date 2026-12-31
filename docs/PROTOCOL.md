@@ -14,13 +14,14 @@ about a second. When it is killed instead, its kernels die with it (see "Process
 Replies are `{"id": 7, "result": …}` or `{"id": 7, "error": "message"}`.
 `nb` is the notebook's id: the absolute path it was opened with. It stays the same after
 `:saveas`, so always use the `nb` that `open` returned. Everything is answered at once, in
-order, except `inspect`, `complete` and `connect`, which wait for somebody else.
+order, except `inspect`, `complete` and `connect`, which wait for somebody else, and `picture`
+and `for_terminal`, which take a moment.
 
 | method | params | result |
 |---|---|---|
 | `hello` | – | `{version}` (Cargo version; Lua warns when it differs from the plugin) |
 | `open` | `path`, `reload?`, `recover?`, `lines?`, `markers?` | `{nb, lines, markers, cells, filetype, comment, kernel, kernel_state, python, notice, recovery, in_use…}` (buffer text in percent format) |
-| `configure` | `max_lines?`, `width?`, `page?: {bg, fg} \| false`, `blocks?: {cols?, rows?, dots?} \| false`, `image_dir?`, `auto_kernel?` (see below) | `true` |
+| `configure` | `max_lines?`, `width?`, `page?: {bg, fg} \| false`, `blocks?: {cols?, rows?, dots?} \| false`, `image_dir?`, `auto_kernel?` (see below) | the outputs that look different now: a list of `cell` events |
 | `sync` | `nb`, `lines`, `markers` | `{markers}`: buffer → notebook model; cell ids follow the extmark `markers` |
 | `save` | `nb`, `lines`, `markers`, `path?`, `force?`, `rename?` | `{markers}`: sync, then write. An error, and nothing written, when the file was changed by another program, is read-only, or is another existing file, unless `force` (`:w!`). `rename`: the notebook lives at `path` from now on (`:saveas`) |
 | `snapshot` | `nb`, `lines`, `markers` | `true`: the buffer's text for the recovery copy; the notebook itself is untouched |
@@ -37,12 +38,14 @@ order, except `inspect`, `complete` and `connect`, which wait for somebody else.
 | `inspect` | `nb`, `code`, `cursor_pos` | `{found, text}` |
 | `complete` | `nb`, `code`, `cursor_pos` | the kernel's `complete_reply` content |
 | `output_text` | `nb`, `cell` | `{text, images, files}`: full output for `<leader>jo`. Text over 4 MB loses its middle; a line in it names the file that has all of it |
-| `sixel` | `path`, `width`, `height` (pixels), `bg?` (`"#rrggbb"`) | `{data}`: the picture file as sixel, ready to write to the terminal |
+| `picture` | `nb`, `cell?`, `source`, `width?`, `remote?` | a picture of a text cell, as `{images: [one], lines}` like `rendered`. `source`: a path, `attachment:…`, `data:…` or a web address (kept in the cache for a week; an error when `remote` is false). `width` in pixels, from `<img width>` |
+| `for_terminal` | `path`, `width`, `height` (pixels), and `canvas: [w, h]` or `strip`, `bg?`, `from?`, `to?` | the picture file scaled to that size. `canvas`: `{png}`, base64, at the top left of a see-through picture of that size. `strip`: `{strips}`, a sixel picture for every `strip` pixels of height; `from`/`to`: only these columns of pixels |
+| `maths` | `sources: [LaTeX]` | for each a list of lines: one, or several for maths on its own (`$$…$$`, `\\[…\\]`, `\begin{…}`) |
 | `export` | `nb`, `path`, `force?` | `true`: write a percent-format script; an error when the file exists, unless `force` |
 
 ### `configure`
 
-What isn't given stays as it was; it applies to what is rendered from then on.
+What isn't given stays as it was.
 - `max_lines`: about how many screen rows of text an output may take (0 = no limit).
 - `width`: screen columns there are for outputs. Tables are fitted to it, and wrapped lines
   counted with it. Default 100.
@@ -91,7 +94,8 @@ chunks. Some groups are described by their name and defined on first use
   pair: the engine sends less than 8000 different colours, Neovim has room for 20 000 groups.
 
 `rendered.images` is a list of `{path, mime, line, width, height}`: the file to show (already
-recoloured for `page`), the index of its placeholder in `lines`, its size in pixels.
+recoloured for `page`), the index of its placeholder in `lines`, the size in pixels it is meant
+to be shown at (half of the file's for a "retina" plot).
 
 `rendered.error` is null or `{count, line, message}`: the 1-based line that failed in the
 cell with that execution count.

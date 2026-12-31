@@ -133,3 +133,30 @@ date, decision, why, what it rules out.
 38. **Sextants (2×3) are the default blocks**: foot, Ghostty, kitty, WezTerm and Alacritty
     (≥ 0.13.2) draw them without a font. Octants (2×4) look better but need foot ≥ 1.20 or
     Ghostty. SVG is drawn by `resvg` (3 MB more in the binary) so that it shows everywhere.
+39. **Pictures are characters to Neovim** (2026-12-31), drawn without snacks.nvim: its image
+    module placed them itself, late, and with a size of its own. With the kitty protocol a
+    picture is the protocol's Unicode placeholders; with sixel it is blanks, each row in a
+    colour (`sp`, which blanks don't show) that says what belongs there, and `sixel.lua`
+    paints what the screen says after each redraw. Scrolling, folds, splits, floats and undo
+    need no code. Pictures are sent when they come on screen, at the size they are shown, and
+    dropped again after 150 MB.
+40. **Sixels are sent with `nvim_ui_send` at the end of a redraw**, inside Neovim's own
+    synchronized update, so there is no flicker (hence Neovim 0.12+). All paint is wiped off
+    before text moves: foot moves sixels *outside* of a scroll region too. Default only in
+    foot, where it was tried at length; xterm keeps 16 pictures and is out.
+41. **The terminal is asked for its name** (XTVERSION), not guessed from the environment: that
+    is inherited by terminals started from another one, and missing over ssh.
+42. **A cleared output stays for up to 0.4 s**, in case the next one follows: `clear_output()`
+    loops and running a cell again don't make the text below jump. A new plot replaces the
+    old one only when the terminal has it.
+43. **A picture is as many pixels as in the notebook**, twice and more on screens with tiny
+    pixels. The engine scales it: terminals scale down badly.
+44. **Text cells keep the buffer's text on screen** where they can (signs hidden, colours),
+    so search, spell checking and selecting work; only tables, maths on its own, `<br>` and
+    fences are virtual text. Extends 20. The marks are stored, not drawn on the fly: 'wrap'
+    knows about hidden text since Neovim 0.13, but not when it's hidden while drawing.
+45. **Tables in text cells look like those of outputs** (33): one thin rule, no box. A row is a
+    line, so nothing jumps when the cursor enters it.
+46. **The comment sign of text cells is never shown and the cursor can't enter it.** Lists go
+    on after Enter and pasted lines get the sign by looking at what changed, not with
+    mappings: those belong to completion and pairs plugins.

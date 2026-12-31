@@ -111,7 +111,7 @@ local function check_display()
     ok(("plots show as real pictures (%s, by the %s protocol)"):format(name, protocol))
   else
     info(("plots are drawn with coloured blocks: %s has no pictures that Neovim can use"):format(name))
-    info("real pictures: kitty, Ghostty, foot, WezTerm, Windows Terminal 1.22+ (the last three need Neovim 0.12)")
+    info('real pictures: kitty, Ghostty, foot (Neovim 0.12+). WezTerm and Windows Terminal: try `images = "sixel"`')
   end
 end
 

@@ -10,9 +10,9 @@ M.defaults = {
   prefix = "<leader>j",
   -- Long outputs are folded to this many lines (0 = never). <leader>jo shows everything.
   max_output_lines = 40,
-  -- Real pictures where the terminal has them: kitty and Ghostty (kitty protocol), foot,
-  -- WezTerm and Windows Terminal (sixel). "kitty", "sixel" or "blocks" = always this way;
-  -- false = no pictures, <leader>jo opens them in your viewer.
+  -- Real pictures in kitty and Ghostty (also inside tmux) and in foot, block characters
+  -- elsewhere. "sixel" = try it in another terminal that has it (WezTerm, Windows Terminal
+  -- 1.22+); "blocks" = always block characters; false = no pictures, <leader>jo opens them.
   images = true,
   -- The largest they get, in rows and columns
   image_max_height = 24,

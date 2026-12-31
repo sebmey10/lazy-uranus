@@ -42,6 +42,7 @@ local M = {}
 ---@field top? integer rows on screen
 ---@field bottom_row? integer
 ---@field lines_drawn integer in this redraw
+---@field drew_top? boolean the first line was among them
 local View = {}
 View.__index = View
 
@@ -912,7 +913,7 @@ local function on_win(_, win, buf, top, bottom)
     v.drawn = {}
     M.schedule(buf)
   end
-  v.drawing, v.top, v.bottom_row, v.lines_drawn = true, top, bottom, 0
+  v.drawing, v.top, v.bottom_row, v.lines_drawn, v.drew_top = true, top, bottom, 0, false
   v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
   if win == api.nvim_get_current_win() then
     -- was a fold opened or closed over the end of a cell?
@@ -969,7 +970,8 @@ local function show_pictures()
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local v = M.views[win]
     if v and v.bottom_row then
-      everything = everything or v.drawing and v.lines_drawn >= v.bottom_row - v.top
+      -- the first line and several others: perhaps the screen was cleared
+      everything = everything or v.drawing and v.drew_top and v.lines_drawn >= math.min(5, v.bottom_row - v.top)
       narrow = narrow or v.width + v.textoff < vim.o.columns
       for c in v:cells_on_screen(v.top) do
         images.fetch(c)
@@ -1015,6 +1017,7 @@ api.nvim_set_decoration_provider(ns, {
   on_line = function(_, win, _, row)
     local v = M.views[win]
     v.lines_drawn = v.lines_drawn + 1
+    v.drew_top = v.drew_top or row == v.top
     v:draw_line(row)
   end,
 })

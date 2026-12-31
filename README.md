@@ -28,7 +28,8 @@ no kernel to pick.
 - Neovim 0.11 or newer.
 - For Python: [uv](https://docs.astral.sh/uv/) or Python 3. For other languages, their
   Jupyter kernel (IJulia, IRkernel, …).
-- For plots as real images: kitty, Ghostty or WezTerm, and snacks.nvim (part of LazyVim).
+- For plots as real pictures: kitty, Ghostty (also inside tmux) or foot (with Neovim 0.12+).
+  Other terminals draw them with block characters. Text wraps best with Neovim 0.13.
   Other terminals show them as coloured blocks.
 
 The plugin has an engine written in Rust. lazy.nvim downloads it for Linux, macOS and
@@ -44,8 +45,8 @@ The same line works in any lazy.nvim setup. With Neovim's own `vim.pack` (0.12+)
 vim.pack.add({ "https://github.com/sebmey10/lazy-uraynus" })
 ```
 
-The engine is then fetched when you open the first notebook. Add snacks.nvim for images,
-nvim-treesitter for colours, and a completion plugin of your choice; none of them needs
+The engine is then fetched when you open the first notebook. Add
+nvim-treesitter for colours and a completion plugin of your choice; neither needs
 settings for this plugin.
 
 ## Keys
@@ -137,9 +138,10 @@ These are the defaults. You only need the ones you change.
     prefix = "<leader>j",
     max_output_lines = 40,     -- longer output is cut, <leader>jo shows all (0: never cut)
     wrap_output = true,
-    images = true,             -- real images where the terminal can
-    image_max_height = 20,     -- in lines
-    image_max_width = 80,      -- in columns
+    images = true,             -- real pictures where the terminal can; "sixel", "blocks", false
+    image_max_height = 24,     -- in lines
+    image_max_width = 100,     -- in columns
+    remote_images = true,      -- load pictures of text cells from the web
     image_blocks = true,       -- coloured blocks where it can't
     border = "auto",           -- thick on the selected cell; "heavy" or "rounded" for all
     insert_buttons = true,     -- "+ Code  + Text" below the selected cell
@@ -169,8 +171,9 @@ what to do about each problem.
 - **A package is missing.** Look at the kernel's name at the top right: is it your project's
   environment? Create one with `uv venv` next to the notebook, then `<leader>j0`.
 - **No columns after `df["`.** Run the cell that makes `df` first.
-- **Plots are blocky.** The terminal has no kitty graphics. `<leader>jo` opens the plot in your
-  image viewer.
+- **Plots are blocky.** The terminal has no pictures the plugin can use: `:checkhealth uraynus`
+  says what it found. In WezTerm and Windows Terminal 1.22+ try `images = "sixel"`.
+  `<leader>jo` opens the plot in your image viewer.
 - **Another notebook plugin is installed.** jupytext.nvim also opens `.ipynb` files. Keep one.
 
 ## Limits

@@ -16,12 +16,8 @@ selected cell has the thick border and the ▶, outputs sit outside the box. Cel
 
 ## Next up
 See unchecked items in `docs/ROADMAP.md`. Highest value:
-1. Sixel images for foot (the maintainer's terminal). Prototype first: Neovim doesn't
-   track sixels when scrolling. Until then foot gets quadrant blocks, where a plot's
-   text is unreadable.
-2. Collapsible sections, variables panel, table viewer (approved, not started).
-3. Inline images inside markdown cells (`![](x.png)`, `attachment:`).
-4. Tag `v0.1.0` so `install.lua` can download prebuilt engines.
+1. Collapsible sections, variables panel, table viewer (approved, not started).
+2. Tag `v0.1.0` so `install.lua` can download prebuilt engines.
 
 ## Known gaps
 - Diagnostics virtual text can overflow a box's right edge.

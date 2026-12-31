@@ -181,7 +181,7 @@ do
     ["kitty(0.32.2)"] = { "kitty", "kitty", false },
     ["ghostty 1.2.0"] = { "ghostty", "kitty", false },
     ["foot(1.20.1)"] = { "foot", "sixel", true },
-    ["WezTerm 20240203-110809-5046fc22"] = { "wezterm", "sixel", true },
+    ["WezTerm 20240203-110809-5046fc22"] = { "wezterm", "blocks", true },
     ["XTerm(390)"] = { "xterm", "blocks", true },
   }) do
     if want[2] == "sixel" and not vim.api.nvim_ui_send then
