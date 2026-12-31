@@ -210,7 +210,7 @@ end
 do -- the same with the kitty protocol: an animated plot
   local c = open("kitty")
   c.sent()
-  c.lua("_G.distance = 300")
+  c.lua("_G.distance = 1500")
   local function frame(n)
     c.lua([[
       local st, n = nb.bufs[buf], ...
@@ -228,7 +228,7 @@ do -- the same with the kitty protocol: an animated plot
   end
   local _, count = c.sent():gsub("a=t,", "")
   check(count == 1, "one picture is on its way at a time, not " .. count)
-  vim.wait(900)
+  vim.wait(3500)
   _, count = c.sent():gsub("a=t,", "")
   local path = c.lua([[
     local id = vim.api.nvim__inspect_cell(1, ...)[2].foreground

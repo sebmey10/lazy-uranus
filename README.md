@@ -25,7 +25,7 @@ no kernel to pick.
 
 ## What you need
 
-- Neovim 0.11 or newer.
+- Neovim 0.11.2 or newer, as LazyVim does.
 - For Python: [uv](https://docs.astral.sh/uv/) or Python 3. For other languages, their
   Jupyter kernel (IJulia, IRkernel, …).
 - For plots as real pictures: kitty, Ghostty (also inside tmux) or foot (with Neovim 0.12+).

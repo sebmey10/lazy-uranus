@@ -19,6 +19,7 @@ M.handlers = {} ---@type table<string, fun(params: table)>
 M.version = nil
 
 local leaving = false -- Neovim is quitting: don't start another engine
+local tell_end ---@type fun()? says that the engine died, before another one starts
 
 local function handle(msg)
   if msg.id ~= nil then
@@ -107,6 +108,9 @@ function M.start()
   if proc or leaving then
     return proc ~= nil
   end
+  if tell_end then
+    tell_end()
+  end
   local bin = require("uraynus.install").bin()
   if not bin then
     return false
@@ -128,12 +132,18 @@ function M.start()
     end
     proc = nil
     fail_all()
-    vim.schedule(function()
+    tell_end = function()
+      tell_end = nil
       local how = done.signal ~= 0 and ("signal %d"):format(done.signal) or ("exit code %d"):format(done.code)
       local msg = "The notebook engine stopped (%s), and the kernels with it. Your text is safe.\n%s"
       ui.notify(vim.trim(msg:format(how, stderr)), "ERROR")
       if M.handlers._exit then
         M.handlers._exit()
+      end
+    end
+    vim.schedule(function()
+      if tell_end then
+        tell_end()
       end
     end)
   end)

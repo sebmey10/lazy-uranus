@@ -128,6 +128,18 @@ check(exits == 2 and not rpc.running(), "stop")
 check(rpc.request_sync("hello", {}) ~= nil and engine.pid() ~= old, "the next request starts another")
 vim.wait(1500, function() return vim.uv.kill(old, 0) ~= 0 end)
 check(vim.uv.kill(old, 0) ~= 0 and #notes == 0, "the old one went quietly")
+
+-- it dies, and a request comes before anybody could say so: first the end of the old one, or
+-- it would be taken for the end of the new one
+exits = 0
+engine.kill(engine.pid())
+vim.wait(5000, function() return not rpc.running() end, 1, true) -- without what is scheduled
+local before = exits
+local at_start
+rpc.request("hello", {}, function() end)
+at_start = exits
+vim.wait(200)
+check(before == 0 and at_start == 1 and exits == 1 and rpc.running(), "a new engine starts when the end of the old one is told")
 rpc.handlers._exit = on_exit
 
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))

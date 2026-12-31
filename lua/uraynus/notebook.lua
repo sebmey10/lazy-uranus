@@ -474,7 +474,11 @@ function M.write(buf, path)
   view.sync(buf)
   fire("BufWritePost", buf) -- for linters, gitsigns, …: a BufWriteCmd skips it
   local running = vim.bo[buf].modified and " (a cell is still running: :q! would stop it)" or ""
-  api.nvim_echo({ { ('"%s" written%s'):format(vim.fn.fnamemodify(path, ":~:."), running) } }, false, {})
+  local name = vim.fn.fnamemodify(path, ":~:.")
+  if api.nvim_strwidth(name .. running) + #'"" written' > vim.v.echospace then
+    name = vim.fs.basename(path) -- a longer message would have to be confirmed with Enter
+  end
+  api.nvim_echo({ { ('"%s" written%s'):format(name, running) } }, false, {})
 end
 
 -- ───────────────────────────── the buffer ─────────────────────────────

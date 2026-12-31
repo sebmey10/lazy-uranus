@@ -717,8 +717,7 @@ do
     local st = nb.bufs[buf]
     require("uraynus.rpc").handlers.cell({ nb = st.nb, cell = "cell1", state = "done", rendered = { lines = { { { "new" } } }, images = {}, files = {} } })
   ]])
-  c.settle()
-  check(c.find("▾   new"), "a new output is drawn")
+  check(vim.wait(3000, function() return c.find("▾   new") ~= nil end), "a new output is drawn")
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end

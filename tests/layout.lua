@@ -49,9 +49,13 @@ local verify = [[
       table.sort(out)
       return out
     end
-    local before = marks()
+    local function all_drawn() -- those outside the window come bit by bit
+      v:catch_up(cells.layout(buf), 1, #cells.layout(buf))
+      return marks()
+    end
+    local before = all_drawn()
     view.reset(buf)
-    local after = marks()
+    local after = all_drawn()
     for i = 1, math.max(#before, #after) do
       if before[i] ~= after[i] then return ("mark %s\n  drawn again %s"):format(before[i], after[i]) end
     end

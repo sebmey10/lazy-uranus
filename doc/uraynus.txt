@@ -23,7 +23,7 @@ With lazy.nvim, in `~/.config/nvim/lua/plugins/uraynus.lua`: >lua
 Open any `.ipynb` file. Press <S-CR> to run the cell under the cursor and go to
 the next one. |:w| writes the notebook with its outputs.
 
-Needs Neovim 0.11, and uv or Python 3 for Python notebooks.
+Needs Neovim 0.11.2, and uv or Python 3 for Python notebooks.
 
 ==============================================================================
 2. KEYS                                                         *uraynus-keys*

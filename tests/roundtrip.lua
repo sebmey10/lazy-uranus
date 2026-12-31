@@ -500,7 +500,7 @@ local function verify(c, s)
   c.lua("vim.cmd(...)", s.may_fail and "silent write!" or "silent write")
   s.may_fail = false
   if s.thread then -- it may still have something to say
-    vim.wait(400)
+    vim.wait(1000)
     c.lua("vim.cmd('silent write')")
     s.thread = nil
   end

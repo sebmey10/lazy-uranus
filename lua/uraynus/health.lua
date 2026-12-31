@@ -18,10 +18,10 @@ end
 local function check_neovim()
   vim.health.start("Neovim")
   local version = tostring(vim.version())
-  if vim.fn.has("nvim-0.11") == 1 then
+  if vim.fn.has("nvim-0.11.2") == 1 then
     ok("Neovim " .. version)
   else
-    err("Neovim " .. version .. " is too old", { "Update to Neovim 0.11 or newer" })
+    err("Neovim " .. version .. " is too old", { "Update to Neovim 0.11.2 or newer" })
   end
   if pcall(vim.treesitter.language.inspect, "python") then
     ok("Treesitter knows Python (colours, and formatting skips cells with a syntax error)")

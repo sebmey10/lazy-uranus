@@ -71,7 +71,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         nvim: [stable, nightly]
         include:
-          - { os: ubuntu-latest, nvim: v0.11.0 } # the oldest supported
+          - { os: ubuntu-latest, nvim: v0.11.2 } # the oldest supported: LazyVim's too
           - { os: windows-latest, nvim: stable }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
