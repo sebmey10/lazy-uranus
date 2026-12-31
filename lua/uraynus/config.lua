@@ -37,6 +37,11 @@ M.defaults = {
   -- Wrap long lines at a word in notebook windows: text cells are prose, a line each
   -- paragraph. false = leave 'wrap' as it is
   wrap = true,
+  -- Fold by sections, cells and code (za, zc, zM, …). false = leave 'foldmethod' as it is
+  folds = true,
+  -- Tell when a run of more than this many seconds is over and you are looking at something
+  -- else. false = never
+  notify_after = 10,
   -- Offer to download / build the engine automatically when it's missing
   auto_install = true,
   -- Zero-setup kernels: when a Python notebook has no usable kernel, install

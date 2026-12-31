@@ -338,7 +338,7 @@ end
 
 -- ───────────── folds ─────────────
 do
-  local c = child.new({ setup = "vim.o.foldmethod = 'manual' vim.o.foldtext = ''" })
+  local c = child.new({ setup = "require('uraynus.config').options.folds = false vim.o.foldmethod = 'manual' vim.o.foldtext = ''" })
   c.open({ { "a = 1\ndef f():\n    pass\n    return", "code", "out\n" }, { "# Title\n\nmore", "markdown" }, { "b = 2" } })
   c.keys(":3,5fold<CR>gg")
   boxes_closed(c, "the end of a cell folded away")

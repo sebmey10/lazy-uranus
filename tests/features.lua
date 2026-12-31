@@ -227,7 +227,7 @@ do
   view.sync(buf)
   check(screen():find("▾   out", 1, true) ~= nil, "unfolded output is back")
   local heads = {}
-  for _, h in ipairs(actions.headings(buf)) do
+  for _, h in ipairs(require("uraynus.sections").headings(buf)) do
     heads[#heads + 1] = h.level .. h.text .. "@" .. h.row
   end
   check(table.concat(heads, ",") == "1One bold@1,2Two@5", "outline skips code fences (" .. table.concat(heads, ",") .. ")")

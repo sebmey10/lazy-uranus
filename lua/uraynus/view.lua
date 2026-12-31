@@ -99,6 +99,8 @@ local function seconds(s)
   return ("%dh%02dm"):format(math.floor(s / 3600), math.floor(s % 3600 / 60))
 end
 
+M.seconds = seconds
+
 --- The text on a box's top edge. Quiet unless something needs attention.
 ---@return table[] chunks
 function View:label(c)
@@ -109,7 +111,8 @@ function View:label(c)
   end
   if cs.state == "running" then
     local so_far = cs.started and math.floor(vim.uv.hrtime() / 1e9 - cs.started) or 0
-    add(so_far < 1 and "● running" or "● " .. (seconds(so_far):gsub("%.0s", "s")), "UraynusPromptRunning")
+    local what = cs.asking and "● waits for your answer" or cs.stopping and "● stopping…"
+    add(what or so_far < 1 and "● running" or "● " .. (seconds(so_far):gsub("%.0s", "s")), "UraynusPromptRunning")
   elseif cs.state == "queued" then
     add("queued", "UraynusPromptQueued")
   elseif cs.state == "aborted" then
@@ -117,7 +120,8 @@ function View:label(c)
   else
     local failed = cs.state == "error"
     if cs.count then
-      add(tostring(cs.count), failed and "UraynusPromptError" or "UraynusQuiet")
+      -- the number of an earlier session says nothing about this kernel's variables
+      add(tostring(cs.count), cs.earlier and "UraynusFaint" or failed and "UraynusPromptError" or "UraynusQuiet")
     end
     if failed then
       add(cs.elapsed and "failed after " .. seconds(cs.elapsed) or "failed", "UraynusPromptError")
@@ -322,15 +326,9 @@ function View:draw_error(c, row)
   end
 end
 
---- A cell folded from its `# %%` line down: say what is in there.
+--- A cell or a section folded from its `# %%` line down: say what is in there.
 function View:draw_folded(c)
-  local first = c.text:match("[^\n]*%S[^\n]*") or ""
-  if c.kind ~= "code" then
-    first = first:gsub("^" .. vim.pesc(state(self.buf).comment) .. "[%s#]*", "")
-  end
-  local count = ("  %d lines"):format(c.last - c.start + 1)
-  local text = cut({ { "▸ " .. vim.trim(first), "UraynusQuiet" } }, self.width - #count - 1)
-  text[#text + 1] = { count, "UraynusFaint" }
+  local text = cut(require("uraynus.sections").summary(self.buf, c), self.width)
   text[#text + 1] = { (" "):rep(math.max(self.width - width_of(text), 0)) }
   put(self.buf, c.row, 0, { virt_text = text, virt_text_win_col = 0, hl_mode = "combine" })
 end
@@ -756,6 +754,7 @@ function M.attach(win)
     set(win, "linebreak", true)
     set(win, "breakindent", true)
   end
+  require("uraynus.sections").attach(win)
   local taken, slot = {}, 1
   for _, other in pairs(M.views) do
     taken[other.slot] = true

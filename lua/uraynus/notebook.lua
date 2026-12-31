@@ -19,6 +19,9 @@ local M = {}
 ---@field elapsed? number seconds
 ---@field ran? string source the output belongs to
 ---@field folded? boolean output hidden
+---@field earlier? boolean the kernel that made the output is gone
+---@field stopping? boolean the interrupt is on its way
+---@field asking? boolean waits for an answer to input()
 ---@field follow? true|string keep the output in view as it grows: the cell was run by itself
 ---  (string: where the window was scrolled to for that)
 
@@ -29,6 +32,7 @@ local M = {}
 ---@field kernel {state: string, display_name?: string, python?: string, gpu?: string}
 ---@field disk? string stamp of the file when it was last read or written
 ---@field detached? boolean the engine that knew this notebook is gone
+---@field folds? table<string, string> what Jupyter had folded, until a window shows it
 ---@field layout uraynus.Cell[] see cells.lua, like everything below
 ---@field ids table<integer, string> extmark → cell id
 
@@ -126,9 +130,10 @@ function M.call(buf, method, params)
   end
 end
 
---- The same without waiting. Errors are shown; `done` gets the result.
+--- The same without waiting. `done` gets the result; errors are shown, or given to `failed`.
 ---@param done? fun(result: any)
-function M.send(buf, method, params, done)
+---@param failed? fun(err: string)
+function M.send(buf, method, params, done, failed)
   local st = M.bufs[buf]
   if st.detached then
     local ok, err = M.reattach(buf)
@@ -139,7 +144,9 @@ function M.send(buf, method, params, done)
   params = vim.tbl_extend("force", params or {}, { nb = st.nb })
   rpc.request(method, params, function(err, res)
     vim.schedule(function()
-      if err then
+      if err and failed then
+        failed(err)
+      elseif err then
         ui.notify(err, "ERROR")
       elseif done then
         done(res)
@@ -196,7 +203,13 @@ local function fill(buf, res)
   vim.bo[buf].undolevels = undolevels
   vim.bo[buf].modified = false
   for _, c in ipairs(res.cells) do
-    st.cells[c.cell] = { count = c.count, rendered = c.rendered, state = c.count and "done" or nil }
+    st.cells[c.cell] = {
+      count = c.count,
+      rendered = c.rendered,
+      state = c.count and "done" or nil,
+      earlier = st.kernel.state == "off", -- made by a kernel that is gone
+      folded = res.folds[c.cell] == "output",
+    }
   end
   cells.reset(buf, res.markers)
   for _, c in ipairs(cells.layout(buf)) do
@@ -232,6 +245,7 @@ function M.read(buf, path, recover)
     kernel = { state = res.kernel_state or "off", display_name = res.kernel, python = res.python },
     disk = stamp(path),
     attached = old and old.attached,
+    folds = res.folds,
     -- until cells.reset() has seen the text
     layout = {},
     tick = math.huge,
@@ -351,6 +365,9 @@ function M.attach(buf)
     -- these run before Neovim draws, so what is drawn is never a step behind
     on({ "TextChanged", "TextChangedI", "TextChangedP" }, function()
       view.sync(buf)
+    end)
+    on({ "TextChanged", "InsertLeave" }, function()
+      require("uraynus.sections").sync(buf)
     end)
     on({ "CursorMoved", "CursorMovedI" }, function()
       view.cursor_moved(api.nvim_get_current_win())

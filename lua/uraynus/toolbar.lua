@@ -27,7 +27,7 @@ M.buttons = {
   { icon = "▶", label = "Run all", hl = "UraynusButtonRun", fn = function() require("uraynus.actions").run("all") end },
   { icon = "+", label = "Code", hl = "UraynusButton", fn = add_cell("code") },
   { icon = "¶", label = "Text", hl = "UraynusButton", fn = add_cell("markdown") },
-  { icon = "≡", label = "Outline", hl = "UraynusButton", fn = function() require("uraynus.actions").outline() end },
+  { icon = "≡", label = "Outline", hl = "UraynusButton", fn = function() require("uraynus.sections").outline() end },
   { icon = "■", label = "Stop", hl = "UraynusButtonStop", busy = true, fn = function() require("uraynus.kernel").interrupt() end },
 }
 local KERNEL = 99 -- number of the kernel's click region

@@ -300,5 +300,6 @@ pub fn kernel_payload(nb_id: &str, doc: &Doc, state: &str) -> Value {
         "display_name": spec.map(|s| s.display_name.clone()),
         "gpu": env::gpu_known(),
         "python": spec.and_then(KernelSpec::python),
+        "remote": doc.kernel.remote.as_ref().map_or(json!(false), |t| json!(t.server.host())),
     })
 }
