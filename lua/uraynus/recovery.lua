@@ -128,13 +128,15 @@ local function show_diff(buf, found, done)
     vim.cmd.diffthis()
   end
   local tab = api.nvim_get_current_tabpage()
-  api.nvim_create_autocmd("TabClosed", {
-    callback = function()
-      if not api.nvim_tabpage_is_valid(tab) then
-        vim.schedule(done)
-        return true
+  local closed
+  closed = api.nvim_create_autocmd("TabClosed", {
+    callback = vim.schedule_wrap(function() -- before Neovim 0.12 the tab still exists here
+      if closed and not api.nvim_tabpage_is_valid(tab) then
+        api.nvim_del_autocmd(closed)
+        closed = nil
+        done()
       end
-    end,
+    end),
   })
 end
 

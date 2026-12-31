@@ -119,7 +119,7 @@ end
 
 --- Forget which cell a `# %%` line belonged to.
 local function unmark(buf, st, row)
-  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, 0 }, {})) do
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, -1 }, {})) do
     api.nvim_buf_del_extmark(buf, ns, m[1])
     st.ids[m[1]] = nil
   end
