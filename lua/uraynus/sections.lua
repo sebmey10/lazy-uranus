@@ -225,15 +225,14 @@ function M.summary(buf, c)
       end
       last = last + 1
     end
-    -- UraynusMarkdown: without the italic of the comment underneath
-    title = { section.heading.text, { "UraynusMarkdown", "UraynusMdH" .. section.heading.level } }
+    title = { section.heading.text, "UraynusMdH" .. section.heading.level }
     count = last == first and "" or ("%d cell%s"):format(last - first, last - first == 1 and "" or "s")
   else
     local line = c.text:match("[^\n]*%S[^\n]*") or ""
     if c.kind ~= "code" then
       line = line:gsub("^" .. vim.pesc(st.comment) .. " ?", "")
     end
-    title = { vim.trim(line), { "UraynusMarkdown", "UraynusQuiet" } }
+    title = { vim.trim(line), "UraynusQuiet" }
     count = ("%d line%s"):format(c.anchor - c.first + 1, c.anchor == c.first and "" or "s")
   end
   if vim.trim(title[1]) == "" then
@@ -245,11 +244,14 @@ function M.summary(buf, c)
     running = running or cs.state == "running" or cs.state == "queued"
     failed = failed or cs.state == "error"
   end
-  return {
+  local chunks = {
     title,
     { "   " .. count, "UraynusFaint" },
     running and { "  ● running", "UraynusPromptRunning" } or failed and { "  failed", "UraynusPromptError" } or nil,
   }
+  return vim.tbl_map(function(chunk)
+    return { chunk[1], { "UraynusMarkdown", chunk[2] } } -- not the italic of the comment underneath
+  end, chunks)
 end
 
 return M
