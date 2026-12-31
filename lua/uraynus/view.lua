@@ -681,9 +681,12 @@ function M.mode_changed(win, inserting)
     return
   end
   v.inserting = inserting
+  if state(v.buf).tick ~= api.nvim_buf_get_changedtick(v.buf) then
+    return M.sync(v.buf)
+  end
+  v:follow() -- the cell it knew may be gone
   local c = v.cell
   if c and (c.kind ~= "code" or v.row == c.row or v.row == c.last) then
-    v:follow()
     v:update(c)
     v:redraw_cell(c)
   end
