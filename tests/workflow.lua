@@ -72,11 +72,15 @@ do
   check(told(c):find("no code here", 1, true) ~= nil, "text doesn't run")
   -- several cells
   to(c, 1)
+  c.keys("VG:Uraynus run<CR>")
+  check(cell_is(c, 1, "done") and cell_is(c, 2, "done"), ":Uraynus run with a selection")
+  c.keys(" jC")
+  to(c, 1)
   c.keys("VG jr")
   check(cell_is(c, 1, "done") and cell_is(c, 2, "done"), "a selection over several cells runs the cells")
   c.settle()
   check(c.find("row 2") ~= nil, "with output where it belongs")
-  check(c.lua("return nb.bufs[buf].cells[cells.layout(buf)[2].id].count") == 2, "selections don't count")
+  check(c.lua("return nb.bufs[buf].cells[cells.layout(buf)[2].id].count") == 4, "selections don't count")
   for _, at in ipairs({ "zt", "z-" }) do
     c.lua("vim.api.nvim_buf_set_lines(0, -1, -1, false, { '# %%', '[print(n) for n in range(20)] and None' }) vim.cmd('normal! G" .. at .. "')")
     c.settle()
