@@ -6,6 +6,7 @@ local edit = require("uraynus.edit")
 local float = require("uraynus.float")
 local kernel = require("uraynus.kernel")
 local notebook = require("uraynus.notebook")
+local output = require("uraynus.output")
 local sections = require("uraynus.sections")
 local ui = require("uraynus.ui")
 local view = require("uraynus.view")
@@ -246,6 +247,10 @@ function M.go_to_number(number)
   end
   if target then
     jump_to(buf, target)
+    if target == running then
+      st.cells[target.id].follow = true -- its output is what one wants to see
+      view.touch(buf, target)
+    end
   else
     ui.notify(number and ("No cell has the number %d"):format(number) or "No cell has run yet")
   end
@@ -262,7 +267,7 @@ function M.go_to_failed(direction)
   for step = 1, #layout do
     local c = layout[(index - 1 + direction * step) % #layout + 1]
     local cs = c.id and st.cells[c.id]
-    if cs and (cs.state == "error" or cs.rendered and cs.rendered.error) then
+    if cs and (cs.state == "error" and not output.was_stopped(cs) or cs.rendered and cs.rendered.error) then
       jump_to(buf, c)
       local err = cs.rendered and cs.rendered.error
       if err and err.count == cs.count and c.first + err.line - 1 <= c.anchor then
@@ -505,11 +510,11 @@ M.commands = {
   { name = "run-above", key = "u", desc = "Run all above", fn = with(M.run, "above") },
   { name = "run-below", key = "e", desc = "Run cell and everything below", fn = with(M.run, "below") },
 
-  { name = "interrupt", key = "i", desc = "Interrupt kernel", fn = kernel.interrupt },
+  { name = "interrupt", key = "i", desc = "Stop the running cell (interrupt)", fn = kernel.interrupt },
   { name = "restart", key = "0", desc = "Restart kernel", fn = with(kernel.restart) },
   { name = "restart-run-all", key = "X", desc = "Restart kernel and run all", fn = with(M.restart_and_run, "all") },
   { name = "restart-run-here", key = "U", desc = "Restart kernel and run up to here", fn = with(M.restart_and_run, "here") },
-  { name = "kernel", key = "k", desc = "Select kernel", fn = with(kernel.select) },
+  { name = "kernel", key = "k", desc = "Change kernel", fn = with(kernel.select) },
   { name = "connect", desc = "Use a kernel on a Jupyter server", fn = function(url) require("uraynus.remote").connect(url) end },
   { name = "disconnect", desc = "Leave the Jupyter server", fn = function() require("uraynus.remote").disconnect() end },
 

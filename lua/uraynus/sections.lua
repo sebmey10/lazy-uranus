@@ -5,6 +5,7 @@
 local api = vim.api
 local cells = require("uraynus.cells")
 local inline = require("uraynus.inline")
+local output = require("uraynus.output")
 local ui = require("uraynus.ui")
 
 local M = {}
@@ -252,7 +253,7 @@ function M.summary(buf, c)
   for i = first, last do
     local cs = st.cells[layout[i].id or ""] or {}
     running = running or cs.state == "running" or cs.state == "queued"
-    failed = failed or cs.state == "error"
+    failed = failed or cs.state == "error" and not output.was_stopped(cs)
   end
   local chunks = {
     title,

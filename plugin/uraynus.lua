@@ -85,6 +85,17 @@ vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter" }, {
   end,
 })
 
+vim.api.nvim_create_autocmd("WinResized", {
+  group = group,
+  callback = function()
+    if package.loaded["uraynus.view"] then
+      for _, win in ipairs(vim.v.event.windows) do
+        require("uraynus.view").resized(win)
+      end
+    end
+  end,
+})
+
 vim.api.nvim_create_autocmd("WinClosed", {
   group = group,
   callback = function(ev)

@@ -4,6 +4,7 @@
 local api = vim.api
 local cells = require("uraynus.cells")
 local notebook = require("uraynus.notebook")
+local output = require("uraynus.output")
 local ui = require("uraynus.ui")
 
 local M = {}
@@ -81,12 +82,15 @@ end
 --- "12 · 3.4s", "running", …
 local function describe(cs)
   if cs.state == "running" or cs.state == "queued" then
-    return cs.state == "running" and "running" or "waiting for its turn"
+    return cs.state
   elseif cs.state == "aborted" then
     return "skipped"
   end
   local time = cs.elapsed and require("uraynus.box").seconds(cs.elapsed)
-  return cs.state == "error" and "failed" .. (time and " after " .. time or "") or time or "done"
+  if cs.state == "error" then
+    return (output.was_stopped(cs) and "stopped" or "failed") .. (time and " after " .. time or "")
+  end
+  return time or "done"
 end
 
 -- ───────────────────────────── everything ─────────────────────────────
@@ -348,7 +352,7 @@ function show_peek(float)
   width = math.max(math.min(width + 2, room), 12)
   api.nvim_win_set_width(float.win, width)
   local place = place_for(float, parent, api.nvim_win_text_height(float.win, {}).all)
-  local hl = cs.state == "error" and "UraynusPromptError" or "UraynusQuiet"
+  local hl = cs.state == "error" and not output.was_stopped(cs) and "UraynusPromptError" or "UraynusQuiet"
   place.width, place.title = width, { { title, hl } }
   api.nvim_win_set_config(float.win, place)
   local following = cs.state == "running"

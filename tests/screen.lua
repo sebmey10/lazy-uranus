@@ -60,7 +60,15 @@ do
   inside("o on the last line of the buffer")
   c.keys("<Esc>")
   inside("the last, empty line of the buffer")
-  c.keys("ggdG")
+  c.lua("vim.api.nvim_win_set_cursor(0, { 2, 0 })")
+  local before = c.lua("return vim.api.nvim_buf_get_lines(0, 0, 3, false)")
+  for _, key in ipairs({ "i", "<BS>", "<C-u>", "y", "<BS>", "<BS>" }) do
+    c.keys(key)
+  end
+  inside("<BS> at the start of a cell")
+  check(vim.deep_equal(before, c.lua("return vim.api.nvim_buf_get_lines(0, 0, 3, false)")), "<BS> doesn't join a cell with its edge")
+  check(c.lua("return nb.layout(buf)[1].id") == "cell1", "it is still the same cell")
+  c.keys("<Esc>ggdG")
   c.keys("i# %%<CR>")
   inside("a cell typed by hand")
   check(c.errors() == "", "no errors " .. c.errors())
@@ -114,6 +122,38 @@ do
   c.lua("vim.api.nvim_win_set_width(0, 60) vim.o.columns = 90")
   c.settle()
   boxes_closed(c, "boxes follow the new size")
+  c.stop()
+end
+
+do -- text above the first cell, a long title, a cursor that moves without an event
+  local c = child.new({ lines = 30 })
+  c.open({ { "a = 1" }, { ("name_"):rep(20) .. " = 1", "code" }, { "b = 2" } })
+  c.keys("ggOtop = 1<Esc>")
+  boxes_closed(c, "a cell written above the first one")
+  check(c.lua("return vim.api.nvim_buf_get_lines(buf, 0, 3, false)[2]") == "top = 1", "it got an edge")
+  c.keys("u")
+  check(c.lua("return vim.api.nvim_buf_get_lines(buf, 0, 3, false)[2]") == "a = 1", "one undo takes it back")
+  c.keys("ggO<Esc>")
+  check(c.lua("return vim.fn.getline(1)") == "# %%", "a blank line above it goes away")
+  c.keys("4GJ")
+  if vim.fn.has("nvim-0.13") == 1 then -- before that, hidden text takes its room when lines wrap
+    boxes_closed(c, "a title longer than the window")
+    c.keys("A x<Esc>")
+    boxes_closed(c, "after typing in it")
+  end
+  c.keys("gg/b = 2") -- still in the command line
+  local row = c.find("b = 2  ")
+  check(row and c.screen()[row]:find("▶") ~= nil, "the box that is found while searching is the selected one")
+  c.keys("<Esc>")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+do -- LazyVim restores the last cursor position, and for a new file that is line 1
+  local c = child.new({ setup = "vim.api.nvim_create_autocmd('BufReadPost', { command = 'call cursor(1, 1)' })" })
+  c.open({ { "a = 1" } })
+  c.lua("vim.cmd.bwipeout() vim.cmd.edit(...)", c.path)
+  check(c.lua("return vim.fn.line('.')") == 2, "a notebook opens with the cursor in its first cell")
   c.stop()
 end
 
@@ -182,6 +222,64 @@ do
   c.stop()
 end
 
+do -- an output above pushes the cell one types in down
+  local c = child.new({ lines = 20 })
+  c.open({ { "a = 1" }, { "b = 2" } })
+  c.keys("GA3")
+  vim.wait(400)
+  c.lua([[
+    local x = nb.layout(buf)[1]
+    nb.bufs[buf].cells[x.id] = { state = "done", count = 1, rendered = { lines = {}, images = {}, files = {}, truncated = 0 } }
+    for i = 1, 14 do nb.bufs[buf].cells[x.id].rendered.lines[i] = { { "line " .. i } } end
+    view.touch(buf, x)
+  ]])
+  c.settle()
+  check(c.find("b = 23") ~= nil and c.find("+ Code ━") ~= nil, "its box stays whole on the screen")
+  c.stop()
+end
+
+do -- LazyVim's 'splitkeep': a panel that opens below must not cover the cursor
+  local c = child.new({ lines = 40, setup = "vim.o.splitkeep, vim.o.scrolloff = 'screen', 4" })
+  c.open({ { "a = 1", "code", ("line\n"):rep(12) }, { ("x\n"):rep(14) .. "last = 1" }, { "b = 2" } })
+  c.keys("/last<CR>")
+  c.lua("vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, { split = 'below', win = -1, height = 12 })")
+  c.settle()
+  check(c.lua("return vim.fn.winline() <= vim.fn.winheight(0)") and c.find("last = 1") ~= nil, "the cursor stays in a window that gets smaller")
+  c.stop()
+end
+
+do -- the cursor in a closed fold is drawn on it
+  local c = child.new({ lines = 30 })
+  c.open({ { "a = 1", "code", "one\ntwo\n" }, { "b = 2\nc = 3" }, { "d = 4" } })
+  c.keys("/c = 3<CR>zc")
+  c.settle()
+  check(c.find("▸   b = 2") == c.cursor(), "the cursor is on the closed fold")
+  c.keys("zo")
+  c.settle()
+  check(c.lua("return vim.fn.getline('.')") == "c = 3", "and back in its line when that opens")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+do -- folds of a window that isn't the current one
+  local c = child.new({ lines = 30, columns = 120 })
+  c.open({ { "a = 1", "code", "one\ntwo\n" }, { "b = 2" }, { "c = 3" } })
+  c.keys(":vsplit<CR>zM<C-w>w")
+  c.lua([[
+    local other = vim.fn.win_getid(vim.fn.winnr("#"))
+    vim.api.nvim_win_call(other, function() vim.cmd("normal! zR") end)
+    _G.syncs, _G.sync = 0, view.sync
+    view.sync = function(...) syncs = syncs + 1 return sync(...) end
+  ]])
+  c.settle()
+  local _, boxes = c.screen()[c.find("b = 2")]:gsub("│     b = 2", "")
+  check(boxes == 2, "a fold opened in another window: its boxes are whole")
+  local before = c.lua("return syncs")
+  vim.wait(200)
+  check(c.lua("return syncs") <= before + 1, "nothing goes on when nothing happens")
+  c.stop()
+end
+
 -- ───────────── outputs follow their cells ─────────────
 do
   local c = child.new({ lines = 40 })
@@ -217,6 +315,11 @@ do
   shows("a:first b:second c:third", "undo brings it back after the engine forgot the cell")
   c.keys("3ddGp")
   shows("a:first c:third b:second", "cut and pasted at the end")
+  c.keys("uu")
+  c.lua("vim.api.nvim_win_set_cursor(0, { nb.layout(buf)[2].row + 1, 0 })")
+  c.keys("\\jd")
+  c.keys("\\jp")
+  shows("a:first c:third b:second", "cut and pasted with the notebook's keys")
   c.keys("uu")
   shows("a:first b:second c:third", "both undone")
   c.keys("<C-r><C-r>")

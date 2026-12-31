@@ -235,9 +235,44 @@ fn pictures(px: &[Rgb], w: usize) -> Vec<bool> {
             && !one_grey(inside().map(|i| px[i]))
         {
             inside().for_each(|i| keep[i] = true);
+            for i in corners(px, w, (x0, x1), (y0, y1)) {
+                keep[i] = false;
+            }
         }
     }
     keep
+}
+
+/// Paper in a rectangle that is connected to its edge: around a box with round corners, say.
+/// With the pixels next to it, which are part paper. Empty when that is much of the
+/// rectangle: a picture with white in it.
+fn corners(px: &[Rgb], w: usize, (x0, x1): (usize, usize), (y0, y1): (usize, usize)) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut stack: Vec<usize> = (x0..=x1)
+        .flat_map(|x| [y0 * w + x, y1 * w + x])
+        .chain((y0..=y1).flat_map(|y| [y * w + x0, y * w + x1]))
+        .filter(|i| is_paper(px[*i]))
+        .collect();
+    let most = (x1 - x0 + 1) * (y1 - y0 + 1) / 7;
+    while let Some(i) = stack.pop() {
+        if !seen.insert(i) {
+            continue;
+        }
+        found.push(i);
+        if found.len() > most {
+            return Vec::new();
+        }
+        if is_paper(px[i]) {
+            let (x, y) = (i % w, i / w);
+            for (x, y) in [(x.max(1) - 1, y), (x + 1, y), (x, y.max(1) - 1), (x, y + 1)] {
+                if (x0..=x1).contains(&x) && (y0..=y1).contains(&y) {
+                    stack.push(y * w + x);
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Nearly all of one colour, and that colour a grey?
@@ -364,6 +399,36 @@ mod tests {
             recolor(&img, PAGE).unwrap().get_pixel(50, 50).0,
             [240, 230, 200, 255]
         );
+    }
+
+    #[test]
+    fn round_boxes_have_no_white_corners() {
+        let blue = [200, 220, 255, 255];
+        let mut img = paper(100, 60);
+        for y in 10..50i32 {
+            for x in 10..90i32 {
+                let (dx, dy) = ((18 - x).max(x - 81).max(0), (18 - y).max(y - 41).max(0));
+                if dx * dx + dy * dy <= 64 {
+                    img.put_pixel(x as u32, y as u32, Rgba(blue));
+                }
+            }
+        }
+        img.put_pixel(50, 30, Rgba([255; 4]));
+        let out = recolor(&img, PAGE).unwrap();
+        assert_eq!(out.get_pixel(10, 10).0[3], 0, "the corner is paper");
+        assert_eq!(out.get_pixel(40, 30).0, blue);
+        assert_eq!(out.get_pixel(50, 30).0, [255; 4], "white inside stays");
+        // but a mask with a white quarter is a picture
+        let mut img = paper(100, 100);
+        for y in 20..80 {
+            for x in 20..80 {
+                if x < 50 || y >= 50 {
+                    img.put_pixel(x, y, Rgba([30, 60, 160, 255]));
+                }
+            }
+        }
+        let out = recolor(&img, PAGE).unwrap();
+        assert_eq!(out.get_pixel(78, 22).0, [255; 4]);
     }
 
     #[test]

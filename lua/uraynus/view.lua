@@ -33,7 +33,10 @@ local M = {}
 ---@field cell? uraynus.Cell the selected cell: the one the cursor is in
 ---@field open boolean the selected cell has no separator to show its bottom edge on
 ---@field inserting boolean typing in this window
+---@field folding? boolean a fold was closed over the cursor, or opened again
+---@field left? {first: integer, cursor: integer[]} where the cursor was in the closed fold it is on
 ---@field wrap boolean
+---@field conceal boolean 'conceallevel' lets text be hidden
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
 ---@field drawn table<uraynus.Cell, integer> `rev` of the cell when those were made
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
@@ -117,12 +120,6 @@ function View:draw_top(c)
     label[#label + 1] = { " " }
   end
   self:draw_over(c.row, box.edge(self, c, label, vtext.width(label), actions, corner))
-  local line = text_at(self.buf, c.row)
-  if #line > self.width then
-    -- a long title doesn't show twice, but Neovim still leaves the rows it wraps to
-    put(self.buf, c.row, 0, { end_col = #line, conceal = "" })
-    self:draw_right(c, c.row)
-  end
 end
 
 --- Draw over a whole line. What it hides is hidden with its colours (a search match), but
@@ -131,12 +128,14 @@ function View:draw_over(row, chunks)
   local c = cells.drawn_at(state(self.buf), row)
   local bare = c.kind ~= "code" and self.folded[c] ~= "all" -- a box or a fold shows the cursor well enough
   local combine = self.visual or bare and row == self.row
+  if bare and not self.visual then -- the cursor belongs at the left, not in text one can't see
+    put(self.buf, row, 0, { end_col = #text_at(self.buf, row), conceal = "" })
+  end
   put(self.buf, row, 0, { virt_text = chunks, virt_text_win_col = 0, hl_mode = combine and "combine" or "replace" })
 end
 
 --- The right edge, on every screen row of a line that has room for it: a wrapped line of
---- code goes through the edge instead of losing a character to it. The first screen row of a
---- marker line has its corner already.
+--- code goes through the edge instead of losing a character to it.
 function View:draw_right(c, row)
   local b, border = box.border(self, c)
   local lnum, width = row + 1, self.width
@@ -149,9 +148,8 @@ function View:draw_right(c, row)
     end
   end
   local size = vim.fn.virtcol({ lnum, "$" }, false, self.win) - 1
-  local corner = row == c.row
   if not self.wrap or size < width then
-    return not corner and edge(0, size)
+    return edge(0, size)
   end
   local text = text_at(self.buf, row)
   --- Is there text in this column? A line that is broken at a word leaves some free at the
@@ -163,9 +161,9 @@ function View:draw_right(c, row)
     local fits = last <= virtcol -- a wide character that doesn't goes to the next row
     return not char:find("^%s") and fits and first + vim.fn.strdisplaywidth(char) > virtcol
   end
-  for from = corner and width + 1 or 1, size, width do
+  for from = 1, size, width do
     local to = from + width - 1
-    if corner or to > size or not taken(to) then
+    if to > size or not taken(to) then
       -- held by a character inside the row: the first one, when it is wide and did not fit
       -- at the end of the row before, counts as part of that row
       local col = to > size and #text or vim.fn.virtcol2col(self.win, lnum, from + 2) - 1
@@ -196,7 +194,13 @@ end
 --- A cell or a section folded from its `# %%` line down: say what is in there.
 function View:draw_folded(c)
   local text = vtext.cut(require("uraynus.sections").summary(self.buf, c), self.width)
-  text[#text + 1] = { (" "):rep(math.max(self.width - vtext.width(text), 0)), "Folded" }
+  text[#text + 1] = { (" "):rep(math.max(self.width - vtext.width(text), 0)), { "UraynusMarkdown" } }
+  local folded_to = vim.fn.foldclosedend(c.row + 1) - 1
+  if self.row >= c.row and self.row <= folded_to then
+    for _, chunk in ipairs(text) do
+      table.insert(chunk[2], "CursorLine")
+    end
+  end
   self:draw_over(c.row, text)
 end
 
@@ -358,6 +362,10 @@ function View:update(c)
     opts.undo_restore = false
     marks[#marks + 1] = api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts)
   end
+  local title = c.row and not (self.inserting and self.row == c.row) and text_at(self.buf, c.row) or ""
+  if #title >= self.width then
+    mark(c.row, 0, { end_col = #title, conceal = "" }) -- or it would take several rows
+  end
   if c.kind ~= "code" then
     if c.markdown_text ~= c.text then
       c.markdown_text = c.text
@@ -366,7 +374,8 @@ function View:update(c)
         M.touch(self.buf, c)
       end)
     end
-    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, mark, function(line, i)
+    local hide = config.conceal_markdown and self.conceal
+    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, hide, mark, function(line, i)
       return self:text_pictures(c, line, i)
     end)
   end
@@ -445,13 +454,38 @@ local function selection(win)
   end
 end
 
+--- In a closed fold with virtual lines above it, Neovim draws the cursor too high unless it
+--- is in the first line. So it waits there, and goes back when the fold is opened.
+function View:enter_fold()
+  if self.win ~= api.nvim_get_current_win() or api.nvim_get_mode().mode ~= "n" then
+    return
+  end
+  local cursor = api.nvim_win_get_cursor(self.win)
+  local first, left = vim.fn.foldclosed(cursor[1]), self.left
+  if first > 0 and first < cursor[1] then
+    local c = cells.drawn_at(state(self.buf), first - 1)
+    if c and c.start == first - 1 then
+      self.left = { first = first, cursor = cursor }
+      api.nvim_win_set_cursor(self.win, { first, 0 })
+    end
+  elseif left and first < 0 then
+    self.left = nil
+    if left.cursor[1] <= api.nvim_buf_line_count(self.buf) then
+      api.nvim_win_set_cursor(self.win, left.cursor)
+    end
+  end
+end
+
 --- Follow the cursor. Cells that look different now lose their `drawn`.
 ---@return uraynus.Cell[] changed
 function View:follow()
   local row = api.nvim_win_get_cursor(self.win)[1] - 1
   local c = cells.cell_at(self.buf, row)
-  local old, moved = self.cell, row ~= self.row
+  local old, before_row = self.cell, self.row
   self.row, self.cell = row, c
+  if self.left and self.left.first ~= row + 1 then
+    self.left = nil
+  end
   local open = c ~= nil and not self:separator(c)
   local changed = {}
   local before, selected = self.selected, selection(self.win)
@@ -476,8 +510,13 @@ function View:follow()
     if old then
       self:state_of(old).follow = nil
     end
-  elseif c and (open ~= self.open or moved and c.kind ~= "code") then
-    changed[#changed + 1] = c -- in a text cell the cursor's line shows its source
+  elseif c and open ~= self.open then
+    changed[#changed + 1] = c
+  elseif c and row ~= before_row then
+    -- the cursor's line shows its source: in text cells, and an edge while one types
+    if c.kind ~= "code" or self.inserting and (row == c.row or before_row == c.row) then
+      changed[#changed + 1] = c
+    end
   end
   self.open = open
   for _, x in ipairs(changed) do
@@ -553,10 +592,28 @@ function View:catch_up(layout, first, last, deadline)
   return true
 end
 
+--- Were folds opened or closed over the end of a cell? For the current window.
+---@param top integer first row on screen
+---@return boolean
+function View:check_folds(top)
+  local changed = false
+  for c in self:cells_on_screen(top) do
+    if self:fold(c) ~= self.folded[c] then
+      self.drawn[c] = nil
+      changed = true
+    end
+  end
+  return changed
+end
+
 --- Bring the window up to date with the buffer, the outputs and the cursor.
 function View:sync()
   local st = state(self.buf)
   cells.settle(self.buf)
+  if self.folding then
+    self.folding = nil
+    self:enter_fold()
+  end
   if self:measure() then
     self.drawn = {}
     redraw(self.win, 0, api.nvim_buf_line_count(self.buf))
@@ -571,7 +628,13 @@ function View:sync()
       end
     end
   end
+  if self.win ~= api.nvim_get_current_win() and self.bottom_row then
+    api.nvim_win_call(self.win, function()
+      self:check_folds(vim.fn.line("w0") - 1)
+    end)
+  end
   local grown = self.cell and self.drawn[self.cell] ~= self.cell.rev
+  local line = self.win == api.nvim_get_current_win() and vim.fn.winline()
   -- the cells on screen now; the others too unless there are very many (a big notebook that
   -- was just opened or got another width): then they follow bit by bit
   local _, first = cells.drawn_at(st, vim.fn.line("w0", self.win) - 1)
@@ -583,6 +646,9 @@ function View:sync()
         M.sync(self.buf)
       end
     end, 5)
+  end
+  if not grown and line and self.cell and self.row >= self:bottom(self.cell) then
+    grown = vim.fn.winline() ~= line -- an output above pushed the cell down
   end
   if grown then
     self:reveal()
@@ -757,6 +823,7 @@ function M.attach(win)
     ns = api.nvim_create_namespace("uraynus.view." .. slot),
     user_column = format,
     wrap = vim.wo[win].wrap,
+    conceal = vim.wo[win].conceallevel > 0,
     inserting = false,
     marks = {},
     drawn = {},
@@ -772,6 +839,18 @@ function M.attach(win)
   end
   M.views[win] = v
   v:sync()
+end
+
+--- With 'splitkeep' (LazyVim sets it) Neovim doesn't count virtual lines when a window gets
+--- smaller, and the cursor can end up below the window.
+function M.resized(win)
+  if M.views[win] and api.nvim_win_is_valid(win) then
+    api.nvim_win_call(win, function()
+      if vim.fn.winline() > vim.fn.winheight(0) then
+        vim.cmd("normal! zb")
+      end
+    end)
+  end
 end
 
 function M.detach(win)
@@ -818,27 +897,29 @@ local function on_win(_, win, buf, top, bottom)
     end)
     return false
   end
-  if v.wrap ~= vim.wo[win].wrap then
-    v.wrap = not v.wrap
+  local wrap, conceal = vim.wo[win].wrap, vim.wo[win].conceallevel > 0
+  if v.wrap ~= wrap or v.conceal ~= conceal then
+    v.wrap, v.conceal = wrap, conceal
     v.drawn = {}
     M.schedule(buf)
+  end
+  local lnum = api.nvim_win_get_cursor(win)[1]
+  if v.row ~= lnum - 1 then
+    M.schedule(buf) -- it moves without an event while one searches, jumps with labels, …
   end
   v.drawing, v.top, v.bottom_row, v.lines_drawn, v.drew_top = true, top, bottom, 0, false
   v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
   if win == api.nvim_get_current_win() then
-    -- was a fold opened or closed over the end of a cell?
-    local st = state(buf)
-    local _, first = cells.drawn_at(st, top)
-    for i = math.max(first, 1), #st.layout do
-      local c = st.layout[i]
-      if c.start > bottom then
-        break
-      end
-      if v:fold(c) ~= v.folded[c] then
-        v.drawn[c] = nil
-        M.schedule(buf)
-      end
+    local first = vim.fn.foldclosed(lnum)
+    if first > 0 and first < lnum or v.left and first < 0 then
+      v.folding = true
+      M.schedule(buf)
     end
+    if v:check_folds(top) then
+      M.schedule(buf)
+    end
+  else
+    M.schedule(buf) -- only `sync` can ask about folds of another window
   end
   return true
 end
@@ -848,7 +929,7 @@ end
 local function places()
   local out = {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    if api.nvim_win_get_config(win).relative == "" then
+    if M.views[win] or api.nvim_win_get_config(win).relative == "" then
       local info, top = vim.fn.getwininfo(win)[1], vim.fn.line("w0", win) - 1
       local lines = api.nvim_buf_line_count(info.bufnr)
       local range = { start_row = math.min(top, lines - 1), max_height = info.height }
@@ -876,7 +957,7 @@ end
 
 --- Hand the pictures on screen to the terminal.
 local function show_pictures()
-  local shown, everything, narrow = {}, false, false
+  local shown, everything, narrow, with_pictures = {}, false, false, {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local v = M.views[win]
     if v and v.bottom_row then
@@ -887,6 +968,7 @@ local function show_pictures()
         images.fetch(c)
         for _, picture in pairs(v.pictures[c] or {}) do
           shown[#shown + 1] = picture
+          with_pictures[win] = true
           if picture.dropped then
             v.drawn[c] = nil
             M.schedule(v.buf)
@@ -897,7 +979,7 @@ local function show_pictures()
   end
   images.show(shown)
   if images.protocol() == "sixel" then
-    sixel.after(places(), everything, narrow)
+    sixel.after(places(), everything, narrow, with_pictures)
   end
 end
 

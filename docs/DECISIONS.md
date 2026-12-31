@@ -235,3 +235,9 @@ date, decision, why, what it rules out.
     what is big, not the text.
 68. **`require("uranus")` still works**, with a message that it has another name. The command
     `:Uranus` and the option `boxed_cells` are gone; options nobody knows are named at setup.
+69. **Typing can't take away what isn't shown** (2026-12-31): `<BS>` behind the hidden comment
+    sign joins with the line above, an emptied line gets the sign back, and `<BS>` at the start
+    of a cell doesn't eat its `# %%` line. Whatever changes lines under the one who types ends
+    with `<C-g>u`: Vim's undo history breaks otherwise (E438).
+70. **In a closed fold the cursor waits in the first line** and goes back when it opens. Neovim
+    draws it too high when virtual lines come before the fold.

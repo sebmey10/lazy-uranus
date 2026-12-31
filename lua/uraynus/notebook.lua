@@ -155,7 +155,7 @@ function M.reattach(buf)
   st.detached = nil
   cells.set_markers(buf, res.markers)
   if lost > 0 then
-    ui.notify(("The engine died before it had a copy of %d output(s) on screen: run those cells again before you save."):format(lost), "WARN")
+    ui.notify(("The notebook engine stopped before it had a copy of %d output(s) on screen. Run those cells again before you save."):format(lost), "WARN")
   end
   return true
 end
@@ -205,17 +205,23 @@ function M.send(buf, method, params, done, failed)
   end)
 end
 
+--- Text above the first `# %%` is a cell too: give it a line of its own, for its top edge and
+--- to keep its id on. Blank lines there are nothing.
+local function complete_first(buf)
+  local first = cells.layout(buf)[1]
+  if first and not first.row then
+    api.nvim_buf_set_lines(buf, 0, 0, false, { M.bufs[buf].comment .. " %%" })
+  elseif first and first.start > 0 then
+    api.nvim_buf_set_lines(buf, 0, first.start, false, {})
+  end
+end
+
 --- Tell the engine the buffer's text, so that it knows every cell. New cells get an id.
 ---@param method? "sync"|"save"
 ---@param opts? {path: string, force: boolean, rename: boolean} for "save", see docs/PROTOCOL.md
 ---@return table? result, string? err
 function M.sync(buf, method, opts)
-  local st = M.bufs[buf]
-  -- text above the first `# %%` is a cell too: give it a line of its own to keep its id on
-  local first = cells.layout(buf)[1]
-  if first and not first.row then
-    api.nvim_buf_set_lines(buf, 0, 0, false, { st.comment .. " %%" })
-  end
+  complete_first(buf)
   local params = vim.tbl_extend("error", text_and_ids(buf), opts or {})
   local res, err = M.call(buf, method or "sync", params)
   if res then
@@ -249,7 +255,11 @@ local function fill(buf, res)
   local undolevels = vim.bo[buf].undolevels
   vim.bo[buf].undolevels = -1
   vim.bo[buf].modifiable = true
+  local marks = vim.fn.getmarklist(buf) -- and the last cursor position: they are about the text to come
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  for _, m in ipairs(marks) do
+    vim.fn.setpos(m.mark, m.pos)
+  end
   vim.bo[buf].undolevels = undolevels
   vim.bo[buf].modified = false
   for _, c in ipairs(res.cells) do
@@ -319,17 +329,17 @@ function M.read(buf, path, recover)
   vim.b[buf].uraynus = true
   vim.b[buf].uraynus_ft = res.filetype -- for filetype detection (plugin/uraynus.lua)
   M.attach(buf)
-  if not old then
+  require("uraynus.lsp").use_python(buf, res.python)
+  -- Filetype detection, LazyVim's "LazyFile" plugins (LSP, gitsigns, …) and the last cursor
+  -- position all hang off BufReadPost, which a BufReadCmd suppresses too.
+  fire("BufReadPost", buf)
+  if not old and api.nvim_buf_is_valid(buf) then
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
       if api.nvim_win_get_cursor(win)[1] == 1 then
         api.nvim_win_set_cursor(win, { 2, 0 }) -- in the cell, not on its edge
       end
     end
   end
-  require("uraynus.lsp").use_python(buf, res.python)
-  -- Filetype detection, LazyVim's "LazyFile" plugins (LSP, gitsigns, …) and the last cursor
-  -- position all hang off BufReadPost, which a BufReadCmd suppresses too.
-  fire("BufReadPost", buf)
   if api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= res.filetype then
     vim.bo[buf].filetype = res.filetype
   end
@@ -465,6 +475,11 @@ function M.attach(buf)
       view.sync(buf)
     end)
     on({ "TextChanged", "InsertLeave" }, function()
+      local tree = vim.fn.undotree()
+      if vim.bo[buf].modifiable and tree.seq_cur == tree.seq_last then
+        pcall(vim.cmd.undojoin)
+        complete_first(buf)
+      end
       require("uraynus.sections").sync(buf)
     end)
     on({ "CursorMoved", "CursorMovedI" }, function()

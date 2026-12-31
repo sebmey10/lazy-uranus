@@ -161,7 +161,7 @@ local function ask(buf, nb, found, restore)
     elseif choice == "Discard" then
       rpc.request("discard_recovery", { nb = nb })
     else
-      ui.notify("The unsaved changes are kept; you will be asked again next time")
+      ui.notify("The unsaved changes are kept. You will be asked again next time.")
     end
   end)
 end
@@ -217,7 +217,7 @@ function M.open_raw(buf, path, err)
   end)
   -- last, and on its own: an error message inside an autocommand can end the autocommand
   vim.schedule(function()
-    ui.notify(("Cannot open %s: %s"):format(vim.fn.fnamemodify(path, ":t"), err), "ERROR")
+    ui.notify(("Could not open %s: %s"):format(vim.fn.fnamemodify(path, ":t"), err), "ERROR")
   end)
 end
 

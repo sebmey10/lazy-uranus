@@ -135,7 +135,7 @@ function M.start()
     end)
   end)
   if not ok then
-    ui.notify(("Could not start %s: %s"):format(bin, err), "ERROR")
+    ui.notify(("Could not start the notebook engine (%s): %s"):format(bin, err), "ERROR")
     return false
   end
   this = err --[[@as vim.SystemObj]]
@@ -146,7 +146,7 @@ function M.start()
     local want = require("uraynus.install").version()
     if M.version and want and M.version ~= want and not M._warned then
       M._warned = true
-      ui.notify(("The engine is v%s, the plugin v%s. Run :Uraynus build."):format(M.version, want), "WARN")
+      ui.notify(("The notebook engine is v%s, the plugin v%s. Run :Uraynus build"):format(M.version, want), "WARN")
     end
   end)
   return true
