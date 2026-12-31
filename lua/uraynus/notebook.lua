@@ -367,6 +367,9 @@ function M.attach(buf)
   local st = M.bufs[buf]
   if not st.attached then
     st.attached = true
+    -- snacks.nvim's smooth scrolling has the cursor lag behind: <S-CR> twice, quickly, would
+    -- run a cell on the way instead of the next one
+    vim.b[buf].snacks_scroll = false
     api.nvim_buf_attach(buf, false, {
       on_lines = function(_, _, tick, first, last, new_last)
         if not M.bufs[buf] then

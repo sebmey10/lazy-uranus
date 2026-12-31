@@ -148,3 +148,6 @@ date, decision, why, what it rules out.
     normal mode, else it would swallow what is typed for another window.
 43. **A notebook has unsaved changes from the moment a cell runs**, not when it ends: its old
     output is gone by then, and `:q` must not end a training run without a word.
+44. **No smooth scrolling in notebooks** (`vim.b.snacks_scroll = false`). LazyVim's animation
+    moves the cursor through the lines on the way for up to 0.3 s, and a key pressed meanwhile is
+    about the cell it happens to be in: `<S-CR>` twice ran the wrong one.
