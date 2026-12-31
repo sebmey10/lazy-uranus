@@ -165,6 +165,17 @@ async fn run(program: &Path, args: &[&str], cwd: &Path) -> Result<()> {
     }
     let text =
         String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    // uv's words, and pip's
+    if ["error sending request", "connection broken by"]
+        .iter()
+        .any(|sign| text.contains(sign))
+    {
+        bail!(
+            "the packages it needs can't be downloaded: is there a network? Run the cell again once there is.\n(`{} {}`)",
+            program.display(),
+            args.join(" ")
+        );
+    }
     let tail: Vec<&str> = text.lines().rev().take(12).collect();
     let tail: Vec<&str> = tail.into_iter().rev().collect();
     bail!(

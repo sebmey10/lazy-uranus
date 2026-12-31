@@ -143,6 +143,11 @@ def test_a_failed_installation_is_explained():
         nb.wait_kernel("dead")
         message = nb.events("kernel")[-1]["message"]
         assert "no network" in message and "ipykernel" in message, message
+    with Engine(fake_uv("echo 'Caused by: error sending request for url (https://pypi.org/simple/pip/)' >&2; exit 2")) as e:
+        nb = Notebook(e, WHO, dir=dir)
+        nb.finish()
+        nb.wait_kernel("dead")
+        assert "is there a network?" in nb.events("kernel")[-1]["message"]
 
 
 def test_a_kernel_that_cannot_start_is_explained():

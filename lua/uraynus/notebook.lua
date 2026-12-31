@@ -369,6 +369,9 @@ function M.check_disk(buf)
     return
   end
   st.disk = now
+  if not st.detached and M.call(buf, "changed_on_disk") == false then
+    return -- only its date is new: nothing to load, and undo stays
+  end
   if holds_text(buf, path) and M.save(buf, path, true) then
     return
   end
@@ -411,6 +414,12 @@ end
 ---@return boolean ok
 function M.save(buf, path, force)
   local own = is_own(buf, path)
+  local st = M.bufs[buf]
+  if own and st.detached and not force and stamp(path) and stamp(path) ~= st.disk then
+    -- a new engine would take the file as it finds it for the one that was loaded
+    ui.notify("Not saved: the file was changed on disk by another program (:w! writes yours over it, :e! loads the other one)", "ERROR")
+    return false
+  end
   local res, err = M.sync(buf, "save", { path = path, force = force, rename = own })
   if not res then
     ui.notify("Could not save the notebook: " .. tostring(err), "ERROR")

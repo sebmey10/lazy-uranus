@@ -96,15 +96,22 @@ function M.attach(buf, text)
   })
 end
 
---- When a window shows the buffer and Neovim is ready for a question.
-local function when_visible(buf, fn)
+--- When the user is in the buffer and Neovim is ready for a question. A session opens several
+--- notebooks at once: each asks in its turn.
+local function when_entered(buf, fn)
   vim.schedule(function()
     if not api.nvim_buf_is_valid(buf) then
       return
-    elseif vim.fn.bufwinid(buf) ~= -1 then
+    elseif api.nvim_get_current_buf() == buf then
       fn()
     else
-      api.nvim_create_autocmd("BufWinEnter", { buffer = buf, once = true, callback = vim.schedule_wrap(fn) })
+      api.nvim_create_autocmd("BufEnter", {
+        buffer = buf,
+        once = true,
+        callback = function()
+          when_entered(buf, fn) -- perhaps only passing through (:wall, :bufdo)
+        end,
+      })
     end
   end)
 end
@@ -188,7 +195,7 @@ function M.opened(buf, res, restore)
     )
   end
   if res.recovery then
-    when_visible(buf, function()
+    when_entered(buf, function()
       ask(buf, res.nb, res.recovery, restore)
     end)
   end

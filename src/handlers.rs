@@ -74,6 +74,11 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
             Ok(json!({ "markers": markers }))
         }
 
+        "changed_on_disk" => {
+            let doc = st.doc(p_str(p, "nb")?)?;
+            Ok(json!(doc.nb.changed_on_disk()))
+        }
+
         // another program gave the file a new name; the kernel goes on
         "moved" => {
             let path = std::path::absolute(p_str(p, "path")?)?;
