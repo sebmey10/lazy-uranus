@@ -205,3 +205,11 @@ date, decision, why, what it rules out.
 61. **The comment sign of text cells is never shown and the cursor can't enter it.** Lists go
     on after Enter and pasted lines get the sign by looking at what changed, not with
     mappings: those belong to completion and pairs plugins.
+62. **Typing can't take away what isn't shown** (2026-12-31): `<BS>` behind the hidden comment
+    sign joins with the line above, an emptied line gets the sign back, and `<BS>` at the start
+    of a cell doesn't eat its `# %%` line. Whatever changes lines under the one who types ends
+    with `<C-g>u`: Vim's undo history breaks otherwise (E438).
+63. **In a closed fold the cursor waits in the first line** and goes back when it opens. Neovim
+    draws it too high when virtual lines come before the fold.
+64. **A notebook is never a "big file"**: its size is in the outputs, which the buffer doesn't
+    hold. Our filetype pattern comes before the one of snacks.nvim.
