@@ -15,6 +15,15 @@ local function state(buf)
   return require("uraynus.notebook").bufs[buf]
 end
 
+--- A title without its markdown signs.
+local function plain_text(title)
+  local out = {}
+  for _, chunk in ipairs((markdown.render_line(title))) do
+    out[#out + 1] = chunk[1]
+  end
+  return table.concat(out)
+end
+
 ---@class uraynus.Heading
 ---@field row integer
 ---@field level integer
@@ -36,11 +45,7 @@ local function headings_in(c, comment)
     end
     local hashes, title = text:match("^(#+)%s+(.-)%s*$")
     if not fenced and hashes and #hashes <= 6 and title ~= "" then
-      local plain = {}
-      for _, chunk in ipairs((markdown.render_line(title))) do
-        plain[#plain + 1] = chunk[1]
-      end
-      out[#out + 1] = { row = i - 1, level = #hashes, text = table.concat(plain) }
+      out[#out + 1] = { row = i - 1, level = #hashes, text = plain_text(title) }
     end
   end
   c.headings, c.headings_text, c.first_text = out, c.text, first
