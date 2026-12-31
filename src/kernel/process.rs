@@ -237,7 +237,7 @@ pub mod win {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
@@ -246,7 +246,6 @@ mod tests {
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "))
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn dropping_a_group_kills_grandchildren() {
         use tokio::io::{AsyncBufReadExt, BufReader};

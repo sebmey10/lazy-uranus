@@ -235,8 +235,15 @@ fn a_script_under_a_notebooks_name_becomes_one() {
     nb.save(&path, false, false).unwrap();
     let nb = Notebook::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
-    let cells: Vec<_> = nb.cells.iter().map(|c| (c.kind, c.source.as_str())).collect();
-    assert_eq!(cells, [(CellKind::Markdown, "Hi"), (CellKind::Code, "x = 1")]);
+    let cells: Vec<_> = nb
+        .cells
+        .iter()
+        .map(|c| (c.kind, c.source.as_str()))
+        .collect();
+    assert_eq!(
+        cells,
+        [(CellKind::Markdown, "Hi"), (CellKind::Code, "x = 1")]
+    );
 }
 
 #[test]

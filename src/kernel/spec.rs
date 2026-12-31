@@ -112,7 +112,10 @@ fn data_dirs(envs: &[PyEnv]) -> Vec<(PathBuf, &'static str)> {
         let user = if cfg!(target_os = "macos") {
             home.join("Library").join("Jupyter")
         } else if cfg!(windows) {
-            dirs::config_dir().unwrap_or(home).join("jupyter")
+            let roaming = dirs::config_dir().unwrap_or(home);
+            // where `pip install --user` puts them
+            dirs.push((roaming.join("Python").join("share").join("jupyter"), "user"));
+            roaming.join("jupyter")
         } else {
             dirs::data_dir().unwrap_or(home).join("jupyter")
         };
@@ -120,7 +123,7 @@ fn data_dirs(envs: &[PyEnv]) -> Vec<(PathBuf, &'static str)> {
     }
     if let Some(python) = pyenv::on_path() {
         let real = std::fs::canonicalize(&python).unwrap_or(python);
-        if let Some(prefix) = real.parent().and_then(Path::parent) {
+        if let Some(prefix) = pyenv::base_prefix(&real) {
             dirs.push((prefix.join("share").join("jupyter"), "env"));
         }
     }

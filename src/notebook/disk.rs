@@ -141,6 +141,7 @@ fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
 /// Windows refuses to replace a read-only file, or one that another program (a virus
 /// scanner, Jupyter, a backup tool) has open at that moment.
 #[cfg(not(unix))]
+#[allow(clippy::permissions_set_readonly_false)] // the warning is about Unix
 fn replace(tmp: &Path, path: &Path) -> io::Result<()> {
     if let Ok(meta) = fs::metadata(path)
         && meta.permissions().readonly()

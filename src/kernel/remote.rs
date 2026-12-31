@@ -175,10 +175,17 @@ impl Server {
 static ROOTS: LazyLock<Vec<rustls::pki_types::CertificateDer<'static>>> =
     LazyLock::new(|| rustls_native_certs::load_native_certs().certs);
 
+/// Deprecated for lack of post-quantum ciphers; the other provider, aws-lc, is a big C
+/// library to build. (Nor may ureq bring it in: its "rustls" feature does.)
+#[allow(deprecated)]
+static CRYPTO: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
+    LazyLock::new(|| Arc::new(rustls::crypto::ring::default_provider()));
+
 static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
     use ureq::tls::{Certificate, RootCerts, TlsConfig};
     let roots = ROOTS.iter().map(|c| Certificate::from_der(c).to_owned());
     let tls = TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(CRYPTO.clone())
         .root_certs(RootCerts::Specific(Arc::new(roots.collect())))
         .build();
     let config = ureq::Agent::config_builder()
@@ -215,11 +222,7 @@ impl Target {
         let stream: Box<dyn Stream> = if secure {
             let mut roots = rustls::RootCertStore::empty();
             roots.add_parsable_certificates(ROOTS.iter().cloned());
-            // deprecated for lack of post-quantum ciphers; the other provider, aws-lc, is a
-            // big C library to build
-            #[allow(deprecated)]
-            let ring = Arc::new(rustls::crypto::ring::default_provider());
-            let config = rustls::ClientConfig::builder_with_provider(ring)
+            let config = rustls::ClientConfig::builder_with_provider(CRYPTO.clone())
                 .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_no_client_auth();

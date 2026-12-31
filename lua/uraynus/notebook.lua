@@ -83,6 +83,12 @@ local function file_of(buf)
   return vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p")
 end
 
+--- Is this the path of the buffer's own file? (On Windows, autocommands name it with `/`.)
+local function is_own(buf, path)
+  local as_is = { expand_env = false } -- a folder can be called `$x`
+  return vim.fs.normalize(path, as_is) == vim.fs.normalize(file_of(buf), as_is)
+end
+
 local function text_and_ids(buf)
   return { lines = api.nvim_buf_get_lines(buf, 0, -1, false), markers = cells.markers(buf) }
 end
@@ -268,6 +274,7 @@ local function holds_text(buf, path)
   if f then
     f:close()
   end
+  text = text and text:gsub("\r\n", "\n")
   return text == table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
 end
 
@@ -318,7 +325,7 @@ end
 
 ---@return boolean ok
 function M.save(buf, path, force)
-  local own = path == file_of(buf)
+  local own = is_own(buf, path)
   local res, err = M.sync(buf, "save", { path = path, force = force, rename = own })
   if not res then
     ui.notify("Could not save the notebook: " .. tostring(err), "ERROR")
@@ -383,7 +390,7 @@ function M.attach(buf)
       view.mode_changed(api.nvim_get_current_win(), vim.v.event.new_mode:find("^[iR]") ~= nil)
     end)
     on("BufFilePost", function()
-      if not api.nvim_buf_get_name(buf):find("%.ipynb$") then
+      if not api.nvim_buf_get_name(buf):lower():find("%.ipynb$") then
         recovery.let_go(buf)
         M.detach(buf)
         vim.schedule(function()

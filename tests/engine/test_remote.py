@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -25,17 +26,31 @@ def free_port():
         return s.getsockname()[1]
 
 
+def certificate():
+    """One for this machine that nobody but us trusts."""
+    dir = Path(tempfile.mkdtemp(prefix="uraynus-test-"))
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+         "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:FALSE",
+         "-keyout", dir / "key.pem", "-out", dir / "cert.pem"],
+        check=True, capture_output=True,
+    )
+    return dir
+
+
 class Server:
-    def __init__(self):
+    def __init__(self, certificate=None):
+        self.scheme = "https" if certificate else "http"
         self.port = free_port()
         self.log = Path(tempfile.mkdtemp(prefix="uraynus-test-")) / "server.log"
         env = {**os.environ, "JUPYTER_TOKEN": TOKEN}
         env["PATH"] = os.path.dirname(PROGRAM) + ":" + env["PATH"]
         self.proc = subprocess.Popen(
-            [PROGRAM, f"--port={self.port}", "--no-browser", "--allow-root", "--ServerApp.base_url=/hub/me/"],
+            [PROGRAM, f"--port={self.port}", "--no-browser", "--allow-root", "--ServerApp.base_url=/hub/me/"]
+            + ([f"--certfile={certificate}/cert.pem", f"--keyfile={certificate}/key.pem"] if certificate else []),
             cwd=self.log.parent, env=env, stdout=self.log.open("w"), stderr=subprocess.STDOUT,
         )
-        self.url = f"http://127.0.0.1:{self.port}/hub/me/lab/tree/x.ipynb?token=s3cret%2B%2Ftoken"
+        self.url = f"{self.scheme}://127.0.0.1:{self.port}/hub/me/lab/tree/x.ipynb?token=s3cret%2B%2Ftoken"
         end = time.monotonic() + 30
         while True:
             try:
@@ -46,9 +61,10 @@ class Server:
                 time.sleep(0.1)
 
     def api(self, method, path, port=None):
-        url = f"http://127.0.0.1:{port or self.port}/hub/me/api/{path}"
+        url = f"{self.scheme}://127.0.0.1:{port or self.port}/hub/me/api/{path}"
         req = urllib.request.Request(url, method=method, headers={"Authorization": f"token {TOKEN}"})
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as answer:
+        tls = urllib.request.HTTPSHandler(context=ssl._create_unverified_context())
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), tls).open(req, timeout=10) as answer:
             return json.loads(answer.read() or "null")
 
     def kernels(self):
@@ -223,3 +239,25 @@ def test_wrong_addresses():
         assert "valid token" in error(wrong) and "wrong" not in error(wrong)
         assert "could not reach" in error(f"http://127.0.0.1:{free_port()}/?token=abc")
         assert "address" in error("ftp://x")
+
+
+def test_https():
+    """The websocket and the REST calls both check the certificate."""
+    if MISSING:
+        return MISSING
+    trusted = certificate()
+    with Server(trusted) as server:
+        with Engine({"SSL_CERT_FILE": f"{trusted}/cert.pem"}) as e:
+            nb = Notebook(e, "print(6 * 7)")
+            nb.call("connect", url=server.url, name="python3")
+            nb.finish()
+            assert nb.output(0) == "42"
+            nb.call("shutdown")
+        with Engine() as e:
+            nb = Notebook(e, "print(6 * 7)")
+            try:
+                nb.call("connect", url=server.url)
+                raise AssertionError("an unknown certificate was accepted")
+            except RuntimeError as err:
+                assert "certificate" in str(err).lower(), err
+                assert TOKEN not in str(err)

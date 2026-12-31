@@ -157,13 +157,31 @@ pub fn has_ipykernel(prefix: &Path) -> bool {
     };
     // a venv made with --system-site-packages also sees its base Python's packages
     setting("include-system-site-packages") == Some("true")
-        && setting("home").is_some_and(|bin| base_has_ipykernel(&Path::new(bin).join("python3")))
+        && setting("home").is_some_and(|dir| {
+            let python = if cfg!(windows) {
+                "python.exe"
+            } else {
+                "python3"
+            };
+            base_has_ipykernel(&Path::new(dir).join(python))
+        })
+}
+
+/// The folder a system Python is installed in: `/usr` for `/usr/bin/python3`, but
+/// `C:\Python312` for `C:\Python312\python.exe`.
+pub fn base_prefix(python: &Path) -> Option<&Path> {
+    let dir = python.parent()?;
+    if cfg!(windows) {
+        Some(dir)
+    } else {
+        dir.parent()
+    }
 }
 
 /// The same for a system Python, which has more places to look in.
 pub fn base_has_ipykernel(python: &Path) -> bool {
     let real = std::fs::canonicalize(python).unwrap_or_else(|_| python.to_path_buf());
-    let prefixes = [python, &real].map(|p| p.parent().and_then(Path::parent));
+    let prefixes = [python, &real].map(base_prefix);
     let mut libs: Vec<PathBuf> = prefixes
         .into_iter()
         .flatten()
