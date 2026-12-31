@@ -13,7 +13,7 @@ local api = vim.api
 --- Cells of a notebook buffer, or nil for any other buffer.
 local function cells_of(buf)
   local nb = require("uraynus.notebook")
-  return nb.bufs[buf] and nb.layout(buf)
+  return nb.bufs[buf] and api.nvim_buf_is_valid(buf) and nb.layout(buf)
 end
 
 local function is_python(buf)
@@ -25,15 +25,14 @@ local masks = {} ---@type table<integer, {tick: integer, mask: uraynus.Masked}>
 --- The buffer as Python servers see it (computed once per change).
 ---@return uraynus.Masked?
 local function masked(buf)
+  if not cells_of(buf) then
+    masks[buf] = nil -- closed, before the server's answer came
+    return nil
+  end
   local tick = api.nvim_buf_get_changedtick(buf)
   local memo = masks[buf]
   if not memo or memo.tick ~= tick then
-    local cells = cells_of(buf)
-    if not cells then
-      masks[buf] = nil
-      return nil
-    end
-    memo = { tick = tick, mask = ipython.mask(api.nvim_buf_get_lines(buf, 0, -1, false), cells) }
+    memo = { tick = tick, mask = ipython.mask(api.nvim_buf_get_lines(buf, 0, -1, false), cells_of(buf)) }
     masks[buf] = memo
   end
   return memo.mask
@@ -389,6 +388,7 @@ local function run_formatter(buf, lines)
   local scratch = api.nvim_create_buf(false, false)
   local ok, err = pcall(function()
     api.nvim_buf_set_name(scratch, path)
+    vim.bo[scratch].buftype = "nofile" -- an autosave plugin doesn't write it
     vim.bo[scratch].swapfile = false
     vim.bo[scratch].filetype = "python"
     vim.bo[scratch].expandtab, vim.bo[scratch].shiftwidth = vim.bo[buf].expandtab, vim.bo[buf].shiftwidth

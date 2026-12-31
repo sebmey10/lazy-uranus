@@ -90,7 +90,7 @@ rpc.handlers.cell = function(p)
   local finished = p.state == "done" or p.state == "error"
   local notify = require("uraynus.notify")
   if (p.state == "running" or finished) and not cs.started then
-    cs.ran = cs.runs or cs.ran -- from here on the output is that of this text
+    cs.ran, cs.runs = cs.runs or cs.ran, nil -- from here on the output is that of this text
   elseif p.state == "aborted" or p.state == "idle" then
     cs.runs = nil
   end

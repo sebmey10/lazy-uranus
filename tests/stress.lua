@@ -22,6 +22,13 @@ end
 local setup = [==[
   _G.S = { said = {}, texts = {}, excused = {} }
   local nb, cells = require("uraynus.notebook"), require("uraynus.cells")
+  if package.loaded.noice then
+    require("noice").disable() -- it draws messages for a terminal, and wants vim.notify for itself
+  end
+  vim.ui.input = function(opts, cb) -- in the command line, also where a plugin has a window for it
+    local ok, answer = pcall(vim.fn.input, { prompt = opts.prompt, default = opts.default, cancelreturn = "\1" })
+    cb(ok and answer ~= "\1" and answer or nil)
+  end
   vim.notify = function(m, level)
     if type(level) == "string" then level = vim.log.levels[level] end
     S.said[#S.said + 1] = { tostring(m), level or 2 }
@@ -331,9 +338,10 @@ end
 function M.colors(c)
   c.lua("vim.cmd.colorscheme(...)", any({ "default", "habamax", "quiet" }))
 end
-function M.bunload(c, s)
+-- Not with Treesitter's folds: they remember the lines of an unloaded buffer (E315 in Neovim)
+M.bunload = not LAZY and function(c, s)
   c.lua("vim.cmd('silent write') vim.cmd('enew') vim.cmd('bunload ' .. ...) vim.cmd('buffer ' .. ...)", s.buf)
-end
+end or nil
 if vim.env.LU_SERVER then
   function M.server(c)
     if math.random() < 0.6 then
@@ -389,7 +397,7 @@ end
 
 --- Errors and what must not be said.
 local function complaints(c, s)
-  local errors = c.errors():gsub("E444: [^\n]*\n?", "") -- :close with one window
+  local errors = c.errors():gsub("E444: [^\n]*\n?", ""):gsub("E211: [^\n]*\n?", "") -- :close with one window, a file that was moved
   if errors ~= "" then
     return errors
   end
@@ -398,6 +406,7 @@ local function complaints(c, s)
     s.lost = s.lost or text:find("before it had a copy") ~= nil
     local fine = text:find("engine stopped") or text:find("kernel died") or text:find("The kernel ") or text:find("changed on disk")
       or text:find("changed by another program") or text:find("was changed on disk")
+    fine = fine or text:find("^pyright: %-32603") -- it trips over its own feet
     if level >= vim.log.levels.ERROR and not fine or text:find("didn't work") or text:find("stack traceback") then
       return text
     end
@@ -497,7 +506,7 @@ local function verify(c, s)
       return ("cell %d: %s"):format(i, vim.inspect({ screen = screen[i], disk = disk[i] }))
     end
   end
-  return same_picture(c)
+  return not LAZY and same_picture(c) or nil -- language servers have their say at any moment
 end
 
 local function run(c, s, steps)
