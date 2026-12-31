@@ -1,0 +1,285 @@
+*uraynus.txt*   Jupyter notebooks in LazyVim                          *uraynus*
+
+  1. Start ............................ |uraynus-start|
+  2. Keys ............................. |uraynus-keys|
+  3. Commands ......................... |:Uraynus|
+  4. The buffer ....................... |uraynus-buffer|
+  5. Diagnostics, completion, format .. |uraynus-lsp|
+  6. Kernels .......................... |uraynus-kernels|
+  7. Variables and tables ............. |uraynus-variables|
+  8. Options .......................... |uraynus-options|
+  9. Lua .............................. |uraynus-lua|
+ 10. When something is wrong .......... |uraynus-problems|
+
+==============================================================================
+1. START                                                       *uraynus-start*
+
+With lazy.nvim, in `~/.config/nvim/lua/plugins/uraynus.lua`: >lua
+
+    return {
+      { "sebmey10/lazy-uraynus" },
+    }
+<
+Open any `.ipynb` file. Press <S-CR> to run the cell under the cursor and go to
+the next one. |:w| writes the notebook with its outputs.
+
+Needs Neovim 0.11.2, and uv or Python 3 for Python notebooks.
+
+==============================================================================
+2. KEYS                                                         *uraynus-keys*
+
+In notebooks. `<leader>j` is the `prefix` option.
+
+  <S-CR>            run the cell, go to the next (makes one at the end)
+  <C-CR>            run the cell
+  <CR>              on a cell's top edge: run the cell
+  ]j  [j            next / previous cell
+  ]J  [J            next / previous cell that failed
+  ij  aj            text object: a cell's code / the whole cell
+  K                 type, shape and value of a variable, and its documentation
+
+  <leader>jr        run                      <leader>jn    run, go to next
+  <leader>jR        run all                  <leader>ju    run all above
+  <leader>je        run this and all below   <leader>jl    run this line only
+  <leader>ji        interrupt                <leader>j0    restart the kernel
+  <leader>jX        restart, run all         <leader>jU    restart, run to here
+  <leader>jk        choose a kernel          <leader>jh    ask the kernel
+
+  <leader>ja        new cell above           <leader>jb    new cell below
+  <leader>jB        new text cell below      <leader>jd    delete (cut) the cell
+  <leader>jp        paste a cell below       <leader>jP    paste a cell above
+  <leader>jD        duplicate the cell       <leader>js    split at the cursor
+  <leader>jy        make it code             <leader>jm    make it text
+  <leader>jt        switch code / text       <leader>jM    merge with the next
+  <leader>jK        move up                  <leader>jJ    move down
+
+  <leader>jo        full output: text, pictures, charts and tables
+  <leader>jv        variables                <leader>jT    variable as a table
+  <leader>jY        copy the output          <leader>jI    copy its picture
+  <leader>jz        fold the output
+  <leader>jc        clear the output         <leader>jC    clear all outputs
+  <leader>jg        go to the running cell   <leader>jO    outline
+  <leader>jE        export as a script       <leader>jN    new notebook
+
+Several cells ~
+    In visual mode, run (`r`), `d`, `D`, `y`, `m`, `t`, `M`, `K` and `J` are about all
+    cells the selection touches. In normal mode they take a count: the number of
+    cells, or for `K` and `J` how far. |.| repeats a change, |u| takes it back in one
+    step. `12<leader>jg` goes to the cell with number 12.
+
+A line or a selection ~                                    *uraynus-selection*
+    `<leader>jl` runs the statement under the cursor, or in visual mode the
+    selected text (as do <S-CR>, <C-CR> and `<leader>jr` inside one cell). The
+    result is shown in a small window that goes away when the cursor moves;
+    `<leader>jo` opens it. The cell keeps its output and number.
+
+Folds ~                                                       *uraynus-folds*
+    A heading folds everything down to the next one of its level, a cell folds,
+    and so do functions in it: |zc|, |zo|, |za|, |zM|, |zR|. To |dd|, `<leader>jr` and
+    the other keys a closed section is one thing. What was collapsed in Jupyter is
+    closed when the notebook opens; the file is not changed by folding.
+
+The output window ~                                          *uraynus-output*
+    <CR>, gf    go to the code this line of a traceback is about, or open the
+                picture on this line
+    gx          open the picture or the web page
+    q, <Esc>    close
+
+<S-CR> and <C-CR> need a terminal that can tell them from <CR>: kitty,
+Ghostty, WezTerm and foot can.
+
+With the mouse: the left column of a cell runs it, the arrow next to an output
+folds it, and the bar at the top has Run all, + Code, + Text, Outline and the
+kernel's menu.
+
+==============================================================================
+3. COMMANDS                                                         *:Uraynus*
+
+:Uraynus new [path]          make a notebook and open it; a folder is fine too
+:Uraynus run                 run the cell, or the selected ones
+:Uraynus run-line            run the line, or the selection
+:Uraynus run-all
+:Uraynus run-above
+:Uraynus run-below
+:Uraynus interrupt
+:Uraynus restart
+:Uraynus restart-run-all
+:Uraynus restart-run-here    restart and run down to this cell
+:Uraynus kernel              choose a kernel
+:Uraynus connect [address]   use a kernel on a Jupyter server
+:Uraynus disconnect          leave it running and go back to a local kernel
+:Uraynus goto [number]       to the running cell, or to the one with this number
+:Uraynus output              full output of the cell
+:Uraynus yank-output         copy it
+:Uraynus copy-image [path]   copy the picture in it, or save it as a file
+:Uraynus fold-output
+:Uraynus clear               clear all outputs
+:Uraynus outline
+:Uraynus variables           the variables panel, see |uraynus-variables|
+:Uraynus table [expression]  a table, by default the variable at the cursor
+:Uraynus inspect             kernel's documentation for the word at the cursor
+:Uraynus export [path]       write the notebook as a script
+:Uraynus build               download or build the engine
+:Uraynus install-kernel      install ipykernel into the project's environment
+:Uraynus health              |:checkhealth| for this plugin
+
+==============================================================================
+4. THE BUFFER                                                 *uraynus-buffer*
+
+A notebook is shown as source code in the "percent" format: >
+
+    # %% [markdown]
+    # # A heading
+
+    # %%
+    print("hello")
+<
+Type a line `# %%` to start a code cell, `# %% [markdown]` for a text cell.
+Boxes, buttons and outputs are drawn around the text, never part of it.
+
+==============================================================================
+5. DIAGNOSTICS, COMPLETION, FORMATTING                           *uraynus-lsp*
+
+Python language servers get the notebook with everything replaced that is not
+Python: `%magic`, `!shell`, `name?`, whole cells such as `%%bash`. Rows and
+columns stay the same, and edits that come back never touch those lines.
+Diagnostics that are only true for scripts (E402, I001, F404, an unused value
+at the end of a cell, `await` outside a function) are dropped. This is done
+for pyright, basedpyright, ruff, ty, pyrefly, pylsp, jedi_language_server,
+zuban and pylyzer.
+
+A server named `uraynus`, inside Neovim, answers completion and hover from the
+running kernel: DataFrame columns, dictionary keys, attributes set at run time,
+magics, files in a string. It does not repeat what the Python server lists.
+While a cell runs, or without a kernel, it answers nothing.
+
+Formatting goes cell by cell through conform.nvim, or the language server if
+conform has no formatter for Python. It leaves alone: text cells, cells in
+another language, magics, a `;` at the end of a cell, and cells with a syntax
+error (that needs the Treesitter parser for Python). `<leader>cf`, |gq| and
+|vim.lsp.buf.format()| all do this. In text cells |gq| wraps lines as usual.
+
+==============================================================================
+6. KERNELS                                                   *uraynus-kernels*
+
+For a Python notebook the first run takes, in this order:
+
+  1. $VIRTUAL_ENV, or a `.venv` or `venv` next to the notebook or above it, or
+     the active conda environment. A venv without ipykernel gets it installed.
+  2. A project with `uv.lock` but no venv: `uv sync` creates it.
+  3. Any Jupyter kernel for Python on the machine.
+  4. The plugin's own environment, with numpy, pandas and matplotlib.
+
+`auto_kernel = false` turns off everything that installs something.
+
+The number of a cell is dimmed when the kernel that made its output is gone.
+
+A question from input() waits until you are in the notebook and not typing.
+<Esc> stops the cell.
+
+Another machine ~                                            *uraynus-remote*
+    `:Uraynus connect` asks for the address of a Jupyter server as its log or the
+    browser shows it (http://host:8888/?token=…); without a token in it you are
+    asked for that. Then choose a kernel that runs, or a new one. The toolbar says
+    where the kernel is. Closing the notebook or Neovim leaves it running, and
+    connecting again finds it. The token is kept in memory only.
+
+==============================================================================
+7. VARIABLES AND TABLES                                    *uraynus-variables*
+
+`<leader>jv` goes to a panel with the variables of the notebook in focus, and
+opens it if need be. It is read again after every cell. In it:
+
+  <CR>   open: tables and arrays as a table, the rest as text
+  K      everything about it
+  d      delete it from the kernel, after a question
+  s      newest first, or by name
+  R      look again
+  q      close
+
+`<leader>jT`, `:Uraynus table df` or `<leader>jo` on an output show a pandas or
+polars DataFrame or Series, a NumPy array or a torch tensor as a table. Moving
+and scrolling work as everywhere; only the rows around are loaded. In it:
+
+  h l 0 $        previous, next, first, last column
+  gg G 42G       first, last, 42nd row
+  s              sort by this column: up, down, as it was
+  f              filter: `paris` (this column contains it), `> 5` (this column),
+                 `age > 30 and ok` (a pandas query; SQL for polars; `value > 5`
+                 for arrays). Nothing shows all rows again
+  [ ] i          previous, next slice of a tensor; choose one, as `0, :, 3, :`
+  <CR> y Y       show the cell, copy it, copy the row
+  R q g?         look again, close, all keys
+
+None of this changes your data or shows up in `In` and `Out`. While a cell runs
+the panel waits. Python kernels only.
+
+==============================================================================
+8. OPTIONS                                                   *uraynus-options*
+
+The defaults: >lua
+
+    require("uraynus").setup({
+      keys = true,
+      prefix = "<leader>j",
+      max_output_lines = 40,    -- 0: never cut
+      wrap_output = true,
+      images = true,            -- real pictures where the terminal can;
+                                -- "sixel", "blocks", false
+      image_blocks = true,      -- coloured blocks where it can't
+      image_dots = nil,         -- how fine: "quadrant", "sextant", "octant"
+      image_max_height = 24,    -- lines
+      image_max_width = 100,    -- columns
+      recolor_plots = true,     -- white plots in the colours of the theme
+      remote_images = true,     -- pictures of text cells from the web
+      border = "auto",          -- thick when selected; "heavy", "rounded"
+      insert_buttons = true,    -- "+ Code  + Text" on the bottom edge
+      cell_actions = true,      -- Run above, Run below, Delete
+      toolbar = true,
+      statusline = true,        -- kernel in lualine when there is no toolbar
+      mouse = true,
+      conceal_markdown = true,  -- hide the "# " in front of text
+      wrap = true,              -- wrap at a word; false: as 'wrap' is set
+      format_on_save = nil,     -- nil: like LazyVim; true; false
+      folds = true,             -- fold sections and cells; false: as set
+      notify_after = 10,        -- seconds; false: never
+      auto_install = true,      -- get the engine when it is missing
+      auto_kernel = true,       -- set up a Python kernel when there is none
+      shutdown_on_close = true, -- stop the kernel with the buffer
+      binary = nil,             -- path of your own engine
+    })
+<
+With lazy.nvim, put the ones you change in `opts`; setup() is called for you.
+
+==============================================================================
+9. LUA                                                           *uraynus-lua*
+
+require("uraynus").status()            the kernel, for a statusline
+require("uraynus").is_notebook(buf)    is this buffer a notebook?
+require("uraynus").new(path)           make a notebook and open it
+require("uraynus.lsp").format(buf)     format the code cells
+
+==============================================================================
+10. WHEN SOMETHING IS WRONG                                 *uraynus-problems*
+
+Start with `:checkhealth uraynus`. It names each problem with its fix.
+
+The engine is missing ~
+    Run `:Uraynus build`. It downloads the engine for your version and machine,
+    or builds it if Rust is installed (https://rustup.rs). The log of a failed
+    build is `uraynus-build.log` in `stdpath("log")`.
+
+The wrong Python, or a package is missing ~
+    The kernel's name is at the top right. Create an environment next to the
+    notebook (`uv venv`), then restart with `<leader>j0`; or choose one with
+    `<leader>jk`.
+
+No columns in the completion menu ~
+    They come from the running kernel: run the cell that makes the DataFrame.
+
+Plots are blocky ~
+    Real pictures need kitty, Ghostty or foot (`:checkhealth uraynus` says what
+    was found). WezTerm and Windows Terminal 1.22+: try `images = "sixel"`.
+    `<leader>jo` opens the real picture anywhere.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

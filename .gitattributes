@@ -1,0 +1,2 @@
+# The same bytes everywhere: Windows would check out shell scripts that no shell can run.
+* text=auto eol=lf

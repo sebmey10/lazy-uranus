@@ -3,8 +3,8 @@
 -- rendered markdown cells, the toolbar and the IPython diagnostics filter.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
-vim.cmd("runtime plugin/uranus.lua")
-require("uranus").setup({})
+vim.cmd("runtime plugin/uraynus.lua")
+require("uraynus").setup({})
 vim.o.termguicolors = true
 vim.o.columns = 120
 
@@ -17,11 +17,14 @@ local function check(cond, msg)
 end
 
 local api = vim.api
-local nb = require("uranus.notebook")
+local nb = require("uraynus.notebook")
+local actions = require("uraynus.actions")
+local view = require("uraynus.view")
 local path = vim.fn.tempname() .. ".ipynb"
 vim.cmd.edit(path)
 local buf = api.nvim_get_current_buf()
-local has_mpl = vim.fn.system({ "python3", "-c", "import matplotlib" }) == "" and vim.v.shell_error == 0
+vim.fn.system({ "python3", "-c", "import matplotlib" })
+local has_mpl = vim.v.shell_error == 0
 api.nvim_buf_set_lines(buf, 0, -1, false, {
   "# %% [markdown]",
   "# # Title",
@@ -37,7 +40,7 @@ api.nvim_buf_set_lines(buf, 0, -1, false, {
 })
 
 -- the last cell's output must show even when execute_reply beats iopub
-nb.run("all")
+actions.run("all")
 local st = nb.bufs[buf]
 local function done_count()
   local n = 0
@@ -69,96 +72,136 @@ check(text_of(last_cell):find("last", 1, true) ~= nil, "last cell output is show
 if has_mpl then
   local px
   for _, l in ipairs(plot_cell.rendered.lines) do
-    if l[1] and type(l[1][2]) == "string" and l[1][2]:find("^UranusPx_") then
-      px = l[1][2]
-      break
+    if l[1] and type(l[1][2]) == "string" and l[1][2]:find("^UraynusPx_") then
+      for _, ch in ipairs(l) do
+        px = (not px or px:find("none")) and ch[2] or px
+      end
     end
   end
   check(px ~= nil, "plot is drawn with colored blocks when the terminal has no image support")
   if px then
-    nb.render(buf)
-    local hl = api.nvim_get_hl(0, { name = px })
-    check(hl.fg ~= nil and hl.bg ~= nil, "block highlight has fg and bg (" .. px .. ")")
+    view.sync(buf)
+    local fg, bg = unpack(require("uraynus.ui").resolve_hl(px))
+    local colour = api.nvim_get_hl(0, { name = fg }).fg or api.nvim_get_hl(0, { name = bg }).bg
+    check(colour ~= nil, "block highlight has a colour (" .. px .. ")")
   end
 else
   print("skip plot checks (matplotlib not installed)")
 end
 
--- markdown cell is decorated
-nb.render(buf)
-local marks = api.nvim_buf_get_extmarks(buf, -1, { 1, 0 }, { 4, -1 }, { details = true })
-local groups, concealed = {}, 0
-for _, m in ipairs(marks) do
-  local d = m[4]
-  if d.hl_group then
-    groups[d.hl_group] = true
-  end
-  if d.conceal then
-    concealed = concealed + 1
-  end
-end
-check(groups.UranusMdH1, "heading highlighted")
-check(groups.UranusMdBold and groups.UranusMdItalic, "bold and italic spans")
-check(groups.UranusMdCode, "inline code span")
-check(groups.UranusMdLink, "link label")
-check(groups.UranusMdQuote, "block quote")
-check(groups.UranusMdBullet, "list bullet")
-check(concealed >= 8, "markdown markers concealed (" .. concealed .. ")")
-
--- Colab-style boxes: code rows carry the cell panel, the cursor's cell is brighter
-vim.api.nvim_win_set_cursor(0, { 11, 0 }) -- inside the last code cell
-nb.render(buf)
-if vim.fn.has("nvim-0.10") == 1 then
-  -- outlined boxes: ╭───┬ top on the prompt row, │ ▶ │ button column on code rows
-  local strip, top = {}, {}
-  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
-    local d = m[4]
-    if d.virt_text_pos == "inline" and d.virt_text and d.virt_text[1][1] == "│" then
-      strip[m[2]] = (strip[m[2]] or "") .. d.virt_text[2][1]
-      strip.hl = strip.hl or {}
-      strip.hl[m[2]] = d.virt_text[1][2]
-    elseif d.virt_text_pos == "overlay" and d.virt_text and d.virt_text[1][1]:find("╭", 1, true) then
-      top[m[2]] = true
+-- text cells: what each line gets
+do
+  local groups, hidden = {}, 0
+  view.sync(buf)
+  for _, line in ipairs(nb.layout(buf)[1].markdown) do
+    for _, m in ipairs(line.marks) do
+      local hl = m[2].hl_group or {}
+      for _, group in ipairs(type(hl) == "table" and hl or { hl }) do
+        groups[group] = true
+      end
+      hidden = hidden + (m[2].conceal and 1 or 0)
     end
   end
-  check(top[6] and top[9], "code cells are outlined boxes")
-  check(strip[7] and strip[10] and strip[10]:find("▶", 1, true), "left button column with ▶")
-  check(strip.hl and strip.hl[10] == "UranusCellBorderActive" and strip.hl[7] == "UranusCellBorder", "selected cell box is highlighted")
-  check(strip[1] == nil and strip[2] == nil, "markdown cells have no box")
-else
-  local panel = {}
-  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
-    if m[4].line_hl_group then
-      panel[m[2]] = m[4].line_hl_group
-    end
-  end
-  check(panel[6] == "UranusCell" and panel[7] == "UranusCell", "code cell rows sit in a shaded box")
-  check(panel[9] == "UranusCellActive" and panel[10] == "UranusCellActive", "selected cell box is highlighted")
-  check(panel[1] == nil, "markdown cells have no box")
+  check(groups.UraynusMdH1, "heading highlighted")
+  check(groups.UraynusMdBold and groups.UraynusMdItalic, "bold and italic spans")
+  check(groups.UraynusMdCode, "inline code span")
+  check(groups.UraynusMdLink, "link label")
+  check(groups.UraynusMdQuote, "block quote")
+  check(groups.UraynusMdBullet, "list bullet")
+  check(hidden >= 8, "markdown signs hidden (" .. hidden .. ")")
 end
 
--- VS Code-style "+ Code / + Markdown" bar under the selected cell
-local bar = nb.bufs[buf].bar
-check(bar and #bar.buttons == 2 and bar.buttons[1].kind == "code" and bar.buttons[2].kind == "markdown",
-  "insert bar with + Code and + Markdown under the selected cell")
-local n_before = #nb.layout(buf)
-nb.insert_cell("below", "markdown")
-local cur = api.nvim_get_current_line()
-check(#nb.layout(buf) == n_before + 1 and cur == "# ", "+ Markdown adds a cell ready for markdown text")
-vim.cmd("undo")
+-- new cells
+do
+  local n = #nb.layout(buf)
+  actions.insert("below", "markdown")
+  check(#nb.layout(buf) == n + 1 and api.nvim_get_current_line() == "# ", "a new text cell is ready for text")
+  actions.delete()
+  api.nvim_win_set_cursor(0, { 8, 0 })
+  actions.insert("below")
+  local row = api.nvim_win_get_cursor(0)[1] - 1
+  local c = nb.cell_at(buf, row)
+  check(c.kind == "code" and c.anchor == row and c.row == row - 1, "a new code cell has a line to type on")
+  actions.delete()
+  check(#nb.layout(buf) == n, "and is gone after deleting it")
+end
 
 -- toolbar
-local tb = require("uranus.toolbar")
+local tb = require("uraynus.toolbar")
 local bar = tb.render()
-check(bar:find("UranusClick", 1, true) and bar:find("Run", 1, true), "toolbar has clickable Run buttons")
-check(vim.wo.winbar:find("uranus", 1, true) ~= nil, "toolbar attached to the window")
+check(bar:find("UraynusClick", 1, true) and bar:find("Run", 1, true), "toolbar has clickable Run buttons")
+check(vim.wo.winbar:find("uraynus", 1, true) ~= nil, "toolbar attached to the window")
 vim.cmd("vsplit")
 vim.cmd("vertical resize 40")
 check(not tb.render():find("Run all", 1, true), "narrow window: icons only")
 vim.cmd("only")
 
+-- edited since run, folded outputs, error on its line, outline
+vim.cmd("only")
+api.nvim_buf_set_lines(buf, 0, -1, false, {
+  "# %% [markdown]",
+  "# # One **bold**",
+  "# ```",
+  "# # not a heading",
+  "# ```",
+  "# ## Two",
+  "",
+  "# %%",
+  "x = 'out'",
+  "print(x)",
+  "",
+  "# %%",
+  "y = 1",
+  "{}['west']",
+})
+actions.run("all")
+do
+  local function cells()
+    local l = nb.layout(buf)
+    return l[2], st.cells[l[2].id] or {}, l[3], st.cells[l[3].id] or {}
+  end
+  check(vim.wait(20000, function()
+    local _, a, _, b = cells()
+    return a.state == "done" and b.state == "error"
+  end, 50), "cells ran (one fails on purpose)")
+  local function screen()
+    vim.o.lines = 60
+    view.sync(buf)
+    vim.cmd("redraw")
+    local rows = {}
+    for r = 1, vim.o.lines do
+      local t = {}
+      for k = 1, vim.o.columns do
+        t[k] = vim.fn.screenstring(r, k)
+      end
+      rows[r] = table.concat(t)
+    end
+    return table.concat(rows, "\n")
+  end
+  local out = screen()
+  check(out:find("{}['west']   ←", 1, true), "an arrow at the line that failed")
+  check(out:find("line 2  {}['west']", 1, true) and not out:find("Traceback (most", 1, true), "short traceback")
+  check(not out:find("edited since run", 1, true), "fresh outputs aren't marked")
+  local c, cs = cells()
+  api.nvim_buf_set_lines(buf, c.first, c.first + 1, false, { "x = 'new'" })
+  check(screen():find("edited since run", 1, true), "edited cell is marked")
+  api.nvim_buf_set_lines(buf, c.first, c.first + 1, false, { "x = 'out'" })
+  check(not screen():find("edited since run", 1, true), "undoing the edit clears the mark")
+  actions.toggle_output(c)
+  view.sync(buf)
+  check(cs.folded and screen():find("▸   1 line hidden", 1, true) ~= nil, "folded output is one line")
+  actions.toggle_output(c)
+  view.sync(buf)
+  check(screen():find("▾   out", 1, true) ~= nil, "unfolded output is back")
+  local heads = {}
+  for _, h in ipairs(require("uraynus.sections").headings(buf)) do
+    heads[#heads + 1] = h.level .. h.text .. "@" .. h.row
+  end
+  check(table.concat(heads, ",") == "1One bold@1,2Two@5", "outline skips code fences (" .. table.concat(heads, ",") .. ")")
+end
+
 -- diagnostics filter: IPython syntax is not an error, real errors stay
-local lsp = require("uranus.lsp")
+local lsp = require("uraynus.lsp")
 api.nvim_buf_set_lines(buf, 0, -1, false, {
   "# %%",
   "%matplotlib inline",

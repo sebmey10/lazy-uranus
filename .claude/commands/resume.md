@@ -1,5 +1,5 @@
 ---
-description: Pick up work on lazy-uranus where the last session stopped
+description: Pick up work on lazy-uraynus where the last session stopped
 ---
 Resume work on this repository.
 

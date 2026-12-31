@@ -1,57 +1,54 @@
 # Roadmap
 
-Tick items as they land (`[x]`), add new ones where they belong. Keep it honest:
-an item is done when it is tested.
+What is planned, and what is there. An item is ticked when it is tested.
 
-## Core
-- [x] Open / create / save `.ipynb` losslessly (Jupyter-style JSON)
-- [x] Kernel discovery: kernelspecs, project `.venv`/`venv`, `$VIRTUAL_ENV`, conda
-- [x] Zero setup: ipykernel installed into the project venv, `uv sync` for uv projects, own env as last resort
-- [x] GPU detection (NVIDIA, Apple silicon) in the status line; frameworks grow GPU memory as needed
-- [x] Kill the kernel's whole process group on close / restart (no leftover workers)
-- [ ] Poetry / pixi projects (find their env without a `.venv` in the project)
-- [ ] AMD GPUs (rocm-smi) in the GPU label
-- [x] Run cell / run all / above / below / run and advance, queueing
-- [x] Interrupt, restart, restart & run all, change kernel
-- [x] `input()` prompts (stdin channel), password prompts
-- [x] Inspect (`K`-style) and completion from the kernel
-- [x] Export to percent script
-- [x] No orphan kernels on quit or crash
-- [x] Reload when the file changes on disk (unmodified buffer), warn otherwise
+## Open
+- [ ] First tagged release `v0.2.0` (the maintainer pushes the tag). Until then the engine is
+      built from source on every machine. With it: the licences of the bundled crates
+      (`cargo about`) next to the binaries
+- [ ] Try on Windows and macOS with a real kernel: CI runs the suites, nobody has looked at it
+- [ ] Try zero setup and the GPU label with a real GPU (NVIDIA, AMD, Apple)
+- [ ] Export to HTML / PDF through nbconvert
+- [ ] Widgets one can use (sliders, buttons): they are shown as text
+- [ ] HTML tables in text cells (`<table>`): shown as text
+- [ ] Sixel in WezTerm and Windows Terminal: turn it on. It works in a WezTerm of December 2026
+      (scrolling, menus, splits); its 2024 release and Windows Terminal haven't been tried
 
-## Display
-- [x] Text, ANSI colors, `\r` progress bars, tracebacks
-- [x] Long output truncated (head + tail), full output in a float (`<leader>jo`)
-- [x] Output wraps to the window, re-wraps on resize
-- [x] Images inline with snacks.nvim (kitty / ghostty / wezterm)
-- [x] Images as colored half-blocks on other truecolor terminals
-- [x] SVG / HTML / plotly / vega(-lite) → opened in the browser
-- [x] `text/markdown` outputs styled
-- [x] Markdown cells rendered: headings, bold, italic, code, links, lists, tasks, quotes, rules, fences, math
-- [ ] Markdown cell images and `attachment:` images drawn inline (now: label only)
-- [ ] ipywidgets (would need a comm implementation; show a notice for now)
+## Files
+- [x] Open, create and save `.ipynb` without changing what wasn't edited; nbformat 2 and 3
+- [x] Reload when the file changes on disk, warn when there are unsaved changes
+- [x] Recovery copies with outputs after a crash; a second Neovim is noticed
+- [x] Sessions, `:saveas`, `:file`, moved files
+- [x] Export as a script
 
-- [x] Google Colab look: boxed code cells, highlighted selected cell, output under the box
-- [x] Outlined rounded boxes with a narrow left column that is the run button (sketch)
-- [ ] Colab-style collapsible outputs / per-cell "hide code" (form view)
+## Kernels
+- [x] Discovery: kernelspecs, venvs, conda, Poetry, Pipenv, pixi, pyenv
+- [x] Zero setup: ipykernel into the project's venv, `uv sync` for uv projects, an environment
+      of our own as the last resort
+- [x] NVIDIA, AMD and Apple GPUs in the kernel's name; frameworks take GPU memory as they need it
+- [x] Run cells, sections, a line, a selection; all, above, below; queue, interrupt, restart
+- [x] `input()` and password prompts
+- [x] No processes left behind on quit, restart or crash
+- [x] Kernels on a Jupyter server (`:Uraynus connect`)
+- [x] A message when a long run ends out of sight
 
-## Controls
-- [x] Winbar toolbar: ▶ Run, ⏭ Run all, ■ Stop, ↻ Restart, ⟲ Restart & run all, + Cell, ⌫ Clear, kernel picker
-- [x] ▶ / ■ button on every cell, mouse click and `<CR>` on the prompt line
-- [x] Toolbar shrinks to icons on narrow windows
-- [x] VS Code-style `+ Code  + Markdown` bar under the selected cell (click, then type)
-- [x] Kernel status in lualine
-- [x] which-key group, `j` cell textobject (mini.ai)
+## Output
+- [x] Text with colours, progress bars, warnings, short tracebacks, long output cut in the middle
+- [x] DataFrames and HTML as tables, Markdown, maths, JSON, widgets as text
+- [x] Pictures: kitty protocol (kitty, Ghostty, tmux), sixel (foot), block characters elsewhere;
+      charts on white paper in the colours of the theme
+- [x] plotly, altair and other JavaScript in the browser
+- [x] Window with all of the output, which follows and jumps from a traceback
+- [x] "edited since run", folded output, copy the output or its picture
 
-## LazyVim
-- [x] LSP (basedpyright/pyright, ruff) attaches; IPython-syntax false positives filtered
-- [x] Autoformat on save follows LazyVim (`vim.g.autoformat`, `<leader>uf`)
-- [x] Errors from other plugins' autocmds don't break opening a notebook
-- [x] persistence.nvim / `:mksession` restore reopens notebooks attached
-- [ ] Verify treesitter highlighting with the Python parser installed (buffer filetype is `python`, which LazyVim's treesitter hook keys on; the test environment had no parser)
-- [ ] Verify snacks bigfile behaviour on very large notebooks
+## Cells
+- [x] Boxes with a run column, buttons, toolbar, mouse
+- [x] Insert, delete, paste, move, split, merge, convert; counts, selections, `.`
+- [x] Text cells: headings, lists, tables, code, maths, pictures, HTML tags
+- [x] Sections as folds, outline
 
-## Release
-- [x] CI: fmt, clippy, unit tests, headless Lua suites on stable + nightly (plus `auto_env` with uv)
-- [x] Release workflow: prebuilt binaries for Linux/macOS/Windows
-- [ ] First tagged release `v0.1.0` (needs the maintainer to push the tag)
+## Around it
+- [x] Language servers and formatters see Python; completion and hover from the kernel
+- [x] Variables panel; table viewer for DataFrames, arrays and tensors
+- [x] LazyVim: autoformat, which-key, mini.ai, lualine, sessions, Treesitter colours, big files
+- [x] CI on Linux, macOS and Windows; release workflow with checksums
