@@ -88,6 +88,118 @@ end
 ---@field foreign table<integer, boolean> cells (by index) in another language, like `%%bash`
 ---@field originals {text: string, verbatim?: boolean}[] what `# uraynus:<n>` stands for
 
+---@class uraynus.MaskedCell one cell's part of that. Rows count from the first of the cell
+---@field hidden {row: integer, stand_in: string, text: string, verbatim?: boolean}[] replaced lines
+---@field words string[] identifiers in those
+---@field shown? integer
+---@field semicolon? boolean
+---@field foreign? boolean
+---@field seen_code boolean there is code in it or before it
+
+--- Find the lines of a cell that aren't Python.
+---@param lines string[] the whole buffer
+---@param c uraynus.Cell
+---@param seen_code boolean there is code in front of it
+---@param formatter? boolean
+---@return uraynus.MaskedCell
+local function mask_cell(lines, c, seen_code, formatter)
+  local out = { hidden = {}, words = {} }
+
+  local function hide(row, stand_in, verbatim)
+    local line = lines[row + 1]
+    local text = verbatim and line or vim.trim(line)
+    table.insert(out.hidden, { row = row - c.start, stand_in = stand_in, text = text, verbatim = verbatim })
+    for word in line:gmatch("%f[%w_][%a_][%w_]*") do
+      if not keywords[word] then
+        table.insert(out.words, word)
+      end
+    end
+  end
+
+  -- A statement between cells keeps import sorting inside each cell. Not before the
+  -- first code: `from __future__` has to be the first statement of the file.
+  if c.row and seen_code then
+    hide(c.row, "None  ")
+  end
+  if c.kind == "code" then
+    local open = { depth = 0 }
+    local foreign, in_magic, at_top = false, false, true
+    local statement -- row where the last unindented statement starts
+    for row = c.first, c.last do
+      local line = lines[row + 1]
+      local code = vim.trim(line)
+      local indent = line:match("^%s*")
+      local cell_magic, args = code:match("^%%%%([%w_]+)%s*(.*)$")
+      if code == "" then
+        open.backslash = false
+      elseif foreign or in_magic then
+        hide(row, "", true)
+        in_magic = in_magic and code:sub(-1) == "\\"
+      elseif at_top and cell_magic then
+        foreign = not python_body[cell_magic]
+        out.foreign = foreign
+        local captured = cell_magic == "capture" and args:match("^[%a_][%w_]*")
+        hide(row, captured and captured .. " = get_ipython()  " or "None  ")
+        seen_code = true
+      elseif is_open(open) then
+        scan(line, open)
+        at_top = false
+      else
+        at_top = false
+        -- `files = !ls`, also `d["files"] = !ls`
+        local plain = line:gsub("%b[]", function(index)
+          return ("i"):rep(#index)
+        end)
+        local target = plain:match("^%s*[%a_][%w_%s,.]*=%s*%f[!%%]")
+        local timed = code:match("^%%time%s+(%S+)")
+        if timed and not compound[timed] and not formatter then
+          hide(row, indent .. "if 1: " .. code:sub(7) .. "  ") -- same width as "%time "
+        elseif code:match("^[%%!?,;/]") then
+          -- IPython takes the indentation off a cell that starts with it
+          hide(row, (statement and indent or "") .. "None  ", not statement)
+          in_magic = code:sub(-1) == "\\"
+        elseif target then
+          hide(row, line:sub(1, #target) .. "get_ipython()  ")
+          in_magic = code:sub(-1) == "\\"
+        else
+          local code_end = scan(line, open)
+          if code_end > 0 and line:sub(code_end, code_end) == "?" then
+            hide(row, indent .. "None  ")
+            open = { depth = 0 }
+          elseif code_end > 0 then
+            out.semicolon = line:sub(code_end, code_end) == ";"
+          end
+        end
+        if code:sub(1, 1) ~= "#" then
+          seen_code = true
+          statement = indent == "" and row or statement
+        end
+      end
+    end
+    out.shown = statement and statement - c.start
+  end
+  out.seen_code = seen_code
+  return out
+end
+
+--- The same, remembered for as long as the cell doesn't change: all of the buffer is masked
+--- for every letter that is typed.
+local function masked_cell(lines, c, seen_code, formatter)
+  local marker, memo = c.row and lines[c.row + 1], c.masked
+  if
+    not memo
+    or memo.text ~= c.text
+    or memo.marker ~= marker
+    or memo.after_code ~= seen_code
+    or memo.formatter ~= formatter
+  then
+    memo = { text = c.text, marker = marker, after_code = seen_code, formatter = formatter }
+    memo.part = mask_cell(lines, c, seen_code, formatter)
+    c.masked = memo
+  end
+  return memo.part
+end
+
 --- Replace everything that isn't Python.
 ---@param lines string[] the whole buffer
 ---@param cells uraynus.Cell[]
@@ -97,91 +209,28 @@ function M.mask(lines, cells, formatter)
   local out = { lines = vim.list_slice(lines), hidden = {}, shown = {}, semicolon = {}, foreign = {}, originals = {} }
   local names = {} -- identifiers in hidden lines, so an import used only there counts as used
   local seen_code = false
-
-  local function hide(row, stand_in, verbatim)
-    local line = lines[row + 1]
-    table.insert(out.originals, { text = verbatim and line or vim.trim(line), verbatim = verbatim })
-    out.lines[row + 1] = ("%s%s%d"):format(stand_in, MARK, #out.originals)
-    out.hidden[row] = true
-    for word in line:gmatch("%f[%w_][%a_][%w_]*") do
-      if not keywords[word] then
-        names[word] = true
-      end
-    end
-  end
-
   for index, c in ipairs(cells) do
-    if c.row then
-      -- A statement between cells keeps import sorting inside each cell. Not before the
-      -- first code: `from __future__` has to be the first statement of the file.
-      if seen_code then
-        hide(c.row, "None  ")
-      end
-      out.hidden[c.row] = true
-    end
+    local part = masked_cell(lines, c, seen_code, formatter)
+    seen_code = part.seen_code
     if c.kind ~= "code" then
-      for row = c.first, c.last do
+      for row = c.start, c.last do
         out.hidden[row] = true
       end
-    else
-      local open = { depth = 0 }
-      local foreign, in_magic, at_top = false, false, true
-      local statement -- row where the last unindented statement starts
-      for row = c.first, c.last do
-        local line = lines[row + 1]
-        local code = vim.trim(line)
-        local indent = line:match("^%s*")
-        local cell_magic, args = code:match("^%%%%([%w_]+)%s*(.*)$")
-        if code == "" then
-          open.backslash = false
-        elseif foreign or in_magic then
-          hide(row, "", true)
-          in_magic = in_magic and code:sub(-1) == "\\"
-        elseif at_top and cell_magic then
-          foreign = not python_body[cell_magic]
-          out.foreign[index] = foreign
-          local captured = cell_magic == "capture" and args:match("^[%a_][%w_]*")
-          hide(row, captured and captured .. " = get_ipython()  " or "None  ")
-          seen_code = true
-        elseif is_open(open) then
-          scan(line, open)
-          at_top = false
-        else
-          at_top = false
-          -- `files = !ls`, also `d["files"] = !ls`
-          local plain = line:gsub("%b[]", function(index)
-            return ("i"):rep(#index)
-          end)
-          local target = plain:match("^%s*[%a_][%w_%s,.]*=%s*%f[!%%]")
-          local timed = code:match("^%%time%s+(%S+)")
-          if timed and not compound[timed] and not formatter then
-            hide(row, indent .. "if 1: " .. code:sub(7) .. "  ") -- same width as "%time "
-          elseif code:match("^[%%!?,;/]") then
-            -- IPython takes the indentation off a cell that starts with it
-            hide(row, (statement and indent or "") .. "None  ", not statement)
-            in_magic = code:sub(-1) == "\\"
-          elseif target then
-            hide(row, line:sub(1, #target) .. "get_ipython()  ")
-            in_magic = code:sub(-1) == "\\"
-          else
-            local code_end = scan(line, open)
-            if code_end > 0 and line:sub(code_end, code_end) == "?" then
-              hide(row, indent .. "None  ")
-              open = { depth = 0 }
-            elseif code_end > 0 then
-              out.semicolon[index] = line:sub(code_end, code_end) == ";"
-            end
-          end
-          if code:sub(1, 1) ~= "#" then
-            seen_code = true
-            statement = indent == "" and row or statement
-          end
-        end
-      end
-      if statement then
-        out.shown[statement] = true
-      end
+    elseif c.row then
+      out.hidden[c.row] = true
     end
+    for _, h in ipairs(part.hidden) do
+      out.originals[#out.originals + 1] = h
+      out.lines[c.start + h.row + 1] = h.stand_in .. MARK .. #out.originals
+      out.hidden[c.start + h.row] = true
+    end
+    for _, word in ipairs(part.words) do
+      names[word] = true
+    end
+    if part.shown then
+      out.shown[c.start + part.shown] = true
+    end
+    out.semicolon[index], out.foreign[index] = part.semicolon, part.foreign
   end
 
   names = vim.tbl_keys(names)

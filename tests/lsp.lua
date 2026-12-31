@@ -35,7 +35,7 @@ end
 
 -- ───────────── masking: one cell in, the lines a tool sees out ─────────────
 local function mask(lines, formatter)
-  local cell = { row = 0, first = 1, last = #lines, anchor = #lines, kind = "code" }
+  local cell = { row = 0, start = 0, first = 1, last = #lines, anchor = #lines, kind = "code", text = table.concat(lines, "\n") }
   local all = vim.list_extend({ "# %%" }, lines)
   local m = ipython.mask(all, { cell }, formatter)
   check(#m.lines == #all + 1, "rows stay where they are: " .. lines[1])

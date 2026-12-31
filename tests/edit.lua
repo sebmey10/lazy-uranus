@@ -241,4 +241,26 @@ do
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
+-- ───────────── folds after any edit are what a fresh look at every line gives ─────────────
+do
+  local c = child.new({ lines = 40 })
+  c.open({ { "# One", "markdown" }, { "a = 1\nb = 2" }, { "text\n\n## Sub\n\nmore", "markdown" }, { "c = 3" }, { "# Two", "markdown" }, { "d = 4" } })
+  math.randomseed(3)
+  local edits = { "dd", "2dd", "u", "<C-r>", "ox = 1<Esc>", "o# %%<Esc>", "o# %% [markdown]<CR># New<Esc>", "p", "P", "J", "ddp", "o# ## H<Esc>", "Vjjd", "x", " jd", " jK" }
+  local wrong = 0
+  for _ = 1, 80 do
+    c.keys(math.random(c.lua("return vim.fn.line('$')")) .. "G" .. edits[math.random(#edits)])
+    wrong = wrong + c.lua([[
+      local function levels()
+        return vim.tbl_map(vim.fn.foldlevel, vim.fn.range(1, vim.fn.line("$")))
+      end
+      local before = levels()
+      vim.cmd("setlocal foldmethod=expr")
+      return vim.deep_equal(before, levels()) and 0 or 1
+    ]])
+  end
+  check(wrong == 0, "folds are right after 80 random edits, wrong after " .. wrong)
+  c.stop()
+end
+
 finish()
