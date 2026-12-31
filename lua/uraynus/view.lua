@@ -11,8 +11,10 @@ local config = require("uraynus.config")
 local cells = require("uraynus.cells")
 local box = require("uraynus.box")
 local column = require("uraynus.column")
+local images = require("uraynus.images")
 local output = require("uraynus.output")
 local markdown = require("uraynus.markdown")
+local sixel = require("uraynus.sixel")
 
 local M = {}
 
@@ -36,6 +38,13 @@ local M = {}
 ---@field room table<uraynus.Cell, integer> virtual lines a running cell had before
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
 ---@field visual boolean text is being selected
+---@field pictures table<uraynus.Cell, table<any, uraynus.Picture>> the pictures in its virtual lines
+---@field below table<uraynus.Cell, integer> virtual lines of markdown under a text cell's last line
+---@field selected? integer[] first and last selected row
+---@field top? integer rows on screen
+---@field bottom_row? integer
+---@field lines_drawn integer in this redraw
+---@field drew_top? boolean the first line was among them
 local View = {}
 View.__index = View
 
@@ -76,10 +85,9 @@ function View:bottom(c)
 end
 
 --- How many virtual lines of its own a text cell has below its last line (a heading's rule,
---- a table's border).
+--- a picture): they come before those in `parts`.
 function View:rules_below(c)
-  local line = c.markdown and c.markdown[c.anchor - c.first + 1]
-  return line and line.below and 1 or 0
+  return self.below[c] or 0
 end
 
 -- ─────────────────────── drawn with the line ───────────────────────
@@ -189,14 +197,9 @@ function View:draw_markdown(c, row)
     end
     return self:draw_over(row, box.bare(self, box.actions(self, c)))
   end
-  local line = c.markdown and c.markdown[row - c.first + 1]
-  if line then
-    local show = row ~= self.row and "all" or self.inserting and "typing" or "source"
-    markdown.draw(self.buf, ns, row, line, show, self.wrap and self.width or nil)
-    if row == c.first and not c.text:find("%w") then
-      local hint = { { "Write text here", "UraynusPlaceholder" } }
-      put(self.buf, row, 0, { virt_text = hint, virt_text_pos = "eol", hl_mode = "combine" })
-    end
+  if row == c.first and not c.text:find("%w") then
+    local hint = { { "Write text here", "UraynusPlaceholder" } }
+    put(self.buf, row, 0, { virt_text = hint, virt_text_pos = "eol", hl_mode = "combine" })
   end
 end
 
@@ -238,6 +241,46 @@ function View:fold(c)
   end
 end
 
+--- A picture as virtual lines. While the terminal doesn't have a new picture yet, the one
+--- it takes the place of stays: an animated plot must not blink.
+---@param place any which of the cell's pictures it is
+---@param image {path: string, width: integer, height: integer}
+---@return table[] virtual lines
+function View:picture(c, place, image)
+  local picture = images.get(image, math.min(self.width - 1, config.image_max_width), self.picture_rows)
+  local old = self.old_pictures and self.old_pictures[place]
+  if old and old ~= picture and old.state == "there" and images.load(picture, function()
+    M.touch(self.buf, c)
+  end) then
+    picture = old
+  end
+  self.pictures[c] = self.pictures[c] or {}
+  self.pictures[c][place] = picture
+  return images.rows(picture)
+end
+
+--- The pictures of a line of text, below each other.
+---@param line uraynus.MarkdownLine
+---@param i integer number of the line
+---@return table[] virtual lines
+function View:text_pictures(c, line, i)
+  local out = {}
+  if config.images then
+    for k, wanted in ipairs(line.pictures) do
+      local found, note = images.find(self.buf, c, wanted)
+      if found and found.lines then
+        vim.list_extend(out, output.blocks(found.lines))
+      elseif found then
+        vim.list_extend(out, self:picture(c, i .. ":" .. k, found))
+      elseif note then
+        local name = vim.fs.basename(wanted.source):sub(1, 40)
+        out[#out + 1] = { { ("▣ %s: %s"):format(name, note), "UraynusFaint" } }
+      end
+    end
+  end
+  return out
+end
+
 --- The virtual lines after a cell, and what each of them is.
 function View:lines_after(c)
   local lines, parts = {}, {}
@@ -265,7 +308,10 @@ function View:lines_after(c)
   end
   local cs = self:state_of(c)
   if output.has(cs) then
-    for i, line in ipairs(output.lines(cs, self.width, self.pad)) do
+    local function picture(place, image)
+      return self:picture(c, place, image)
+    end
+    for i, line in ipairs(output.lines(cs, self.width, self.pad, picture)) do
       lines[#lines + 1], parts[#parts + 1] = line, i == 1 and "fold" or "output"
     end
   end
@@ -285,7 +331,7 @@ function View:clear(c)
   for _, id in ipairs(self.marks[c] or {}) do
     api.nvim_buf_del_extmark(self.buf, self.ns, id)
   end
-  self.marks[c], self.parts[c], self.drawn[c] = nil, nil, nil
+  self.marks[c], self.parts[c], self.drawn[c], self.pictures[c] = nil, nil, nil, nil
 end
 
 --- Rebuild the virtual lines of one cell.
@@ -295,22 +341,24 @@ function View:update(c)
   elseif not self.room[c] then
     self.room[c] = #(self.parts[c] or {})
   end
+  self.old_pictures = self.pictures[c]
   self:clear(c)
   local marks = {}
   local function mark(row, col, opts)
     opts.undo_restore = false
     marks[#marks + 1] = api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts)
   end
-  if c.kind == "code" then
-    require("uraynus.images").update(self.buf, self:state_of(c), M.narrowest(self.buf), function()
-      M.touch(self.buf, c)
-    end)
-  else
+  if c.kind ~= "code" then
     if c.markdown_text ~= c.text then
       c.markdown_text = c.text
-      c.markdown = markdown.parse(c.text, state(self.buf).comment, c.kind == "raw")
+      c.markdown = markdown.parse(c.text, state(self.buf).comment, c.kind == "raw", function()
+        c.markdown_text = nil
+        M.touch(self.buf, c)
+      end)
     end
-    markdown.place(c.markdown, c.first, self.row, self.wrap and self.width or nil, mark)
+    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, mark, function(line, i)
+      return self:text_pictures(c, line, i)
+    end)
   end
 
   local folded, last
@@ -347,7 +395,9 @@ end
 -- ───────────────────────────── keeping up ─────────────────────────────
 
 local function redraw(win, from, to)
-  api.nvim__redraw({ win = win, range = { from, to } })
+  -- Neovim draws when all changes are made; while a command is typed only when told to
+  local flush = api.nvim_get_mode().mode:find("^[cr]") ~= nil
+  api.nvim__redraw({ win = win, range = { from, to }, flush = flush })
 end
 
 function View:redraw_cell(c)
@@ -369,11 +419,20 @@ function View:measure()
   end
   local width = math.max(api.nvim_win_get_width(self.win) - self.textoff, 1)
   local pad = (" "):rep(self.textoff - column.WIDTH)
-  if width == self.width and pad == self.pad then
+  local picture_rows = math.max(math.min(config.image_max_height, api.nvim_win_get_height(self.win) - 2), 4)
+  if width == self.width and pad == self.pad and picture_rows == self.picture_rows then
     return false
   end
-  self.width, self.pad = width, pad
+  self.width, self.pad, self.picture_rows = width, pad, picture_rows
   return true
+end
+
+--- Rows that are selected, when this is the current window.
+local function selection(win)
+  if win == api.nvim_get_current_win() and vim.fn.mode():find("^[vV\22]") then
+    local a, b = vim.fn.line("v") - 1, vim.fn.line(".") - 1
+    return { math.min(a, b), math.max(a, b) }
+  end
 end
 
 --- Follow the cursor. Cells that look different now lose their `drawn`.
@@ -385,14 +444,30 @@ function View:follow()
   self.row, self.cell = row, c
   local open = c ~= nil and not self:separator(c)
   local changed = {}
+  local before, selected = self.selected, selection(self.win)
+  self.selected = selected
+  if (before or selected) and not vim.deep_equal(before, selected) then
+    -- replaced lines of text cells show it themselves
+    local from = math.min(before and before[1] or row, selected and selected[1] or row)
+    local to = math.max(before and before[2] or row, selected and selected[2] or row)
+    local layout = state(self.buf).layout
+    local _, i = cells.drawn_at(state(self.buf), from)
+    for k = math.max(i, 1), #layout do
+      if layout[k].start > to then
+        break
+      elseif layout[k].kind ~= "code" then
+        changed[#changed + 1] = layout[k]
+      end
+    end
+  end
   if c ~= old then
-    changed = { old and not old.gone and old or nil }
+    changed[#changed + 1] = old and not old.gone and old or nil
     changed[#changed + 1] = c
     if old then
       self:state_of(old).follow = nil
     end
   elseif c and (open ~= self.open or moved and c.kind ~= "code") then
-    changed = { c } -- in a text cell the cursor's line shows its source
+    changed[#changed + 1] = c -- in a text cell the cursor's line shows its source
   end
   self.open = open
   for _, x in ipairs(changed) do
@@ -437,6 +512,20 @@ function View:reveal()
   end
 end
 
+--- The cells on screen, from the one before `top`: its output may still be there.
+---@param top integer first row on screen
+---@return fun(): uraynus.Cell?
+function View:cells_on_screen(top)
+  local layout = state(self.buf).layout
+  local _, i = cells.drawn_at(state(self.buf), top - 1)
+  i = math.max(i, 1) - 1
+  return function()
+    i = i + 1
+    local c = layout[i]
+    return c and c.start <= self.bottom_row and c or nil
+  end
+end
+
 --- Update the cells first..last that changed since they were drawn.
 ---@param deadline? integer stop when it's later than this
 ---@return boolean finished
@@ -461,6 +550,7 @@ function View:sync()
   if self:measure() then
     self.drawn = {}
     redraw(self.win, 0, api.nvim_buf_line_count(self.buf))
+    M.refit()
   end
   self:follow()
   if self.removals ~= st.removals then
@@ -489,6 +579,29 @@ function View:sync()
   end
 end
 
+--- Columns there are for output. The engine lays tables out once for all windows, so it is
+--- the narrowest one that counts.
+function M.room()
+  local width = math.huge
+  for _, v in pairs(M.views) do
+    width = math.min(width, v.width - 1)
+  end
+  return width < math.huge and width or vim.o.columns - 14
+end
+
+local fitted, refits = nil, 0
+--- Windows got another width: have the tables laid out again once that is over.
+function M.refit()
+  refits = refits + 1
+  local this = refits
+  vim.defer_fn(function()
+    if this == refits and M.room() ~= fitted then
+      fitted = M.room()
+      require("uraynus.rpc").configure()
+    end
+  end, 150)
+end
+
 --- All windows of a buffer.
 ---@return uraynus.View[]
 local function views_of(buf)
@@ -499,15 +612,6 @@ local function views_of(buf)
     end
   end
   return out
-end
-
---- Images are shared by all windows, so they have to fit in each.
-function M.narrowest(buf)
-  local width = math.huge
-  for _, v in ipairs(views_of(buf)) do
-    width = math.min(width, v.width)
-  end
-  return width
 end
 
 function M.sync(buf)
@@ -618,12 +722,13 @@ function M.attach(win)
   require("uraynus.toolbar").attach(win)
   if config.conceal_markdown then
     set(win, "conceallevel", 2)
-    set(win, "concealcursor", "nvc") -- the cursor's line decides for itself what to hide
+    set(win, "concealcursor", "nvic") -- the cursor's line decides for itself what to hide
   end
   if config.wrap then
     set(win, "wrap", true)
     set(win, "linebreak", true)
     set(win, "breakindent", true)
+    set(win, "breakindentopt", "list:-1") -- under the text of a list item, see markdown.lua
   end
   local taken, slot = {}, 1
   for _, other in pairs(M.views) do
@@ -645,6 +750,9 @@ function M.attach(win)
     parts = {},
     room = {},
     folded = {},
+    pictures = {},
+    below = {},
+    lines_drawn = 0,
   }, View)
   api.nvim__ns_set(v.ns, { wins = { win } })
   M.views[win] = v
@@ -660,14 +768,24 @@ function M.detach(win)
   if api.nvim_buf_is_valid(v.buf) then
     api.nvim_buf_clear_namespace(v.buf, v.ns, 0, -1)
   end
+  M.refit()
 end
 
 --- Forget what is drawn (the notebook was loaded again, the colours changed).
 function M.reset(buf)
+  images.forget_sources(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
-    v.marks, v.drawn, v.parts, v.room, v.cell, v.row = {}, {}, {}, {}, nil, nil
+    v.marks, v.drawn, v.parts, v.room, v.pictures = {}, {}, {}, {}, {}
+    v.cell, v.row = nil, nil
     v:sync()
+  end
+end
+
+--- Draw all notebooks anew.
+function M.reset_all()
+  for buf in pairs(require("uraynus.notebook").bufs) do
+    M.reset(buf)
   end
 end
 
@@ -690,7 +808,7 @@ local function on_win(_, win, buf, top, bottom)
     v.drawn = {}
     M.schedule(buf)
   end
-  v.drawing = true
+  v.drawing, v.top, v.bottom_row, v.lines_drawn, v.drew_top = true, top, bottom, 0, false
   v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
   if win == api.nvim_get_current_win() then
     -- was a fold opened or closed over the end of a cell?
@@ -710,8 +828,67 @@ local function on_win(_, win, buf, top, bottom)
   return true
 end
 
+--- How the windows are filled: changes when text or pictures in one are going to move.
+---@return table<integer, string> by window
+local function places()
+  local out = {}
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if api.nvim_win_get_config(win).relative == "" then
+      local info, top = vim.fn.getwininfo(win)[1], vim.fn.line("w0", win) - 1
+      local lines = api.nvim_buf_line_count(info.bufnr)
+      local range = { start_row = math.min(top, lines - 1), max_height = info.height }
+      local height = api.nvim_win_text_height(win, range)
+      local above = vim.fn.screenpos(win, top + 1, 1).row -- lower when virtual lines come first
+      local place = { info.winrow, info.wincol, info.width, info.height, info.textoff, info.bufnr }
+      vim.list_extend(place, { lines, top, above, height.all, height.end_row })
+      local v = M.views[win]
+      if v and v.bottom_row then
+        for c in v:cells_on_screen(top) do
+          if v.pictures[c] then
+            place[#place + 1] = v.marks[c][#v.marks[c]] -- another one each time its lines are made
+            local bottom = math.min(v:bottom(c), lines - 1)
+            if bottom >= top then
+              place[#place + 1] = api.nvim_win_text_height(win, { start_row = top, end_row = bottom }).all
+            end
+          end
+        end
+      end
+      out[win] = table.concat(place, " ")
+    end
+  end
+  return out
+end
+
+--- Hand the pictures on screen to the terminal.
+local function show_pictures()
+  local shown, everything, narrow = {}, false, false
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    local v = M.views[win]
+    if v and v.bottom_row then
+      -- the first line and several others: perhaps the screen was cleared
+      everything = everything or v.drawing and v.drew_top and v.lines_drawn >= math.min(5, v.bottom_row - v.top)
+      narrow = narrow or v.width + v.textoff < vim.o.columns
+      for c in v:cells_on_screen(v.top) do
+        images.fetch(c)
+        for _, picture in pairs(v.pictures[c] or {}) do
+          shown[#shown + 1] = picture
+          if picture.dropped then
+            v.drawn[c] = nil
+            M.schedule(v.buf)
+          end
+        end
+      end
+    end
+  end
+  images.show(shown)
+  if images.protocol() == "sixel" then
+    sixel.after(places(), everything, narrow)
+  end
+end
+
 --- The window was drawn: now its size and that of its status column are known for sure.
 local function on_end()
+  show_pictures()
   for win, v in pairs(M.views) do
     if v.drawing then
       v.drawing = nil
@@ -725,10 +902,18 @@ local function on_end()
 end
 
 api.nvim_set_decoration_provider(ns, {
+  on_start = function()
+    if images.protocol() == "sixel" then
+      sixel.before(places())
+    end
+  end,
   on_win = on_win,
   on_end = on_end,
   on_line = function(_, win, _, row)
-    M.views[win]:draw_line(row)
+    local v = M.views[win]
+    v.lines_drawn = v.lines_drawn + 1
+    v.drew_top = v.drew_top or row == v.top
+    v:draw_line(row)
   end,
 })
 

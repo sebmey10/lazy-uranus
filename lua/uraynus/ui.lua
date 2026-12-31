@@ -160,12 +160,15 @@ function M.setup_highlights()
   set("UraynusMdStrike", { strikethrough = true })
   set("UraynusMdUnderline", { underline = true })
   set("UraynusMdTable", { link = "UraynusCellBorder" })
-  set("UraynusMdFence", { link = "UraynusFaint" })
+  set("UraynusMdTableHead", { link = "UraynusMdBold" })
+  set("UraynusMdBlock", { bg = M.blend(bg, fg, 0.06) })
+  set("UraynusMdQuote", { fg = M.blend(bg, fg, 0.75) })
+  set("UraynusMdQuoteBar", { link = "UraynusCellBorder" })
+  set("UraynusMdBullet", { link = "UraynusQuiet" })
   set("UraynusMdCode", { link = first("@markup.raw.markdown_inline", "@markup.raw", "String") })
   set("UraynusMdLink", { link = first("@markup.link.label.markdown_inline", "@markup.link", "Underlined") })
-  set("UraynusMdBullet", { link = first("@markup.list.markdown", "@markup.list", "Special") })
-  set("UraynusMdQuote", { link = first("@markup.quote.markdown", "@markup.quote", "Comment") })
-  set("UraynusMdMath", { link = first("@markup.math", "Number") })
+  -- close to the text: its signs set it apart
+  set("UraynusMdMath", { fg = M.blend(fg, get_hl(first("Function", "Title") or "Normal").fg or fg, 0.4), nocombine = true })
   M.defined = {}
 end
 
@@ -214,30 +217,16 @@ function M.resolve_hl(name)
   return hl
 end
 
---- Can snacks.nvim draw real images (kitty graphics protocol) here?
-function M.images_supported()
-  local config = require("uraynus.config")
-  if not config.images then
-    return false
-  end
-  local ok, snacks = pcall(require, "snacks")
-  if not ok or not snacks.image then
-    return false
-  end
-  -- images in the middle of text need placeholder characters: kitty and Ghostty have them,
-  -- WezTerm doesn't
-  local ok2, env = pcall(snacks.image.terminal.env)
-  return ok2 and snacks.image.supports_terminal() and env.placeholders or false
-end
-
---- Size of the colored-block fallback for plots, or false when not wanted.
+--- How the engine should draw pictures with block characters, or false when the terminal
+--- shows them itself or they aren't wanted.
 function M.blocks_option()
   local config = require("uraynus.config")
-  if not config.images or config.image_blocks == false or M.images_supported() then
+  local terminal = require("uraynus.terminal")
+  if not config.images or config.image_blocks == false or require("uraynus.images").protocol() then
     return false
   end
-  local fine = vim.startswith(vim.env.TERM or "", "foot") or vim.env.TERM_PROGRAM == "ghostty"
-  local dots = config.image_dots or (fine and "octant" or "sextant")
+  local octants = terminal.name == "ghostty" or terminal.name == "foot" and terminal.at_least(1, 20)
+  local dots = config.image_dots or (octants and "octant" or "sextant")
   return { cols = config.image_max_width, rows = config.image_max_height, dots = dots }
 end
 

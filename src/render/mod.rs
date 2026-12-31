@@ -67,12 +67,13 @@ pub struct Image {
     /// index into `lines` of the first line it takes (a placeholder when the editor shows
     /// the picture itself)
     pub line: usize,
+    /// size it is meant to be shown at, in pixels of an ordinary screen
     pub width: u32,
     pub height: u32,
 }
 
 /// How to render outputs.
-#[derive(Debug, Clone, Hash)]
+#[derive(Debug, Clone, Hash, PartialEq)]
 pub struct Opts {
     /// about how many screen rows of text an output may take (0 = no limit)
     pub max_lines: usize,
@@ -80,7 +81,7 @@ pub struct Opts {
     pub width: usize,
     pub image_dir: PathBuf,
     /// Draw images as coloured block characters.
-    /// None = the editor shows images itself (kitty graphics via snacks.nvim).
+    /// None = the editor shows the files itself.
     pub blocks: Option<Blocks>,
     /// Charts on white paper are recoloured to match. Display only: the notebook keeps
     /// the original image.
@@ -88,7 +89,7 @@ pub struct Opts {
 }
 
 /// Size limit of block images, in terminal cells.
-#[derive(Debug, Clone, Copy, Hash)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq)]
 pub struct Blocks {
     pub cols: u32,
     pub rows: u32,
@@ -96,7 +97,7 @@ pub struct Blocks {
 }
 
 /// Background and text colour of the editor.
-#[derive(Debug, Clone, Copy, Hash)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq)]
 pub struct Page {
     pub bg: Rgb,
     pub fg: Rgb,
@@ -224,7 +225,7 @@ impl Rendered {
     }
 }
 
-fn data_text(v: &Value) -> String {
+pub fn data_text(v: &Value) -> String {
     crate::notebook::join_source(v)
 }
 
@@ -334,10 +335,8 @@ fn draw(data: &Value, metadata: &Value, o: &Opts) -> Display {
     } else if let Some(s) = plain_says {
         text::ansi_lines(s.trim_end_matches('\n'), OUTPUT)
     } else if let Some(tex) = source("text/latex") {
-        let math = latex::to_unicode(&tex);
-        math.lines()
-            .map(|l| vec![(l.into(), OUTPUT.into())])
-            .collect()
+        let math = latex::display(&tex);
+        math.into_iter().map(|l| vec![(l, OUTPUT.into())]).collect()
     } else if let Some(v) = json_data(data) {
         text::ansi_lines(&pretty_json(v, 0, o.width), OUTPUT)
     } else if let Some(s) = plain {
@@ -444,24 +443,46 @@ fn picture(r: &mut Rendered, bytes: &[u8], mime: &str, metadata: &Value, o: &Opt
         Some(img) => (image::encode_png(img).unwrap_or_default(), "image/png"),
         None => (bytes.to_vec(), mime),
     };
-    place(r, &recolored.unwrap_or(img), &bytes, mime, o)
+    let shown = recolored.unwrap_or(img);
+    // a sharper picture ("retina") says how large it is meant to be
+    let meant = |side: &str| {
+        metadata["image/png"][side]
+            .as_f64()
+            .or(metadata[side].as_f64())
+    };
+    let (w, h) = (shown.width() as f64, shown.height() as f64);
+    let scale = match (meant("width"), meant("height")) {
+        (Some(width), _) if width >= 1.0 => width / w,
+        (_, Some(height)) if height >= 1.0 => height / h,
+        _ => 1.0,
+    };
+    place(r, &shown, scale, &bytes, mime, o)
 }
 
 fn svg_picture(r: &mut Rendered, svg: &str, o: &Opts) -> bool {
-    let Some(img) = image::draw_svg(svg) else {
+    let Some((img, scale)) = image::draw_svg(svg) else {
         return false;
     };
     let img = o.page.and_then(|p| image::recolor(&img, p)).unwrap_or(img);
     let bytes = image::encode_png(&img).unwrap_or_default();
-    place(r, &img, &bytes, "image/png", o)
+    place(r, &img, scale, &bytes, "image/png", o)
 }
 
-fn place(r: &mut Rendered, img: &::image::RgbaImage, bytes: &[u8], mime: &str, o: &Opts) -> bool {
+/// `scale`: how large it is meant to be shown, compared with its pixels.
+fn place(
+    r: &mut Rendered,
+    img: &::image::RgbaImage,
+    scale: f64,
+    bytes: &[u8],
+    mime: &str,
+    o: &Opts,
+) -> bool {
     let ext = mime.rsplit('/').next().unwrap_or("png");
     let Some(path) = image::write_cached(&o.image_dir, bytes, ext) else {
         return false;
     };
-    let (width, height) = img.dimensions();
+    let size = |pixels: u32| ((pixels as f64 * scale).round() as u32).max(1);
+    let (width, height) = (size(img.width()), size(img.height()));
     r.images.push(Image {
         path,
         mime: mime.into(),
@@ -482,17 +503,62 @@ fn place(r: &mut Rendered, img: &::image::RgbaImage, bytes: &[u8], mime: &str, o
     true
 }
 
-/// A picture file as sixel data: `{path, width, height, bg?}` in pixels and "#rrggbb".
-pub fn sixel(p: &Value) -> Option<String> {
-    let size = |name: &str| p[name].as_u64().filter(|n| (1..=10_000).contains(n));
+/// A picture file as the terminal gets it: `{path, width, height}` in pixels, and
+/// - `canvas: [width, height]`: a PNG of that size with the picture at its top left, or
+/// - `strip`: sixel pictures of that height which make up the whole; `bg` ("#rrggbb") is the
+///   colour behind it, `from` and `to` the columns of pixels wanted.
+pub fn for_terminal(p: &Value) -> Option<Value> {
+    let size = |v: &Value| v.as_u64().filter(|n| (1..=10_000).contains(n));
+    let (w, h) = (size(&p["width"])? as u32, size(&p["height"])? as u32);
     let img = image::decode(&std::fs::read(p["path"].as_str()?).ok()?)?;
-    let bg = Page::parse(&json!({"bg": p["bg"], "fg": p["bg"]})).map_or([255; 3], |p| p.bg);
-    Some(sixel::encode(
-        &img,
-        size("width")? as u32,
-        size("height")? as u32,
-        bg,
-    ))
+    if let Some(strip) = size(&p["strip"]) {
+        let bg = Page::parse(&json!({"bg": p["bg"], "fg": p["bg"]})).map_or([255; 3], |p| p.bg);
+        let cut = sixel::Cut {
+            strip: strip as u32,
+            from: p["from"].as_u64().unwrap_or(0) as u32,
+            to: p["to"].as_u64().unwrap_or(w as u64) as u32,
+        };
+        return Some(json!({"strips": sixel::encode(&img, w, h, bg, &cut)}));
+    }
+    let canvas = (size(&p["canvas"][0])? as u32, size(&p["canvas"][1])? as u32);
+    let png = image::encode_png(&image::on_canvas(&img, w, h, canvas))?;
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    Some(json!({ "png": data }))
+}
+
+/// Maths of a text cell, as lines to show: one, unless it stands on its own.
+pub fn maths(source: &str) -> Value {
+    let alone = ["$$", "\\[", "\\begin"]
+        .iter()
+        .any(|s| source.starts_with(s));
+    match alone {
+        true => json!(latex::display(source)),
+        false => json!([latex::inline(source)]),
+    }
+}
+
+/// A picture in a text cell, shown `width` pixels wide if given. None: not a picture.
+pub fn text_picture(bytes: &[u8], width: Option<u32>, o: &Opts) -> Option<Rendered> {
+    let mut o = o.clone();
+    if let (Some(w), Some(blocks)) = (width, &mut o.blocks) {
+        // a character is about 8 pixels wide in a browser
+        blocks.cols = blocks.cols.min(w.div_ceil(8)).max(1);
+    }
+    let mut r = Rendered::default();
+    let start = &bytes[..bytes.len().min(1000)];
+    let ok = if String::from_utf8_lossy(start).contains("<svg") {
+        svg_picture(&mut r, &String::from_utf8_lossy(bytes), &o)
+    } else {
+        let png = bytes.starts_with(b"\x89PNG");
+        let mime = if png { "image/png" } else { "image/jpeg" };
+        picture(&mut r, bytes, mime, &Value::Null, &o)
+    };
+    let img = r.images.first_mut().filter(|_| ok)?;
+    if let Some(w) = width {
+        img.height = (img.height * w).div_ceil(img.width);
+        img.width = w;
+    }
+    Some(r)
 }
 
 /// Everything a cell printed, for the full-output viewer (`<leader>jo`): text without

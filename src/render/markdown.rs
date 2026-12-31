@@ -17,16 +17,16 @@ pub fn lines(md: &str, width: usize) -> Vec<Line> {
         i += 1;
         if let Some(fence) = ["```", "~~~", "$$"].iter().find(|f| t.starts_with(**f)) {
             let rest = &source[i..];
-            // "$$ x $$" on one line is inline maths
+            // "$$ x $$" on one line
             if *fence == "$$" && t.len() > 2 && t.ends_with("$$") {
-                out.extend(latex::to_unicode(t).lines().map(|l| vec![span(l, MATH)]));
+                out.extend(latex::display(t).iter().map(|l| vec![span(l, MATH)]));
                 continue;
             }
             let end = rest.iter().position(|l| l.trim_start().starts_with(fence));
             let end = end.unwrap_or(rest.len());
             if *fence == "$$" {
-                let math = latex::to_unicode(&rest[..end].join("\n"));
-                out.extend(math.lines().map(|l| vec![span(l, MATH)]));
+                let math = latex::display(&rest[..end].join("\n"));
+                out.extend(math.iter().map(|l| vec![span(l, MATH)]));
             } else {
                 out.extend(
                     rest[..end]
@@ -149,7 +149,7 @@ fn inline(s: &str) -> Line {
         };
         let found = match c {
             '`' => between("`").map(|(t, n)| (t.to_string(), CODE, n)),
-            '$' => between("$").map(|(t, n)| (latex::to_unicode(t), MATH, n)),
+            '$' => between("$").map(|(t, n)| (latex::inline(t), MATH, n)),
             '*' | '_' if c == '*' || !after_word => {
                 let double = if c == '*' { "**" } else { "__" };
                 between(double)

@@ -224,9 +224,11 @@ The defaults: >lua
       prefix = "<leader>j",
       max_output_lines = 40,    -- 0: never cut
       wrap_output = true,
-      images = true,            -- real images where the terminal can
-      image_max_height = 20,    -- lines
-      image_max_width = 80,     -- columns
+      images = true,            -- real pictures where the terminal can;
+                                -- "sixel", "blocks", false
+      image_max_height = 24,    -- lines
+      image_max_width = 100,    -- columns
+      remote_images = true,     -- pictures of text cells from the web
       image_blocks = true,      -- coloured blocks where it can't
       border = "auto",          -- thick when selected; "heavy", "rounded"
       insert_buttons = true,    -- "+ Code  + Text" on the bottom edge
@@ -273,6 +275,8 @@ No columns in the completion menu ~
     They come from the running kernel: run the cell that makes the DataFrame.
 
 Plots are blocky ~
-    The terminal has no kitty graphics. `<leader>jo` opens the real image.
+    Real pictures need kitty, Ghostty or foot (`:checkhealth uraynus` says what
+    was found). WezTerm and Windows Terminal 1.22+: try `images = "sixel"`.
+    `<leader>jo` opens the real picture anywhere.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

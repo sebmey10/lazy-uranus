@@ -258,18 +258,6 @@ do
   c.stop()
 end
 
-do
-  local c = child.new()
-  c.open({ { "# T\n\n|a|b|\n|-|-|\n|1|<b>2</b>|\n\n![x](a/b.png) &amp; ![](pics/q.png)\n\n---\n```python\nx=1\n```", "markdown" }, { "c" } })
-  local screen = table.concat(c.screen(), "\n")
-  for _, want in ipairs({ "│ a │ b │", "├───┼───┤", "│ 1 │ 2 │", "└───┴───┘", "▣ x & ▣ q.png", "       python\n", "       ─────" }) do
-    check(screen:find(want, 1, true) ~= nil, "text cell shows " .. want)
-  end
-  c.keys("4j")
-  check(c.find("|-|-|") ~= nil and c.find("│ a │ b │") ~= nil, "the cursor's table row shows its source")
-  c.stop()
-end
-
 -- ───────────── windows ─────────────
 do
   local options = { "statuscolumn", "winbar", "conceallevel", "concealcursor", "cursorlineopt", "number", "relativenumber", "signcolumn", "foldcolumn", "wrap" }

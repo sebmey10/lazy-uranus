@@ -10,11 +10,15 @@ M.defaults = {
   prefix = "<leader>j",
   -- Long outputs are folded to this many lines (0 = never). <leader>jo shows everything.
   max_output_lines = 40,
-  -- Show plots / images inline with snacks.nvim when the terminal supports it
-  -- (kitty, ghostty, wezterm). Otherwise <leader>jo opens them in your viewer.
+  -- Real pictures in kitty and Ghostty (also inside tmux) and in foot, block characters
+  -- elsewhere. "sixel" = try it in another terminal that has it (WezTerm, Windows Terminal
+  -- 1.22+); "blocks" = always block characters; false = no pictures, <leader>jo opens them.
   images = true,
-  image_max_height = 20,
-  image_max_width = 80,
+  -- The largest they get, in rows and columns
+  image_max_height = 24,
+  image_max_width = 100,
+  -- Load the pictures of text cells from the web, when they come on screen
+  remote_images = true,
   -- Terminals without image support draw plots with block characters
   image_blocks = true,
   -- How fine those are: "quadrant" (any terminal), "sextant" or "octant" (foot 1.20+,

@@ -166,9 +166,13 @@ function M.configure()
     max_lines = cfg.max_output_lines,
     blocks = require("uraynus.ui").blocks_option(),
     page = cfg.recolor_plots and require("uraynus.ui").page or false,
-    width = vim.o.columns - 14,
+    width = require("uraynus.view").room(),
     auto_kernel = cfg.auto_kernel,
-  })
+  }, function(_, changed)
+    for _, p in ipairs(changed or {}) do
+      M.handlers.redrawn(p)
+    end
+  end)
 end
 
 --- Close the engine's stdin: it shuts every kernel down and exits.

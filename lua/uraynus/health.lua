@@ -104,16 +104,14 @@ local function check_display()
   else
     warn("'termguicolors' is off: plots and colours look wrong", { "Add `vim.opt.termguicolors = true` to your options" })
   end
-  local has_snacks, snacks = pcall(require, "snacks")
-  local supported = has_snacks and select(2, pcall(function()
-    return snacks.image.supports_terminal()
-  end)) == true
-  if supported then
-    ok("plots show as real images")
-  elseif not has_snacks then
-    info("plots are drawn with coloured blocks: real images need snacks.nvim (part of LazyVim)")
+  local terminal = require("uraynus.terminal")
+  local name = terminal.name == "" and "this terminal" or terminal.name
+  local protocol = require("uraynus.images").protocol()
+  if protocol then
+    ok(("plots show as real pictures (%s, by the %s protocol)"):format(name, protocol))
   else
-    info("plots are drawn with coloured blocks: this terminal has no kitty graphics (kitty, Ghostty and WezTerm do)")
+    info(("plots are drawn with coloured blocks: %s has no pictures that Neovim can use"):format(name))
+    info('real pictures: kitty, Ghostty, foot (Neovim 0.12+). WezTerm and Windows Terminal: try `images = "sixel"`')
   end
 end
 

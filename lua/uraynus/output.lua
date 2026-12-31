@@ -52,6 +52,15 @@ local function wrap(line, width)
   return out
 end
 
+--- A picture of block characters as virtual lines.
+function M.blocks(lines)
+  return vim.tbl_map(function(line)
+    return vim.tbl_map(function(chunk)
+      return { chunk[1], chunk[2] and ui.resolve_hl(chunk[2]) }
+    end, line)
+  end, lines)
+end
+
 local function is_picture(line)
   local hl = line[1] and line[1][2]
   return type(hl) == "string" and vim.startswith(hl, "UraynusPx_")
@@ -100,8 +109,9 @@ end
 ---@param cs uraynus.CellState
 ---@param width integer columns of the text area
 ---@param pad string blanks as wide as everything left of the box
+---@param picture fun(place: integer, image: table): table[] draws a real picture
 ---@return table[] virtual lines
-function M.lines(cs, width, pad)
+function M.lines(cs, width, pad, picture)
   local r = cs.rendered
   local arrow = { pad .. (cs.folded and "  ▸" or "  ▾") .. (" "):rep(GUTTER - 3), "UraynusFaint" }
   if cs.folded then
@@ -112,24 +122,25 @@ function M.lines(cs, width, pad)
   local function add(line)
     out[#out + 1] = { #out == 0 and arrow or blank, unpack(line) }
   end
-  local pictures = {} -- drawn by the terminal, in place of the line that announces them
-  for _, image in ipairs(r.images or {}) do
-    local n = (image.line or #r.lines) + 1
-    local rows = images.rows(cs, image)
-    pictures[n] = rows and vim.list_extend(pictures[n] or {}, rows) or pictures[n]
+  local real = {} -- pictures in place of the line that announces them
+  if images.protocol() then
+    for place, image in ipairs(r.images or {}) do
+      real[image.line + 1] = function()
+        return picture(place, image)
+      end
+    end
   end
-  for n = 1, #r.lines + 1 do
-    local line = r.lines[n]
-    if pictures[n] then
-      for _, row in ipairs(pictures[n]) do
+  for n, line in ipairs(r.lines) do
+    if real[n] then
+      for _, row in ipairs(real[n]()) do
         add(row)
       end
-    elseif line then
-      local picture = is_picture(line)
+    else
+      local blocks = is_picture(line)
       line = vim.tbl_map(function(chunk)
         return { chunk[1], chunk[2] and ui.resolve_hl(chunk[2]) }
       end, line)
-      if config.wrap_output and not picture then
+      if config.wrap_output and not blocks then
         for _, piece in ipairs(wrap(line, math.max(width - 1, 10))) do
           add(piece)
         end

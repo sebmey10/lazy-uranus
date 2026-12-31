@@ -303,7 +303,30 @@ local function place_for(float, parent, wanted)
   }
 end
 
-local function show_peek(float)
+local show_peek
+
+--- Pictures in place of the lines that announce them, where the terminal can.
+local function put_pictures(float, lines, list, cols)
+  local images = require("uraynus.images")
+  if images.protocol() ~= "kitty" then
+    return -- block characters are in `lines` already; sixel can't be drawn in a window
+  end
+  for i = #list, 1, -1 do
+    local picture = images.get(list[i], cols, math.floor(vim.o.lines * 0.4) - 1)
+    images.load(picture, function()
+      if is_open(float) then
+        show_peek(float)
+      end
+    end)
+    local at = list[i].line + 1
+    table.remove(lines, at)
+    for k, row in ipairs(images.rows(picture)) do
+      table.insert(lines, at + k - 1, row)
+    end
+  end
+end
+
+function show_peek(float)
   local parent = vim.fn.bufwinid(float.notebook)
   if parent == -1 then
     return
@@ -311,6 +334,8 @@ local function show_peek(float)
   local cs = notebook.bufs[float.notebook].cells[M.SELECTION]
   local r = cs.rendered or {}
   local lines = vim.deepcopy(r.lines or {})
+  local room = api.nvim_win_get_width(parent) - 10
+  put_pictures(float, lines, r.images or {}, room - 2)
   if #lines == 0 then
     lines = { { { cs.state == "done" and "no output" or "…", "UraynusFaint" } } }
   end
@@ -320,7 +345,6 @@ local function show_peek(float)
   for _, line in ipairs(api.nvim_buf_get_lines(float.buf, 0, -1, false)) do
     width = math.max(width, api.nvim_strwidth(line))
   end
-  local room = api.nvim_win_get_width(parent) - 10
   width = math.max(math.min(width + 2, room), 12)
   api.nvim_win_set_width(float.win, width)
   local place = place_for(float, parent, api.nvim_win_text_height(float.win, {}).all)

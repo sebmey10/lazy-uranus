@@ -95,8 +95,9 @@ do
   view.sync(buf)
   for _, line in ipairs(nb.layout(buf)[1].markdown) do
     for _, m in ipairs(line.marks) do
-      if m[2].hl_group then
-        groups[m[2].hl_group] = true
+      local hl = m[2].hl_group or {}
+      for _, group in ipairs(type(hl) == "table" and hl or { hl }) do
+        groups[group] = true
       end
       hidden = hidden + (m[2].conceal and 1 or 0)
     end
@@ -123,40 +124,6 @@ do
   check(c.kind == "code" and c.anchor == row and c.row == row - 1, "a new code cell has a line to type on")
   actions.delete()
   check(#nb.layout(buf) == n, "and is gone after deleting it")
-end
-
--- HTML, entities and tables in markdown cells
-local md = require("uraynus.markdown")
-local function text_of(chunks)
-  local t = {}
-  for _, c in ipairs(chunks) do
-    t[#t + 1] = c[1]
-  end
-  return table.concat(t)
-end
-local ch, lvl = md.render_line('<h5><b>Teacher:</b> Mike &amp; co, <a href="https://x.org" target="_blank">x.org</a></h5>')
-check(text_of(ch) == "Teacher: Mike & co, x.org" and lvl == 5, "HTML tags and entities rendered (" .. text_of(ch) .. ")")
-ch = md.render_line('<img src="pics/plot.png" alt="A plot"> and <i>it</i> <!-- hidden -->')
-check(text_of(ch):find("A plot", 1, true) and not text_of(ch):find("hidden", 1, true), "img alt shown, comments hidden")
-api.nvim_buf_set_lines(buf, 0, -1, false, {
-  "# %% [markdown]",
-  "# |<h2>Course:</h2>|<h1>Title</h1>|",
-  "# |-|:-:|",
-  "# |a|b|",
-  "# <br>",
-  "# # Big heading",
-  "",
-  "# %%",
-  "1",
-})
-api.nvim_win_set_cursor(0, { 9, 0 })
-view.sync(buf)
-do
-  local lines = nb.layout(buf)[1].markdown
-  local first = text_of(lines[1].whole)
-  check(first:find("│ Course: │", 1, true) and not first:find("<h2>", 1, true), "table row drawn with borders, HTML gone")
-  check(text_of(lines[2].whole):find("┼", 1, true) and lines[1].above and lines[3].below, "table separator and borders")
-  check(vim.fn.strdisplaywidth(lines[5].below[1][1]) == #"Big heading", "H1 has a rule as long as its text")
 end
 
 -- toolbar

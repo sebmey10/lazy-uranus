@@ -1,591 +1,711 @@
--- Rendered look for markdown cells, done with extmarks on the commented
--- lines of the percent buffer: markers are concealed (they come back on the
--- cursor line, like Jupyter's edit mode) and spans get highlight groups.
+-- The look of text cells. The buffer holds markdown as comments; here it is made to read
+-- like a page. The line with the cursor shows its source.
+--
+-- Ordinary text stays the buffer's own text: signs are hidden and spans get colours, so
+-- searching, spell checking and selecting work as anywhere else. What can't be shown that
+-- way (tables, maths on its own, lines of HTML) is replaced by rows of virtual text.
+local config = require("uraynus.config")
+local inline = require("uraynus.inline")
+local rpc = require("uraynus.rpc")
+
 local M = {}
 
 local api = vim.api
-local PICTURE = "▣ " -- in front of the name of an image
 
 ---@class uraynus.MarkdownLine
----@field marks table[] {col, options}: highlights and hidden characters, drawn with the line
----@field inline table[] {col, chunks}: text shown in between the line's own
----@field whole? table chunks shown instead of the line
----@field empty? table chunks for the rows that are left over when the source of a table's
----  line is longer than what is shown
----@field above? table virtual line
----@field below? table virtual line
+---@field s integer byte column where the markdown starts, after the comment sign
+---@field text string the markdown
+---@field marks table[] {column, options}: colours and hidden characters
+---@field rows? fun(width: integer): table[][] shown instead of the line: rows of chunks
+---@field target? boolean it says where a `[name]` leads
+---@field hidden? boolean nothing of it is shown
+---@field block? {[1]: integer, [2]: integer} lines that show their source together
+---@field below? table[] chunks: a virtual line under it
+---@field pictures {source: string, alt: string, width?: integer}[] shown below the line
+
+--- Maths as the engine reads it: source → lines, false while it is asked.
+---@type table<string, string[]|false>
+local maths = {}
+local waiting = {} ---@type fun()[] called when an answer comes
+
+-- ───────────────────────────── one line ─────────────────────────────
 
 ---@param line uraynus.MarkdownLine
----@param s integer byte col where it starts
----@param e integer byte col where it ends (exclusive)
+---@param s integer byte column where it starts
+---@param e integer byte column where it ends (exclusive)
 ---@param opts table extmark options
 local function mark(line, s, e, opts)
-  opts.end_col = e
-  opts.priority = opts.priority or 210
-  line.marks[#line.marks + 1] = { s, opts }
+  if e > s then
+    opts.end_col = e
+    opts.priority = opts.priority or 210
+    line.marks[#line.marks + 1] = { s, opts }
+  end
 end
 
-local function conceal(line, s, e, char)
-  mark(line, s, e, { conceal = char or "" })
+local function conceal(line, s, e, char, hl)
+  mark(line, s, e, { conceal = char or "", hl_group = hl })
 end
 
+--- Show `chunks` at a column, in front of the text there.
 local function insert(line, col, chunks)
-  line.inline[#line.inline + 1] = { col, chunks }
+  line.marks[#line.marks + 1] = { col, { virt_text = chunks, virt_text_pos = "inline", conceal = "" } }
 end
 
---- Show `chunks` instead of the line.
-local function replace(line, chunks)
-  conceal(line, line.s, line.s + #line.text)
-  line.whole = chunks
-end
+---@class uraynus.MarkdownContext what the lines of a cell have in common
+---@field links table<string, string>
+---@field missing string[] maths that has to be asked for
 
---- Inline spans: code, bold, italic, strike, links, images, math.
----@param text string the markdown text of one line
----@param off integer byte offset of `text` in the buffer line
-local function inline(line, text, off)
-  local taken = {} -- byte ranges already handled (code spans win)
-  local function free(a, b)
-    for _, r in ipairs(taken) do
-      if a <= r[2] and b >= r[1] then
-        return false
-      end
+---@param ctx uraynus.MarkdownContext
+local function read(ctx, text)
+  return inline.parse(text, ctx.links, function(source)
+    local shown = maths[source]
+    if not shown then
+      ctx.missing[#ctx.missing + 1] = source
     end
-    return true
-  end
-  local function take(a, b)
-    taken[#taken + 1] = { a, b }
-  end
-
-  -- `code`
-  local i = 1
-  while true do
-    local a, b, ticks = text:find("(`+)[^`]", i)
-    if not a then
-      break
-    end
-    local close = text:find(ticks, b, true)
-    if not close then
-      break
-    end
-    local z = close + #ticks - 1
-    conceal(line, off + a - 1, off + a - 1 + #ticks)
-    mark(line, off + a - 1 + #ticks, off + close - 1, { hl_group = "UraynusMdCode" })
-    conceal(line, off + close - 1, off + z)
-    take(a, z)
-    i = z + 1
-  end
-
-  -- $math$ and $$math$$ (kept visible, just coloured)
-  for a, z in text:gmatch("()%$%$?[^%$]+%$%$?()") do
-    if free(a, z - 1) then
-      mark(line, off + a - 1, off + z - 1, { hl_group = "UraynusMdMath" })
-      take(a, z - 1)
-    end
-  end
-
-  -- ![alt](src) and [text](url)
-  i = 1
-  while true do
-    local a, b, bang, label, url = text:find("(!?)%[([^%]]*)%]%(([^%)]*)%)", i)
-    if not a then
-      break
-    end
-    if free(a, b) then
-      local ls = a + #bang + 1 -- first byte of label
-      if bang == "!" then
-        conceal(line, off + a - 1, off + ls - 1)
-        insert(line, off + a - 1, { { PICTURE, "UraynusMdLink" } })
-      else
-        conceal(line, off + a - 1, off + ls - 1)
-      end
-      if #label > 0 then
-        mark(line, off + ls - 1, off + ls - 1 + #label, { hl_group = "UraynusMdLink" })
-      elseif bang == "!" then
-        insert(line, off + a - 1, { { vim.fn.fnamemodify(url, ":t"), "UraynusMdLink" } })
-      end
-      conceal(line, off + ls - 1 + #label, off + b)
-      take(a, b)
-    end
-    i = b + 1
-  end
-
-  -- **bold**, __bold__, ~~strike~~, *italic*, _italic_
-  local spans = {
-    { "%*%*", 2, "UraynusMdBold" },
-    { "__", 2, "UraynusMdBold" },
-    { "~~", 2, "UraynusMdStrike" },
-    { "%*", 1, "UraynusMdItalic" },
-    { "_", 1, "UraynusMdItalic" },
-  }
-  for _, sp in ipairs(spans) do
-    local pat, n, hl = sp[1], sp[2], sp[3]
-    i = 1
-    while true do
-      local a = text:find(pat .. "[^%s]", i)
-      if not a then
-        break
-      end
-      local close = text:find("[^%s]" .. pat, a + n)
-      if not close then
-        break
-      end
-      close = close + 1
-      local z = close + n - 1
-      -- `_` inside words (snake_case) is not emphasis
-      local word_inside = n == 1
-        and pat == "_"
-        and ((a > 1 and text:sub(a - 1, a - 1):match("%w")) or text:sub(z + 1, z + 1):match("%w"))
-      if free(a, z) and not word_inside then
-        conceal(line, off + a - 1, off + a - 1 + n)
-        mark(line, off + a - 1 + n, off + close - 1, { hl_group = hl })
-        conceal(line, off + close - 1, off + z)
-        take(a, z)
-        i = z + 1
-      else
-        i = a + 1
-      end
-    end
-  end
-end
-
--- ───────────── HTML and full-line rendering (notebooks from the web love HTML) ─────────────
-
-local entities = {
-  nbsp = " ", amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", mdash = "—", ndash = "–",
-  hellip = "…", copy = "©", reg = "®", trade = "™", rarr = "→", larr = "←", uarr = "↑",
-  darr = "↓", harr = "↔", times = "×", divide = "÷", deg = "°", plusmn = "±", middot = "·",
-  bull = "•", laquo = "«", raquo = "»", le = "≤", ge = "≥", ne = "≠", infin = "∞", check = "✓",
-}
-
-local function decode(s)
-  s = s:gsub("&#[xX](%x+);", function(h)
-    return vim.fn.nr2char(tonumber(h, 16))
+    return shown and table.concat(shown, " ") or nil
   end)
-  s = s:gsub("&#(%d+);", function(d)
-    return vim.fn.nr2char(tonumber(d))
-  end)
-  return (s:gsub("&(%a+);", function(n)
-    return entities[n] or ("&" .. n .. ";")
-  end))
 end
 
-local tag_hl = {
-  b = "UraynusMdBold", strong = "UraynusMdBold",
-  i = "UraynusMdItalic", em = "UraynusMdItalic", cite = "UraynusMdItalic",
-  u = "UraynusMdUnderline", ins = "UraynusMdUnderline",
-  s = "UraynusMdStrike", del = "UraynusMdStrike", strike = "UraynusMdStrike",
-  code = "UraynusMdCode", tt = "UraynusMdCode", kbd = "UraynusMdCode", samp = "UraynusMdCode", pre = "UraynusMdCode",
-  a = "UraynusMdLink",
-  h1 = "UraynusMdH1", h2 = "UraynusMdH2", h3 = "UraynusMdH3", h4 = "UraynusMdH4", h5 = "UraynusMdH5", h6 = "UraynusMdH6",
-}
-
-local function attr(attrs, name)
-  return attrs:match(name .. '%s*=%s*"([^"]*)"') or attrs:match(name .. "%s*=%s*'([^']*)'")
+--- A line of markdown as plain text (for the outline).
+function M.plain(text)
+  local out = {}
+  for _, row in ipairs(inline.chunks(read({ links = {}, missing = {} }, text), text)) do
+    for _, chunk in ipairs(row) do
+      out[#out + 1] = chunk[1]
+    end
+  end
+  return table.concat(out)
 end
 
-local function has_html(text)
-  return text:find("<%/?%a[%w]*[^<>]*>") or text:find("<!%-%-") or text:find("&#?%w+;")
+--- Style a part of the line as inline markdown.
+---@param from integer byte in line.text, 1-based
+---@param base? string highlight of all of it
+local function styled(line, ctx, from, base)
+  local text = line.text:sub(from)
+  local parsed = read(ctx, text)
+  local off = line.s + from - 2 -- column in the buffer before the first byte of `text`
+  if base then
+    mark(line, off + 1, off + 1 + #text, { hl_group = base, priority = 205 })
+  end
+  vim.list_extend(line.pictures, parsed.pictures)
+  local alone = #parsed.pictures == 1
+  local newline = false
+  for _, seg in ipairs(parsed.segments) do
+    local shown = seg.show or text:sub(seg.from, seg.to)
+    alone = alone and (seg.picture or shown:find("^%s*$") ~= nil)
+    newline = newline or seg.newline and seg.to < #text
+  end
+  if newline then
+    line.rows = function(width)
+      local rows = {}
+      for _, row in ipairs(inline.chunks(parsed, text, base)) do
+        vim.list_extend(rows, M.wrap(row, width))
+      end
+      return rows
+    end
+    return
+  end
+  local anything = text:lower():find("<br") ~= nil
+  for _, seg in ipairs(parsed.segments) do
+    local s, e = off + seg.from, off + seg.to + 1
+    if seg.picture and alone and inline.is_file_name(parsed.pictures[1].alt) then
+      seg.show = "" -- the picture says it all
+    elseif seg.picture and alone then
+      seg.show, seg.hl = parsed.pictures[1].alt, { "UraynusFaint" }
+    end
+    if #seg.hl > 0 or seg.url then
+      mark(line, s, e, { hl_group = seg.hl, url = seg.url })
+    end
+    if seg.show then
+      conceal(line, s, e)
+      if seg.show ~= "" then
+        insert(line, s, { { seg.show, base and vim.list_extend({ base }, seg.hl) or seg.hl } })
+      end
+    end
+    anything = anything or (seg.show or text:sub(seg.from, seg.to)):find("%S") ~= nil
+  end
+  -- a line of tags only
+  line.hidden = not anything and from == 1 and #line.pictures == 0 and text:find("%S") ~= nil
 end
 
---- Markdown inline syntax → chunks. `base` is the list of highlight groups around it.
-local function md_chunks(text, base, out)
-  local function emit(str, extra)
-    if str ~= "" then
-      local hl = vim.list_extend({}, base)
-      if extra then
-        table.insert(hl, extra)
-      end
-      table.insert(out, { decode(str), #hl > 0 and hl or "UraynusMarkdown" })
-    end
-  end
-  local i, plain = 1, {}
-  local function flush()
-    emit(table.concat(plain))
-    plain = {}
-  end
-  while i <= #text do
-    local c2 = text:sub(i, i + 1)
-    local c = text:sub(i, i)
-    local a, b, inner, url
-    if c == "`" then
-      a, b, inner = text:find("^`+([^`]+)`+", i)
-      if a then
-        flush()
-        emit(inner, "UraynusMdCode")
-      end
-    elseif c2 == "![" then
-      a, b, inner, url = text:find("^!%[([^%]]*)%]%(([^%)]*)%)", i)
-      if a then
-        flush()
-        emit(PICTURE .. (inner ~= "" and inner or vim.fn.fnamemodify(url, ":t")), "UraynusMdLink")
-      end
-    elseif c == "[" then
-      a, b, inner = text:find("^%[([^%]]*)%]%([^%)]*%)", i)
-      if a then
-        flush()
-        md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { "UraynusMdLink" }), out)
-      end
-    elseif c2 == "**" or c2 == "__" or c2 == "~~" then
-      a, b, inner = text:find("^" .. vim.pesc(c2) .. "(%S.-)" .. vim.pesc(c2), i)
-      if a then
-        flush()
-        local hl = c2 == "~~" and "UraynusMdStrike" or "UraynusMdBold"
-        md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { hl }), out)
-      end
-    elseif (c == "*" or c == "_") and not (c == "_" and i > 1 and text:sub(i - 1, i - 1):match("%w")) then
-      a, b, inner = text:find("^" .. vim.pesc(c) .. "(%S[^" .. c .. "]-)" .. vim.pesc(c), i)
-      if a and c == "_" and text:sub(b + 1, b + 1):match("%w") then
-        a = nil -- snake_case
-      end
-      if a then
-        flush()
-        md_chunks(inner, vim.list_extend(vim.list_extend({}, base), { "UraynusMdItalic" }), out)
-      end
-    end
-    if a then
-      i = b + 1
-    else
-      table.insert(plain, c)
-      i = i + 1
-    end
-  end
-  flush()
-  return out
-end
+-- ───────────────────────────── rows of virtual text ─────────────────────────────
 
---- One line of markdown with inline HTML → virtual text chunks.
----@return table chunks, integer? heading level of a <hN> that opens the line
-function M.render_line(text)
-  local out, stack = {}, {}
-  local function base()
-    local hl = {}
-    for _, t in ipairs(stack) do
-      table.insert(hl, t.hl)
-    end
-    return hl
-  end
-  local level = tonumber(text:match("^%s*<[hH]([1-6])[%s>]"))
-  local i = 1
-  while i <= #text do
-    local a, b = text:find("<!%-%-.-%-%->", i)
-    local ta, tb, close, name, attrs = text:find("<(/?)(%a[%w]*)([^<>]*)>", i)
-    if a and (not ta or a < ta) then
-      md_chunks(text:sub(i, a - 1), base(), out)
-      i = b + 1
-    elseif ta then
-      md_chunks(text:sub(i, ta - 1), base(), out)
-      name = name:lower()
-      if close == "/" then
-        for k = #stack, 1, -1 do
-          if stack[k].tag == name then
-            for _ = k, #stack do
-              table.remove(stack)
-            end
-            break
-          end
-        end
-      elseif name == "br" or name == "p" or name == "div" then
-        -- line breaks inside one buffer line: keep words apart
-        if #out > 0 then
-          table.insert(out, { " ", "UraynusMarkdown" })
-        end
-      elseif name == "img" then
-        local alt = attr(attrs, "alt")
-        local src = attr(attrs, "src") or ""
-        local label = (alt and alt ~= "") and alt or vim.fn.fnamemodify(src, ":t")
-        table.insert(out, { PICTURE .. label, vim.list_extend(base(), { "UraynusMdLink" }) })
-      elseif name == "hr" then
-        table.insert(out, { string.rep("─", 40), "UraynusRule" })
-      elseif name == "li" then
-        table.insert(out, { "• ", "UraynusMdBullet" })
-      elseif tag_hl[name] and not attrs:find("/%s*$") then
-        table.insert(stack, { tag = name, hl = tag_hl[name] })
-      end
-      i = tb + 1
-    else
-      md_chunks(text:sub(i), base(), out)
-      break
-    end
-  end
-  -- drop leading blanks left by opening tags
-  while out[1] and out[1][1]:match("^%s*$") do
-    table.remove(out, 1)
-  end
-  return out, level
-end
-
-local function chunks_width(chunks)
+local function width_of(chunks)
   local w = 0
   for _, c in ipairs(chunks) do
-    w = w + vim.fn.strdisplaywidth(c[1])
+    w = w + api.nvim_strwidth(c[1])
   end
   return w
 end
 
--- ───────────── tables ─────────────
-
-local function is_table_row(text)
-  return text:match("^%s*|") ~= nil
+--- Break chunks at blanks into rows of at most `width` columns.
+---@param chunks table[]
+---@param width integer
+---@return table[][]
+function M.wrap(chunks, width)
+  if width_of(chunks) <= width then
+    return { chunks }
+  end
+  local rows, row, used = {}, {}, 0
+  local function next_row()
+    rows[#rows + 1], row, used = row, {}, 0
+  end
+  local blank, word = nil, {} -- a word can have several colours
+  local function put_word()
+    local w, gap = width_of(word), blank and api.nvim_strwidth(blank[1]) or 0
+    if used > 0 and used + gap + w > width then
+      next_row()
+    elseif blank then
+      row[#row + 1] = blank
+      used = used + gap
+    end
+    for _, piece in ipairs(word) do
+      local text = piece[1]
+      while used + api.nvim_strwidth(text) > width do -- a word that is wider than a row
+        local n = width - used
+        while n > 0 and api.nvim_strwidth(vim.fn.strcharpart(text, 0, n)) > width - used do
+          n = n - 1
+        end
+        n = math.max(n, used == 0 and 1 or 0)
+        row[#row + 1] = { vim.fn.strcharpart(text, 0, n), piece[2] }
+        text = vim.fn.strcharpart(text, n)
+        next_row()
+      end
+      row[#row + 1] = { text, piece[2] }
+      used = used + api.nvim_strwidth(text)
+    end
+    blank, word = nil, {}
+  end
+  for _, chunk in ipairs(chunks) do
+    for space, text in chunk[1]:gmatch("(%s*)(%S*)") do
+      if space ~= "" then
+        put_word()
+        blank = { space, chunk[2] }
+      end
+      if text ~= "" then
+        word[#word + 1] = { text, chunk[2] }
+      end
+    end
+  end
+  put_word()
+  if #row > 0 then
+    next_row()
+  end
+  return rows
 end
 
-local function split_row(text)
-  local t = text:gsub("^%s*|", ""):gsub("|%s*$", "")
-  local cells = {}
-  for cell in (t .. "|"):gmatch("(.-)|") do
-    table.insert(cells, vim.trim(cell))
+--- Show `rows` instead of the lines first … last.
+---@param rows fun(width: integer): table[][]
+local function replace(lines, first, last, rows)
+  local count = last - first + 1
+  for i = first, last do
+    lines[i].block = { first, last }
+    local n = i - first + 1
+    lines[i].rows = function(width)
+      local all = rows(width)
+      if i < last then
+        return { all[n] }
+      end
+      return vim.list_slice(all, count) -- what is left goes below the last line
+    end
   end
+end
+
+-- ───────────────────────────── tables ─────────────────────────────
+
+local function split_row(text)
+  local cells, cell, i = {}, "", 1
+  text = text:gsub("^%s*|", ""):gsub("|%s*$", "")
+  while i <= #text do
+    local c = text:sub(i, i)
+    local code = c == "`" and text:match("^`+[^`]+`+", i)
+    if text:sub(i, i + 1) == "\\|" then
+      cell, i = cell .. "|", i + 2
+    elseif c == "|" then
+      cells[#cells + 1], cell, i = vim.trim(cell), "", i + 1
+    else
+      cell, i = cell .. (code or c), i + #(code or c)
+    end
+  end
+  cells[#cells + 1] = vim.trim(cell)
   return cells
 end
 
-local function is_separator(cells)
-  if #cells == 0 then
-    return false
+--- `|:--|--:|` → how the columns are aligned.
+local function alignment(text)
+  if not text or not text:find("-", 1, true) or not text:find("^[%s|:-]+$") then
+    return nil
   end
-  for _, c in ipairs(cells) do
-    if not c:match("^:?%-+:?$") then
-      return false
+  local align = {}
+  for i, c in ipairs(split_row(text)) do
+    if not c:find("^:?%-+:?$") then
+      return nil
     end
+    align[i] = c:find("^:.*:$") and "center" or c:find(":$") and "right" or "left"
   end
-  return true
+  return align
 end
 
---- Draw a block of table lines (GFM pipe table) with borders.
----@param block uraynus.MarkdownLine[]
-local function table_block(block)
-  local parsed, widths, align = {}, {}, {}
-  for k, l in ipairs(block) do
-    local cells = split_row(l.text)
-    local sep = k == 2 and is_separator(cells)
-    local p = { sep = sep, cells = {} }
-    for j, c in ipairs(cells) do
-      if sep then
-        align[j] = (c:match("^:.*:$") and "center") or (c:match(":$") and "right") or "left"
-      else
-        local chunks = M.render_line(c)
-        p.cells[j] = chunks
-        widths[j] = math.max(widths[j] or 0, chunks_width(chunks))
-      end
-      widths[j] = widths[j] or 0
-    end
-    parsed[k] = p
+local GAP = 3 -- blanks between columns
+
+--- Column widths that fit in `room`: the widest ones give way first.
+local function fit(widths, room)
+  local limit = 0
+  for _, w in ipairs(widths) do
+    limit = math.max(limit, w)
   end
-  local ncol = #widths
-  local function rule(l, m, r)
-    local parts = {}
-    for j = 1, ncol do
-      parts[j] = string.rep("─", widths[j] + 2)
+  local function total()
+    local sum = GAP * (#widths - 1)
+    for _, w in ipairs(widths) do
+      sum = sum + math.min(w, limit)
     end
-    return { { l .. table.concat(parts, m) .. r, "UraynusMdTable" } }
+    return sum
   end
-  local empty = { { (rule("│", "│", "│")[1][1]:gsub("─", " ")), "UraynusMdTable" } }
-  for k, l in ipairs(block) do
-    local p = parsed[k]
-    local chunks
-    if p.sep then
-      chunks = rule("├", "┼", "┤")
-    else
-      chunks = { { "│", "UraynusMdTable" } }
-      for j = 1, ncol do
-        local cell = p.cells[j] or {}
-        local pad = widths[j] - chunks_width(cell)
-        local left = (align[j] == "right" and pad) or (align[j] == "center" and math.floor(pad / 2)) or 0
-        table.insert(chunks, { string.rep(" ", left + 1), "UraynusMarkdown" })
-        vim.list_extend(chunks, cell)
-        table.insert(chunks, { string.rep(" ", pad - left + 1), "UraynusMarkdown" })
-        table.insert(chunks, { "│", "UraynusMdTable" })
-      end
-    end
-    replace(l, chunks)
-    l.empty = empty
+  while total() > room and limit > 6 do
+    limit = limit - 1
   end
-  block[1].above = rule("┌", "┬", "┐")
-  block[#block].below = rule("└", "┴", "┘")
+  return vim.tbl_map(function(w)
+    return math.min(w, limit)
+  end, widths)
 end
 
---- A terminal can't use a bigger font: an H1 gets a rule as long as its text.
----@param chunks table the rendered heading, to measure it
-local function heading_rule(line, level, chunks)
-  if level == 1 then
-    line.below = { { string.rep("━", math.max(1, chunks_width(chunks))), "UraynusMdH1Rule" } }
+--- A table: its header, a thin rule, its rows. Like the tables of outputs.
+---@param first integer
+---@param last integer
+local function table_block(lines, first, last, align, ctx)
+  local columns = #align
+  local cells = {} -- by line, by column: chunks
+  local widths = {}
+  for c = 1, columns do
+    widths[c] = 1
   end
-end
-
---- One line outside of code fences and tables.
-local function plain_line(line)
-  local s, text = line.s, line.text
-  local e = s + #text
-  local hashes, title = text:match("^(#+)%s+(.*)$")
-  local level = hashes and #hashes <= 6 and #hashes
-  if has_html(text) then
-    local chunks, html_level = M.render_line(level and title or text)
-    level = level or html_level
-    if level then
-      for _, c in ipairs(chunks) do
-        local hl = c[2]
-        if hl == "UraynusMarkdown" then
-          c[2] = "UraynusMdH" .. level
-        else
-          c[2] = vim.list_extend({ "UraynusMdH" .. level }, type(hl) == "table" and hl or { hl })
+  for i = first, last do
+    cells[i] = {}
+    if i ~= first + 1 then
+      local texts = split_row(lines[i].text)
+      for c = 1, columns do
+        local text = texts[c] or ""
+        local base = i == first and "UraynusMdTableHead" or nil
+        local rows = inline.chunks(read(ctx, text), text, base)
+        local chunks = {}
+        for k, row in ipairs(rows) do
+          if k > 1 then
+            chunks[#chunks + 1] = { " ", "UraynusMarkdown" }
+          end
+          vim.list_extend(chunks, row)
         end
+        cells[i][c] = chunks
+        widths[c] = math.max(widths[c], width_of(chunks))
       end
-      heading_rule(line, level, chunks)
-      mark(line, s, e, { hl_group = "UraynusMdH" .. level, priority = 205 })
     end
-    replace(line, chunks)
+  end
+  for i = first, last do
+    lines[i].rows = function(width)
+      local fitted = fit(widths, width)
+      if i == first + 1 then
+        local total = GAP * (columns - 1)
+        for _, w in ipairs(fitted) do
+          total = total + w
+        end
+        return { { { ("─"):rep(math.min(total, width)), "UraynusMdTable" } } }
+      end
+      local wrapped, height = {}, 1
+      for c = 1, columns do
+        wrapped[c] = M.wrap(cells[i][c], fitted[c])
+        height = math.max(height, #wrapped[c])
+      end
+      local rows = {}
+      for r = 1, height do
+        local row = {}
+        for c = 1, columns do
+          local part = wrapped[c][r] or {}
+          local pad = fitted[c] - width_of(part)
+          local left = align[c] == "right" and pad or align[c] == "center" and math.floor(pad / 2) or 0
+          row[#row + 1] = { (" "):rep(left + (c > 1 and GAP or 0)), "UraynusMarkdown" }
+          vim.list_extend(row, part)
+          row[#row + 1] = { (" "):rep(pad - left), "UraynusMarkdown" }
+        end
+        rows[r] = row
+      end
+      return rows
+    end
+  end
+end
+
+-- ───────────────────────────── code and maths ─────────────────────────────
+
+--- Colour the code between two fences as its language.
+local function highlight_code(lines, first, last, language)
+  local lang = vim.treesitter.language.get_lang(language:lower()) or language:lower()
+  local text = {}
+  for i = first, last do
+    text[#text + 1] = lines[i].text
+  end
+  local source = table.concat(text, "\n")
+  local ok, parser = pcall(vim.treesitter.get_string_parser, source, lang)
+  local query = ok and vim.treesitter.query.get(lang, "highlights")
+  if not query then
     return
   end
-  if level then
-    mark(line, s, e, { hl_group = "UraynusMdH" .. level, priority = 205 })
-    heading_rule(line, level, (M.render_line(title)))
-    local skip = #text - #title
-    conceal(line, s, s + skip)
-    inline(line, title, s + skip)
+  local root = parser:parse()[1]:root()
+  for id, node in query:iter_captures(root, source) do
+    local name = query.captures[id]
+    if not name:find("^_") and name ~= "spell" and name ~= "nospell" then
+      local r1, c1, r2, c2 = node:range()
+      for r = r1, math.min(r2, last - first) do
+        local line = lines[first + r]
+        local s, e = r == r1 and c1 or 0, r == r2 and c2 or #line.text
+        mark(line, line.s + s, line.s + math.min(e, #line.text), { hl_group = "@" .. name .. "." .. lang, priority = 206 })
+      end
+    end
+  end
+end
+
+---@param last integer the closing fence, or the last line when there is none
+local function code_block(lines, first, last, closed)
+  local language = lines[first].text:match("^%s*[`~]+%s*{?%.?([%w_+#-]*)") or ""
+  for i = first, last do
+    local line = lines[i]
+    if i == first or closed and i == last then
+      line.rows = function(width)
+        local label = i == first and language or ""
+        local blank = (" "):rep(math.max(width - #label - 2, 0))
+        return { { { blank .. label .. "  ", { "UraynusMdBlock", "UraynusFaint" } } } }
+      end
+    end
+    line.fill = "UraynusMdBlock"
+  end
+  local to = closed and last - 1 or last
+  if to > first and language ~= "" then
+    highlight_code(lines, first + 1, to, language)
+  end
+end
+
+--- Maths on its own lines.
+local function maths_block(lines, first, last, ctx)
+  local text = {}
+  for i = first, last do
+    text[#text + 1] = lines[i].text
+    mark(lines[i], lines[i].s, lines[i].s + #lines[i].text, { hl_group = "UraynusMdMath", priority = 205 })
+  end
+  local source = vim.trim(table.concat(text, "\n"))
+  local shown = maths[source]
+  if not shown then
+    ctx.missing[#ctx.missing + 1] = source
+  end
+  if not shown or #shown == 0 then
     return
   end
-  if text:match("^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
-    replace(line, { { string.rep("─", 60), "UraynusRule" } })
+  replace(lines, first, last, function(width)
+    if #shown == 1 then
+      return M.wrap({ { "  " .. shown[1], "UraynusMdMath" } }, width)
+    end
+    return vim.tbl_map(function(row)
+      return { { "  " .. row, "UraynusMdMath" } }
+    end, shown)
+  end)
+end
+
+--- Does maths on its own start here? Returns how its last line looks.
+local function maths_end(text)
+  local rest = text:match("^%s*%$%$(.*)$")
+  if rest then
+    if rest:find("%$%$") then
+      return rest:find("^.-%$%$%s*$") and "" or nil -- on one line, or inside a sentence
+    end
+    return "%$%$%s*$"
+  end
+  local environment = text:match("^%s*\\begin{(%a+%*?)}")
+  return environment and ("\\end{%s}"):format(vim.pesc(environment)) or text:find("^%s*\\\\%[") and "\\\\%]" or nil
+end
+
+-- ───────────────────────────── other lines ─────────────────────────────
+
+local function heading(line, ctx, level, from)
+  local group = "UraynusMdH" .. level
+  conceal(line, line.s, line.s + from - 1)
+  styled(line, ctx, from, group)
+  -- "## Title ##"
+  local tail = line.text:match("()%s+#+%s*$")
+  if tail and tail > from then
+    conceal(line, line.s + tail - 1, line.s + #line.text)
+  end
+  if level == 1 then
+    -- a terminal has one size of letters: a rule as long as the title makes it larger
+    local title = line.text:sub(from):gsub("%s+#+%s*$", "")
+    local width = 0
+    for _, row in ipairs(inline.chunks(read(ctx, title), title)) do
+      width = math.max(width, width_of(row))
+    end
+    line.below = { { ("━"):rep(math.max(width, 1)), "UraynusMdH1Rule" } }
+  end
+end
+
+local CALLOUTS = {
+  note = "DiagnosticInfo", tip = "DiagnosticOk", important = "DiagnosticInfo",
+  warning = "DiagnosticWarn", caution = "DiagnosticError",
+}
+
+local BULLETS = { "•", "◦", "▪" }
+
+--- A line of a paragraph, list or quote.
+local function text_line(line, ctx)
+  local text, from = line.text, 1
+  local blank = text:match("()%s+$") -- two blanks are a line break; 'list' would show them
+  if blank then
+    conceal(line, line.s + blank - 1, line.s + #text)
+  end
+  local base
+  while true do -- quotes in quotes
+    local sign = text:match("^%s*>%s?", from)
+    if not sign then
+      break
+    end
+    local at = line.s + from - 1
+    base = "UraynusMdQuote"
+    conceal(line, at, at + #sign - 1, "▎", "UraynusMdQuoteBar")
+    if #sign == 1 then
+      conceal(line, at, at + 1, "▎", "UraynusMdQuoteBar")
+    elseif #sign > 1 and not sign:find("%s$") then
+      conceal(line, at + #sign - 1, at + #sign)
+    end
+    -- the bar goes on where the line wraps
+    line.marks[#line.marks + 1] = {
+      line.s,
+      {
+        virt_text = { { "▎", "UraynusMdQuoteBar" } },
+        virt_text_win_col = from - 1,
+        virt_text_repeat_linebreak = true,
+        conceal = "",
+      },
+    }
+    from = from + #sign
+  end
+  local kind = base and text:match("^%[!(%a+)%]%s*$", from)
+  if kind and CALLOUTS[kind:lower()] then
+    kind = kind:lower()
+    local name = kind:sub(1, 1):upper() .. kind:sub(2)
+    conceal(line, line.s + from - 1, line.s + #text)
+    insert(line, line.s + from - 1, { { name, { CALLOUTS[kind], "UraynusMdBold" } } })
     return
   end
-  local quote = text:match("^(%s*>+%s?)") or ""
-  if quote ~= "" then
-    mark(line, s, e, { hl_group = "UraynusMdQuote", priority = 205 })
-    conceal(line, s, s + #quote, "▎")
-  end
-  local body = text:sub(#quote + 1)
-  local at = s + #quote
-  local indent, bullet = body:match("^(%s*)([-*+])%s")
-  local number
+  local indent, bullet, gap = text:match("^(%s*)([-*+])(%s+)", from)
   if bullet then
-    at = at + #indent
-    conceal(line, at, at + 1, #indent >= 2 and "◦" or "•")
-    mark(line, at, at + 1, { hl_group = "UraynusMdBullet" })
-    local box = body:match("^%s*[-*+]%s(%[[ xX]%])")
+    local at = line.s + from - 1 + #indent
+    from = from + #indent + 1 + #gap
+    local box = text:match("^%[([ xX])%]%s", from)
     if box then
-      conceal(line, at + 2, at + 5, box == "[ ]" and "☐" or "☑")
+      -- "- [ ] task" → "☐ task"
+      conceal(line, at, at + 1 + #gap)
+      local col = line.s + from - 1
+      conceal(line, col, col + 3, box == " " and "☐" or "☑", "UraynusMdBullet")
+      from = from + 4
+    else
+      local level = math.min(math.floor(#indent:gsub("\t", "  ") / 2) + 1, #BULLETS)
+      conceal(line, at, at + 1, BULLETS[level], "UraynusMdBullet")
     end
   else
-    indent, number = body:match("^(%s*)(%d+[.)])%s")
+    local number
+    indent, number = text:match("^(%s*)(%d+[.)])%s", from)
     if number then
-      mark(line, at + #indent, at + #indent + #number, { hl_group = "UraynusMdBullet" })
+      local at = line.s + from - 1 + #indent
+      mark(line, at, at + #number, { hl_group = "UraynusMdBullet" })
+      from = from + #indent + #number
     end
   end
-  inline(line, text, s)
+  styled(line, ctx, from, base)
+end
+
+local function is_rule(text)
+  local signs = text:gsub("%s", "")
+  return #signs >= 3 and (signs:find("^%-+$") or signs:find("^%*+$") or signs:find("^_+$")) ~= nil
+end
+
+--- Index of the first line from `i` on that matches, or nil.
+local function find(lines, i, pattern)
+  for k = i, #lines do
+    if lines[k].text:find(pattern) then
+      return k
+    end
+  end
 end
 
 --- Work out how each line of a text cell looks. Kept with the cell until its text changes.
 ---@param text string the cell's buffer lines
 ---@param comment string comment leader of the notebook's language
 ---@param raw boolean a raw cell: no markdown in it
+---@param changed fun() called when it looks different: maths was read
 ---@return uraynus.MarkdownLine[]
-function M.parse(text, comment, raw)
-  local config = require("uraynus.config")
+function M.parse(text, comment, raw, changed)
   local lines = {}
+  local ctx = { links = {}, missing = {} } ---@type uraynus.MarkdownContext
   for i, l in ipairs(vim.split(text, "\n", { plain = true })) do
     local s = 0
     if l:sub(1, #comment) == comment then
       s = #comment + (l:sub(#comment + 1, #comment + 1) == " " and 1 or 0)
     end
-    lines[i] = { s = s, text = l:sub(s + 1), marks = {}, inline = {} }
-    mark(lines[i], s, #l, { hl_group = raw and "UraynusRaw" or "UraynusMarkdown", priority = 200 })
+    local line = { s = s, text = l:sub(s + 1), marks = {}, pictures = {} }
+    lines[i] = line
+    mark(line, s, #l, { hl_group = raw and "UraynusRaw" or "UraynusMarkdown", priority = 200 })
+    local name, url = line.text:match("^%s*%[([^%]^][^%]]*)%]:%s*<?([^%s>]+)")
+    if name then
+      ctx.links[name:lower()] = url
+      line.target = true
+    end
   end
 
-  local fence
-  local k = raw and #lines + 1 or 1
-  while k <= #lines do
-    local line = lines[k]
-    local s, e = line.s, line.s + #line.text
-    local ticks = line.text:match("^%s*(```+)") or line.text:match("^%s*(~~~+)")
-    if fence or ticks then
-      mark(line, s, e, { hl_group = "UraynusMdCode", hl_eol = true, priority = 205 })
-      if not fence then
-        fence = ticks
-        replace(line, { { line.text:match("^%s*[`~]+%s*(%S*)"), "UraynusMdFence" } })
-      elseif ticks and ticks:sub(1, 1) == fence:sub(1, 1) and #ticks >= #fence then
-        fence = nil
-        conceal(line, s, e)
+  local i = raw and #lines + 1 or 1
+  while i <= #lines do
+    local line = lines[i]
+    local t = line.text
+    local fence = t:match("^%s*(```+)[^`]*$") or t:match("^%s*(~~~+)")
+    local align = t:find("|", 1, true) and lines[i + 1] and alignment(lines[i + 1].text)
+    local formula = maths_end(t)
+    local level = #(t:match("^#+%f[%s]") or "")
+    local next_text = lines[i + 1] and lines[i + 1].text or ""
+    if fence then
+      local close = find(lines, i + 1, "^%s*" .. fence .. fence:sub(1, 1) .. "*%s*$")
+      code_block(lines, i, close or #lines, close ~= nil)
+      i = close or #lines
+    elseif formula then
+      local close = formula == "" and i or find(lines, i, formula)
+      if close == i and formula ~= "" and t:find("^%s*%$%$") then
+        close = find(lines, i + 1, formula) -- the opening signs aren't the closing ones
       end
-    elseif is_table_row(line.text) and lines[k + 1] and is_separator(split_row(lines[k + 1].text)) then
-      local block = { line }
-      while lines[k + 1] and is_table_row(lines[k + 1].text) do
-        k = k + 1
-        block[#block + 1] = lines[k]
+      if close then
+        maths_block(lines, i, close, ctx)
+        i = close
+      else
+        text_line(line, ctx)
       end
-      table_block(block)
+    elseif align and #align > 0 then
+      local last = i + 1
+      while lines[last + 1] and lines[last + 1].text:find("|", 1, true) do
+        last = last + 1
+      end
+      table_block(lines, i, last, align, ctx)
+      i = last
+    elseif line.target then
+      mark(line, line.s, line.s + #t, { hl_group = "UraynusFaint", priority = 205 })
+    elseif level >= 1 and level <= 6 then
+      heading(line, ctx, level, #t:match("^#+%s*") + 1)
+    elseif t:find("^%s*<!%-%-") and not t:find("-->", 1, true) then
+      local close = find(lines, i, "%-%->") or i
+      for k = i, close do
+        lines[k].hidden = true
+      end
+      i = close
+    elseif t:find("^%S") and not t:find("^[-*+>|]") and next_text:find("^=+%s*$") then
+      heading(line, ctx, 1, 1)
+      local rule = line.below
+      line.below, lines[i + 1].rows = nil, function()
+        return { rule }
+      end
+      i = i + 1
+    elseif t:find("^%S") and not t:find("^[-*+>|]") and next_text:find("^%-%-+%s*$") then
+      heading(line, ctx, 2, 1)
+      lines[i + 1].hidden = true
+      i = i + 1
+    elseif is_rule(t) then
+      line.rows = function(width)
+        return { { { ("─"):rep(math.min(width, 60)), "UraynusMdTable" } } }
+      end
     else
-      plain_line(line)
+      text_line(line, ctx)
     end
-    k = k + 1
+    i = i + 1
   end
 
-  if not config.conceal_markdown then
-    for _, line in ipairs(lines) do
-      line.inline, line.whole, line.above, line.below = {}, nil, nil, nil
-      line.marks = vim.tbl_filter(function(m)
-        return not m[2].conceal
-      end, line.marks)
-    end
+  if #ctx.missing > 0 then
+    M.read_maths(ctx.missing, changed)
   end
   return lines
 end
 
---- Does a line shown in place of another one take more than a row? Then it has to be part
---- of the line, for Neovim to wrap it.
----@param width? integer of the text area, when lines wrap
-local function is_long(line, width)
-  return width and chunks_width(line.whole) > width
+--- Ask the engine for maths as text.
+function M.read_maths(sources, done)
+  waiting[#waiting + 1] = done
+  sources = vim.tbl_filter(function(source)
+    local new = maths[source] == nil
+    maths[source] = false
+    return new
+  end, sources)
+  if #sources == 0 then
+    return -- another cell asked
+  end
+  rpc.request("maths", { sources = sources }, function(_, answers)
+    for i, source in ipairs(sources) do
+      maths[source] = answers and answers[i] or {}
+    end
+    local callbacks = waiting
+    waiting = {}
+    for _, f in ipairs(callbacks) do
+      f()
+    end
+  end)
 end
 
---- Draw one line while Neovim draws it.
----@param line uraynus.MarkdownLine
----@param show "all"|"source"|"typing" source: the cursor is here, only the comment sign is
----  hidden; typing: nothing is hidden
----@param width? integer of the text area, when lines wrap
-function M.draw(buf, ns, row, line, show, width)
-  local function put(col, opts)
-    opts.ephemeral = true
-    opts.strict = false
-    api.nvim_buf_set_extmark(buf, ns, row, col, opts)
-  end
-  if show ~= "typing" and line.s > 0 and require("uraynus.config").conceal_markdown then
-    put(0, { end_col = line.s, conceal = "", priority = 210 })
-  end
-  for _, m in ipairs(line.marks) do
-    if show == "all" or not m[2].conceal then
-      put(m[1], m[2])
-    end
-  end
-  if show == "all" and line.whole and not is_long(line, width) then
-    if width and line.empty then
-      put(0, { virt_text = line.empty, virt_text_win_col = 0, virt_text_repeat_linebreak = true, priority = 300 })
-    end
-    put(0, { virt_text = line.whole, virt_text_win_col = 0, hl_mode = "combine", priority = 301 })
-  end
-end
+-- ───────────────────────────── placing it ─────────────────────────────
 
---- Place what takes room of its own: rules, table borders, text shown in between.
+--- Set the marks of a text cell.
 ---@param lines uraynus.MarkdownLine[]
 ---@param first integer row of the first line
 ---@param cursor_row integer that line shows its source
----@param width? integer of the text area, when lines wrap
----@param place fun(row: integer, col: integer, opts: table) set an extmark
-function M.place(lines, first, cursor_row, width, place)
+---@param selected? integer[] rows from … to that are selected
+---@param width integer columns of the text area
+---@param set fun(row: integer, col: integer, opts: table) set an extmark
+---@param picture fun(line: uraynus.MarkdownLine, i: integer): table[] the pictures of a line, as rows
+---@return integer below how many virtual lines there are under the last line
+function M.place(lines, first, cursor_row, selected, width, set, picture)
+  local hide = config.conceal_markdown
+  local function visible(chunks, row)
+    if not selected or row < selected[1] or row > selected[2] then
+      return chunks
+    end
+    return vim.tbl_map(function(c)
+      return { c[1], vim.list_extend(type(c[2]) == "table" and { unpack(c[2]) } or { c[2] }, { "Visual" }) }
+    end, chunks)
+  end
+  local below
   for i, line in ipairs(lines) do
     local row = first + i - 1
-    if line.above then
-      place(row, 0, { virt_lines = { line.above }, virt_lines_above = true })
+    local block = line.block or { i, i }
+    local source = not hide or cursor_row - first + 1 >= block[1] and cursor_row - first + 1 <= block[2]
+    if line.fill then
+      set(row, 0, { line_hl_group = line.fill, priority = 150 })
     end
-    if line.below then
-      place(row, 0, { virt_lines = { line.below }, right_gravity = false })
+    if line.s > 0 and hide then
+      set(row, 0, { end_col = line.s, conceal = "", priority = 210 })
     end
-    if row ~= cursor_row then
-      for _, part in ipairs(line.inline) do
-        place(row, part[1], { virt_text = part[2], virt_text_pos = "inline", strict = false })
+    for _, m in ipairs(line.marks) do
+      if not (source and m[2].conceal) then
+        set(row, m[1], vim.tbl_extend("force", { strict = false }, m[2]))
       end
-      if line.whole and is_long(line, width) then
-        place(row, line.s, { virt_text = line.whole, virt_text_pos = "inline", strict = false })
+    end
+    below = line.below and hide and { line.below } or {}
+    if not source and line.hidden then
+      set(row, 0, { end_row = row, conceal_lines = "" })
+    elseif not source and line.rows then
+      local rows = line.rows(width)
+      if rows[1] then
+        set(row, line.s, { end_col = line.s + #line.text, conceal = "", priority = 211 })
+        set(row, 0, { virt_text = visible(rows[1], row), virt_text_win_col = 0, hl_mode = "combine", priority = 301 })
+      else
+        set(row, 0, { end_row = row, conceal_lines = "" })
       end
+      below = vim.list_slice(rows, 2)
+      for k, r in ipairs(below) do
+        below[k] = visible(r, row)
+      end
+    end
+    if #line.pictures > 0 then
+      vim.list_extend(below, picture(line, i))
+    end
+    if #below > 0 then
+      set(row, 0, { virt_lines = below, right_gravity = false })
     end
   end
+  return #below
 end
 
 return M

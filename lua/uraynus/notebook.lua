@@ -15,6 +15,7 @@ local M = {}
 ---@field state? "queued"|"running"|"done"|"error"|"aborted"|"idle"
 ---@field count? integer
 ---@field rendered? {lines: table, images: table, files: table, truncated: integer, error?: table}
+---@field next? table the output to show soon in place of `rendered`
 ---@field started? number
 ---@field elapsed? number seconds
 ---@field ran? string source the output belongs to
@@ -283,9 +284,6 @@ function M.read(buf, path, recover)
     return recovery.open_raw(buf, path, err)
   end
   local old = M.bufs[buf]
-  for _, cs in pairs(old and old.cells or {}) do
-    require("uraynus.images").close(cs)
-  end
   M.bufs[buf] = {
     nb = res.nb,
     comment = res.comment,
@@ -492,6 +490,7 @@ function M.attach(buf)
       M.detach(buf)
     end)
     require("uraynus.keys").setup(buf)
+    require("uraynus.prose").setup(buf)
   end
   view.reset(buf)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -528,9 +527,6 @@ function M.detach(buf)
     if view.views[win].buf == buf then
       view.detach(win)
     end
-  end
-  for _, cs in pairs(st.cells) do
-    require("uraynus.images").close(cs)
   end
   M.bufs[buf] = nil
   vim.b[buf].uraynus, vim.b[buf].uraynus_ft = nil, nil

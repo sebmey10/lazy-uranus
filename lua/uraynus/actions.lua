@@ -320,7 +320,6 @@ function M.clear(all)
   end
   for _, id in ipairs(res.cells) do
     local cs = st.cells[id] or {}
-    require("uraynus.images").close(cs)
     if cs.state == "running" or cs.state == "queued" then
       cs.rendered, cs.count = nil, nil
     else

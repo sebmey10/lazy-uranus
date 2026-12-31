@@ -62,8 +62,16 @@ pub fn encode_png(img: &RgbaImage) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// Draw an SVG at twice its size, so it stays sharp when shown larger.
-pub fn draw_svg(svg: &str) -> Option<RgbaImage> {
+/// Scale to `w`×`h` pixels and put it at the top left of a see-through canvas.
+pub fn on_canvas(img: &RgbaImage, w: u32, h: u32, canvas: (u32, u32)) -> RgbaImage {
+    let mut out = RgbaImage::new(canvas.0.max(w), canvas.1.max(h));
+    image::imageops::replace(&mut out, &resize(img, w, h), 0, 0);
+    out
+}
+
+/// Draw an SVG at twice its size, so it stays sharp when shown larger. Also returns its own
+/// size compared with that.
+pub fn draw_svg(svg: &str) -> Option<(RgbaImage, f64)> {
     use resvg::{tiny_skia, usvg};
     // looking for fonts takes a while; most plots have their text as outlines
     let fonts;
@@ -82,7 +90,7 @@ pub fn draw_svg(svg: &str) -> Option<RgbaImage> {
     let mut pixels = tiny_skia::Pixmap::new(w.ceil() as u32, h.ceil() as u32)?;
     let transform = tiny_skia::Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixels.as_mut());
-    decode(&pixels.encode_png().ok()?)
+    Some((decode(&pixels.encode_png().ok()?)?, 1.0 / scale as f64))
 }
 
 /// Largest per-channel difference.
@@ -231,8 +239,8 @@ fn one_grey(px: impl Iterator<Item = Rgb>) -> bool {
     most.is_some_and(|([r, g, b], n)| n * 100 > total * 97 && r == g && g == b)
 }
 
-/// Average down (or repeat up) to `w`×`h` pixels, in linear light: averaging the stored
-/// values would make fine bright detail too dark.
+/// Scale to `w`×`h` pixels, in linear light: averaging the stored values would make fine
+/// bright detail too dark.
 pub fn resize(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
     let linear: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0).powf(2.2)).collect();
     // colour weighted by opacity, so see-through pixels don't bleed in
@@ -259,6 +267,19 @@ pub fn resize(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
 fn scale(px: &[[f32; 4]], w: usize, h: usize, to: usize) -> Vec<[f32; 4]> {
     let mut out = vec![[0.0; 4]; to * h];
     let step = w as f32 / to as f32;
+    if to > w {
+        // enlarged: between the two nearest pixels
+        for x in 0..to {
+            let at = ((x as f32 + 0.5) * step - 0.5).clamp(0.0, (w - 1) as f32);
+            let (left, part) = (at as usize, at.fract());
+            let right = (left + 1).min(w - 1);
+            for y in 0..h {
+                let (a, b) = (px[y * w + left], px[y * w + right]);
+                out[x * h + y] = [0, 1, 2, 3].map(|i| a[i] * (1.0 - part) + b[i] * part);
+            }
+        }
+        return out;
+    }
     for x in 0..to {
         let (start, end) = (x as f32 * step, (x + 1) as f32 * step);
         for y in 0..h {
@@ -340,7 +361,8 @@ mod tests {
             Rgba([v, v, v, 255])
         });
         assert_eq!(resize(&img, 2, 1).get_pixel(0, 0).0, [186, 186, 186, 255]);
-        assert_eq!(resize(&img, 8, 4).get_pixel(1, 3).0, [255; 4]);
+        assert_eq!(resize(&img, 8, 4).get_pixel(0, 3).0, [255; 4]);
+        assert!(resize(&img, 8, 4).get_pixel(1, 3).0[0] > 200, "smooth");
         // uneven steps
         assert_eq!(resize(&paper(7, 5), 3, 2).get_pixel(2, 1).0, [255; 4]);
         // nothing leaks out of see-through pixels
@@ -376,7 +398,8 @@ mod tests {
     #[test]
     fn svg_is_drawn() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="5"><rect width="10" height="5" fill="red"/></svg>"#;
-        let img = draw_svg(svg).unwrap();
+        let (img, scale) = draw_svg(svg).unwrap();
+        assert_eq!(scale, 0.5);
         assert_eq!(img.dimensions(), (20, 10));
         assert_eq!(img.get_pixel(5, 5).0, [255, 0, 0, 255]);
         assert!(draw_svg("<svg").is_none());

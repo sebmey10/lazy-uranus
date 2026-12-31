@@ -4,7 +4,7 @@
 -- for dd, for moving and for running.
 local api = vim.api
 local cells = require("uraynus.cells")
-local markdown = require("uraynus.markdown")
+local inline = require("uraynus.inline")
 local ui = require("uraynus.ui")
 
 local M = {}
@@ -18,8 +18,13 @@ end
 --- A title without its markdown signs.
 local function plain_text(title)
   local out = {}
-  for _, chunk in ipairs((markdown.render_line(title))) do
-    out[#out + 1] = chunk[1]
+  local line = inline.parse(title, nil, function(source)
+    return source -- maths as it is written
+  end)
+  for _, row in ipairs(inline.chunks(line, title)) do
+    for _, chunk in ipairs(row) do
+      out[#out + 1] = chunk[1]
+    end
   end
   return table.concat(out)
 end

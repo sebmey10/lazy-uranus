@@ -23,12 +23,15 @@ an item is done when it is tested.
 - [x] Text, ANSI colors, `\r` progress bars, tracebacks
 - [x] Long output truncated (head + tail), full output in a float (`<leader>jo`)
 - [x] Output wraps to the window, re-wraps on resize
-- [x] Images inline with snacks.nvim (kitty / ghostty / wezterm)
+- [x] Real pictures inline: kitty protocol (kitty, Ghostty, tmux), sixel (foot)
 - [x] Images as colored half-blocks on other truecolor terminals
 - [x] SVG / HTML / plotly / vega(-lite) → opened in the browser
 - [x] `text/markdown` outputs styled
 - [x] Markdown cells rendered: headings, bold, italic, code, links, lists, tasks, quotes, rules, fences, math
-- [ ] Markdown cell images and `attachment:` images drawn inline (now: label only)
+- [x] Pictures in text cells: files, `attachment:`, `data:`, web addresses, `<img width>`
+- [x] Maths in text cells as Unicode, stacked when on its own lines
+- [ ] HTML tables in text cells (`<table>`): shown as text
+- [ ] Sixel in WezTerm and Windows Terminal: works on paper, try it and turn it on
 - [ ] ipywidgets (would need a comm implementation; show a notice for now)
 
 - [x] Google Colab look: boxed code cells, highlighted selected cell, output under the box
@@ -42,7 +45,7 @@ an item is done when it is tested.
 - [x] Short errors: message and own lines first, failing line marked in the cell
 - [x] Block plots in quadrants, charts recoloured for dark themes
 - [x] Outline of the markdown headings (`<leader>jO`)
-- [ ] Sixel images for foot (prototype first: Neovim doesn't track them when scrolling)
+- [x] Sixel pictures for foot
 - [x] Collapsible sections (fold everything under a heading)
 - [x] Run a line or a selection, the result next to it
 - [x] Output window: colours, follows, jumps from a traceback

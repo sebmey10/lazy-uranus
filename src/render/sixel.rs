@@ -3,15 +3,25 @@
 
 use super::image::resize;
 use image::RgbaImage;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 /// Colours most terminals accept in one picture.
 const PALETTE: usize = 256;
 
-/// Encode at exactly `w`×`h` pixels. What is mostly see-through isn't drawn; soft edges
-/// are mixed with `ground`.
-pub fn encode(img: &RgbaImage, w: u32, h: u32, ground: super::Rgb) -> String {
+/// Which part of a picture to encode, and how it is cut into strips.
+pub struct Cut {
+    /// height of a strip in pixels
+    pub strip: u32,
+    /// columns of pixels to keep: `from..to`
+    pub from: u32,
+    pub to: u32,
+}
+
+/// Encode at exactly `w`×`h` pixels, as one sixel picture for each strip: the editor draws
+/// those that are on screen. What is mostly see-through isn't drawn; soft edges are mixed
+/// with `ground`.
+pub fn encode(img: &RgbaImage, w: u32, h: u32, ground: super::Rgb, cut: &Cut) -> Vec<String> {
     let img = resize(img, w, h);
     let px: Vec<Option<super::Rgb>> = img
         .pixels()
@@ -23,16 +33,30 @@ pub fn encode(img: &RgbaImage, w: u32, h: u32, ground: super::Rgb) -> String {
         .collect();
     let palette = median_cut(&px);
     let indexes = dither(&px, &palette, w as usize);
+    let columns = cut.from.min(w) as usize..cut.to.min(w) as usize;
+    indexes
+        .chunks((cut.strip.max(1) * w) as usize)
+        .map(|strip| {
+            let rows = strip.chunks(w as usize);
+            let part: Vec<_> = rows.flat_map(|row| &row[columns.clone()]).collect();
+            write_strip(&part, &palette, columns.len())
+        })
+        .collect()
+}
 
+fn write_strip(px: &[&Option<u8>], palette: &[super::Rgb], w: usize) -> String {
+    if w == 0 {
+        return String::new();
+    }
     // P2 = 1: pixels that aren't drawn stay as they are
-    let mut out = format!("\x1bP0;1;0q\"1;1;{w};{h}");
-    for (i, c) in palette.iter().enumerate() {
+    let mut out = format!("\x1bP0;1;0q\"1;1;{w};{}", px.len() / w);
+    let used: BTreeSet<u8> = px.iter().filter_map(|i| **i).collect();
+    for i in used {
         // sixel colours are percentages
-        let [r, g, b] = c.map(|v| (v as u32 * 100 + 127) / 255);
+        let [r, g, b] = palette[i as usize].map(|v| (v as u32 * 100 + 127) / 255);
         let _ = write!(out, "#{i};2;{r};{g};{b}");
     }
-    let w = w as usize;
-    for band in indexes.chunks(6 * w) {
+    for band in px.chunks(6 * w) {
         let mut rows: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
         for (i, index) in band.iter().enumerate() {
             if let Some(index) = index {
@@ -55,6 +79,8 @@ pub fn encode(img: &RgbaImage, w: u32, h: u32, ground: super::Rgb) -> String {
         }
         out.push('-');
     }
+    // a line feed at the end could scroll the screen
+    out.truncate(out.trim_end_matches('-').len());
     out + "\x1b\\"
 }
 
@@ -219,6 +245,36 @@ mod tests {
         out
     }
 
+    fn whole(img: &RgbaImage) -> String {
+        let (w, h) = img.dimensions();
+        let cut = Cut {
+            strip: h,
+            from: 0,
+            to: w,
+        };
+        encode(img, w, h, [0; 3], &cut).remove(0)
+    }
+
+    #[test]
+    fn strips_make_up_the_picture() {
+        let img = RgbaImage::from_fn(20, 50, |x, y| Rgba([x as u8 * 12, y as u8 * 5, 0, 255]));
+        let all = decode(&whole(&img));
+        let cut = |from, to| {
+            let cut = Cut {
+                strip: 22,
+                from,
+                to,
+            };
+            let strips = encode(&img, 20, 50, [0; 3], &cut);
+            strips.iter().map(|s| decode(s)).collect::<Vec<_>>()
+        };
+        let strips = cut(0, 20);
+        assert_eq!(strips.iter().map(Vec::len).collect::<Vec<_>>(), [22, 22, 6]);
+        assert_eq!(strips.concat(), all);
+        assert_eq!(cut(5, 12)[1][3], all[25][5..12]);
+        assert_eq!(cut(5, 99)[2][5], all[49][5..]);
+    }
+
     #[test]
     fn pictures_survive() {
         // a gradient with more colours than fit, and a see-through corner
@@ -226,7 +282,7 @@ mod tests {
             let a = if x < 10 && y < 10 { 0 } else { 255 };
             Rgba([(x * 2) as u8, (y * 6) as u8, 200, a])
         });
-        let back = decode(&encode(&img, 90, 40, [0; 3]));
+        let back = decode(&whole(&img));
         let mut sum = 0i32;
         for (x, y, p) in img.enumerate_pixels() {
             let seen = back[y as usize][x as usize];
@@ -251,15 +307,12 @@ mod tests {
                 Rgba([0, 0, 255, 255])
             }
         });
-        let data = encode(&img, 12, 7, [0; 3]);
+        let data = whole(&img);
         let back = decode(&data);
         assert_eq!(back[6][0], Some([255, 0, 0]));
         assert_eq!(back[0][11], Some([0, 0, 255]));
         assert!(data.contains("!6~"), "runs are packed: {data}");
         // nothing to draw
-        assert_eq!(
-            decode(&encode(&RgbaImage::new(5, 5), 5, 5, [0; 3]))[0][0],
-            None
-        );
+        assert_eq!(decode(&whole(&RgbaImage::new(5, 5)))[0][0], None);
     }
 }
