@@ -13,6 +13,7 @@ local column = require("uraynus.column")
 local images = require("uraynus.images")
 local output = require("uraynus.output")
 local markdown = require("uraynus.markdown")
+local sixel = require("uraynus.sixel")
 
 local M = {}
 
@@ -401,12 +402,9 @@ end
 function View:picture(c, place, image)
   local picture = images.get(image, math.min(self.width - 1, config.image_max_width), self.picture_rows)
   local old = self.old_pictures and self.old_pictures[place]
-  if old and old ~= picture and old.state == "there" and not picture.state then
-    images.load(picture, function()
-      M.touch(self.buf, c)
-    end)
-  end
-  if old and old.state == "there" and picture.state == "asked" then
+  if old and old ~= picture and old.state == "there" and images.load(picture, function()
+    M.touch(self.buf, c)
+  end) then
     picture = old
   end
   self.pictures[c] = self.pictures[c] or {}
@@ -511,7 +509,9 @@ end
 -- ───────────────────────────── keeping up ─────────────────────────────
 
 local function redraw(win, from, to)
-  api.nvim__redraw({ win = win, range = { from, to } })
+  -- Neovim draws when all changes are made; while a command is typed only when told to
+  local flush = api.nvim_get_mode().mode:find("^[cr]") ~= nil
+  api.nvim__redraw({ win = win, range = { from, to }, flush = flush })
 end
 
 function View:redraw_cell(c)
@@ -595,6 +595,20 @@ function View:reveal()
     vim.cmd.normal({ args = { scroll .. vim.keycode("<C-e>") }, bang = true })
     local after = vim.fn.winsaveview()
     cs.follow = cs.follow and after.topline .. ":" .. after.topfill
+  end
+end
+
+--- The cells on screen, from the one before `top`: its output may still be there.
+---@param top integer first row on screen
+---@return fun(): uraynus.Cell?
+function View:cells_on_screen(top)
+  local layout = state(self.buf).layout
+  local _, i = cells.drawn_at(state(self.buf), top - 1)
+  i = math.max(i, 1) - 1
+  return function()
+    i = i + 1
+    local c = layout[i]
+    return c and c.start <= self.bottom_row and c or nil
   end
 end
 
@@ -868,22 +882,40 @@ local function on_win(_, win, buf, top, bottom)
   return true
 end
 
+--- Where the pictures are on the screen: changes when they are going to be elsewhere.
+---@return table<integer, string> by window
+local function places_of_pictures()
+  local places = {}
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    local v = M.views[win]
+    if v and v.bottom_row then
+      local info, top = vim.fn.getwininfo(win)[1], vim.fn.line("w0", win) - 1
+      local above = vim.fn.screenpos(win, top + 1, 1).row -- lower when virtual lines come first
+      local out = { info.winrow, info.wincol, info.width, info.height, info.textoff, top, above }
+      for c in v:cells_on_screen(top) do
+        if v.pictures[c] then
+          local bottom = math.min(v:bottom(c), api.nvim_buf_line_count(v.buf) - 1)
+          out[#out + 1] = v.drawn[c] or 0
+          if bottom >= top then
+            out[#out + 1] = api.nvim_win_text_height(win, { start_row = top, end_row = bottom }).all
+          end
+        end
+      end
+      places[win] = table.concat(out, " ")
+    end
+  end
+  return places
+end
+
 --- Hand the pictures on screen to the terminal.
 local function show_pictures()
   local shown, everything, narrow = {}, false, false
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local v = M.views[win]
-    local st = v and v.top and state(v.buf)
-    if st then
+    if v and v.bottom_row then
       everything = everything or v.drawing and v.lines_drawn >= v.bottom_row - v.top
       narrow = narrow or v.width + v.textoff < vim.o.columns
-      -- from the cell before the first: its output may still be there
-      local _, first = cells.drawn_at(st, v.top - 1)
-      for i = math.max(first, 1), #st.layout do
-        local c = st.layout[i]
-        if c.start > v.bottom_row then
-          break
-        end
+      for c in v:cells_on_screen(v.top) do
         for _, picture in pairs(v.pictures[c] or {}) do
           shown[#shown + 1] = picture
           if picture.dropped then
@@ -896,7 +928,7 @@ local function show_pictures()
   end
   images.show(shown)
   if images.protocol() == "sixel" then
-    require("uraynus.sixel").redrawn(everything, narrow)
+    sixel.after(places_of_pictures(), everything, narrow)
   end
 end
 
@@ -916,6 +948,11 @@ local function on_end()
 end
 
 api.nvim_set_decoration_provider(ns, {
+  on_start = function()
+    if images.protocol() == "sixel" then
+      sixel.before(places_of_pictures())
+    end
+  end,
   on_win = on_win,
   on_end = on_end,
   on_line = function(_, win, _, row)

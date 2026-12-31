@@ -3,11 +3,13 @@
 -- Neovim knows nothing of sixels, but it does know what it put on the screen. A picture is a
 -- block of blanks there, each row in a colour that says which picture and which row it is.
 -- That makes everything else follow:
--- * whenever such a row moves, Neovim writes blanks to the terminal, which erases what was
+-- * where another row or text comes, Neovim writes to the terminal, which erases what was
 --   painted there;
 -- * after each redraw the screen itself tells where which row has to be painted, so
 --   scrolling, folds, splits and cut off pictures need no code of their own.
--- The paint is sent in the same go as Neovim's own drawing, so nothing flickers.
+-- Only when text is about to move, the paint is wiped off first: Neovim lets the terminal
+-- scroll, and that would push paint over the text next to the window.
+-- All this is sent in one go with Neovim's own drawing, so nothing flickers.
 local rpc = require("uraynus.rpc")
 local terminal = require("uraynus.terminal")
 
@@ -18,10 +20,25 @@ local api = vim.api
 local MARK = 0xA00000 -- a row's "special" colour (that of underlines, which blanks don't have)
 
 local slots = {} ---@type table<integer, uraynus.Picture> 0 … 4095
-local painted = {} ---@type table<integer, string> screen row → what was painted there
+---@type table<integer, {place: string, rows: table<integer, uraynus.Paint>}> by window
+local painted = {}
+
+---@class uraynus.Paint one screen row of a picture
+---@field what string
+---@field spans integer[][] columns {from, to}
+---@field background? integer
+
+local paint ---@type fun(later?: boolean)
 
 local function pixels(cells, size)
   return math.floor(cells * size + 0.5)
+end
+
+--- Write without moving the cursor or changing the colours Neovim has set.
+local function send(parts)
+  if #parts > 0 then
+    terminal.send("\0277" .. table.concat(parts) .. "\0278")
+  end
 end
 
 --- A highlight group for each row.
@@ -51,9 +68,7 @@ end
 
 function M.receive(picture, answer)
   picture.strips, picture.parts = answer.strips, {}
-  vim.schedule(function()
-    M.paint()
-  end)
+  vim.schedule(paint)
 end
 
 function M.forget(picture)
@@ -68,8 +83,15 @@ local function at(row, col)
   local special = cell[2] and cell[2].special
   if special and special > MARK and special < MARK + 0x100000 then
     local slot, n = math.floor((special - MARK) / 256), special % 256
-    return slots[slot], n
+    return slots[slot], n, cell[2].background
   end
+end
+
+--- Go to a place and erase what was painted there: an earlier picture may shine through.
+local function wipe(row, col, count, background)
+  local bg = background or tonumber(require("uraynus.ui").page.bg:sub(2), 16)
+  local r, g, b = math.floor(bg / 65536), math.floor(bg / 256) % 256, bg % 256
+  return ("\27[%d;%dH\27[0;48;2;%d;%d;%dm\27[%dX"):format(row + 1, col + 1, r, g, b, count)
 end
 
 --- The rectangles that floating windows and the completion menu cover.
@@ -138,67 +160,91 @@ local function strip(picture, row, from, to)
     })
     rpc.request("for_terminal", params, function(_, answer)
       picture.parts[key] = answer and answer.strips
-      vim.schedule(function()
-        M.paint()
-      end)
+      vim.schedule(paint)
     end)
   end
   return part and part[row]
 end
 
 --- Paint what isn't on the screen yet.
----@param again? boolean the terminal may have lost everything
-function M.paint(again)
-  if again then
-    painted = {}
-  end
-  local wanted, out, rects = {}, {}, nil
+---@param later? boolean only note what isn't there any more
+function paint(later)
+  local rects, parts = nil, {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    if vim.b[api.nvim_win_get_buf(win)].uraynus and api.nvim_win_get_config(win).relative == "" then
+    local old = painted[win]
+    if old then
       local info = vim.fn.getwininfo(win)[1]
       local col = info.wincol - 1 + info.textoff -- where all pictures start
+      local right = info.wincol - 1 + info.width
+      local rows = {}
       for row = info.winrow - 1, info.winrow + info.height - 1 do
-        local picture, n = at(row, col)
+        local picture, n, background = at(row, col)
         if picture and picture.strips then
           rects = rects or covers()
-          local right = math.min(col + picture.cols, info.wincol - 1 + info.width)
-          for _, span in ipairs(uncovered(row, col, right, rects)) do
+          local spans = uncovered(row, col, math.min(col + picture.cols, right), rects)
+          local what, data = { picture.id, n }, {}
+          for _, span in ipairs(spans) do
             local from, to = span[1] - col, span[2] - col
-            local what = ("%d:%d:%d-%d "):format(picture.id, n, from, to)
-            local data = strip(picture, n, from, to)
-            if data then
-              wanted[row] = (wanted[row] or "") .. col .. "+" .. what
-              out[#out + 1] = { row, ("\27[%d;%dH"):format(row + 1, span[1] + 1) .. data }
+            local sixels = strip(picture, n, from, to)
+            if sixels then
+              what[#what + 1] = ("%d-%d"):format(span[1], span[2])
+              data[#data + 1] = wipe(row, span[1], to - from, background) .. sixels
             end
+          end
+          local new = { what = table.concat(what, " "), spans = spans, background = background }
+          if old.rows[row] and old.rows[row].what == new.what then
+            rows[row] = new
+          elseif not later then
+            rows[row] = new
+            vim.list_extend(parts, data)
           end
         end
       end
+      old.rows = rows
     end
   end
-  local parts = {}
-  for _, o in ipairs(out) do
-    if painted[o[1]] ~= wanted[o[1]] then
-      parts[#parts + 1] = o[2]
+  send(parts)
+end
+
+--- Take the paint off the rows of a window.
+local function clean(win)
+  local rects, parts = covers(), {}
+  for row, paint in pairs(painted[win].rows) do
+    for _, span in ipairs(paint.spans) do
+      -- not what came on top since then
+      for _, part in ipairs(uncovered(row, span[1], span[2], rects)) do
+        parts[#parts + 1] = wipe(row, part[1], part[2] - part[1], paint.background)
+      end
     end
   end
-  painted = wanted
-  if #parts > 0 then
-    terminal.send("\0277" .. table.concat(parts) .. "\0278")
+  painted[win] = nil
+  send(parts)
+end
+
+--- Neovim is about to draw.
+---@param places table<integer, string> for each window with pictures, something that changes
+---  when they are going to be elsewhere on the screen
+function M.before(places)
+  for win, p in pairs(painted) do
+    if places[win] ~= p.place then
+      clean(win)
+    end
   end
 end
 
 --- Neovim has drawn, and is about to send it to the terminal.
+---@param places table<integer, string> see `before`
 ---@param everything boolean it may have sent all of the screen again
 ---@param narrow boolean there are windows next to each other
-function M.redrawn(everything, narrow)
+function M.after(places, everything, narrow)
+  for win, place in pairs(places) do
+    painted[win] = { place = place, rows = painted[win] and not everything and painted[win].rows or {} }
+  end
+  -- Without margins at the left and right the terminal can't scroll a window next to others:
+  -- Neovim writes its text again, after everything else, and that would erase the paint.
+  paint(narrow)
   if narrow then
-    -- Without margins at the left and right the terminal can't scroll such a window: Neovim
-    -- writes its text again, after everything else, and that would erase the paint.
-    vim.schedule(function()
-      M.paint(everything)
-    end)
-  else
-    M.paint(everything)
+    vim.schedule(paint)
   end
 end
 

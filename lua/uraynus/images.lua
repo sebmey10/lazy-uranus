@@ -196,13 +196,14 @@ end
 
 --- Give a picture to the terminal.
 ---@param done? fun() called when it can be seen; not if that is so already
+---@return boolean wait it isn't there yet
 function M.load(picture, done)
   if picture.state == "there" or picture.state == "failed" then
-    return
+    return false
   end
   picture.waiting[#picture.waiting + 1] = done
   if picture.state == "asked" then
-    return
+    return true
   end
   picture.state = "asked"
   local params = { path = picture.path, width = picture.width, height = picture.height }
@@ -222,6 +223,7 @@ function M.load(picture, done)
       f()
     end
   end)
+  return true
 end
 
 --- These pictures are on screen now.
