@@ -168,7 +168,7 @@ function M.run_code()
   vim.hl.range(buf, flash, "Visual", { from, 0 }, { to, -1 }, { timeout = 200, regtype = "V" })
   notebook.send(buf, "execute_code", { code = code })
   notebook.bufs[buf].cells[float.SELECTION] = { state = "queued" }
-  float.peek(buf, to)
+  float.peek(buf, from, to)
 end
 
 --- In visual mode: whole cells when it reaches over more than one, else just that text.

@@ -16,8 +16,10 @@ M.SELECTION = "selection" -- the engine's id for code that is no cell
 ---@field buf integer its own buffer
 ---@field notebook integer the notebook's buffer
 ---@field id string cell
----@field images table[] pictures and the line each is on
----@field files string[] web pages
+---@field images? table[] pictures and the line each is on
+---@field files? string[] web pages
+---@field from? integer rows of the code that was run
+---@field to? integer
 ---@field pending? boolean
 
 local full ---@type uraynus.Float? the window with everything
@@ -282,7 +284,30 @@ end
 
 -- ───────────────────────── code that is no cell ─────────────────────────
 
+--- Below the code that was run, or above it where there is more room: never over it.
+---@param wanted integer rows
+---@return vim.api.keyset.win_config
+local function place_for(float, parent, wanted)
+  local first = vim.fn.screenpos(parent, float.from + 1, 1).row
+  local last = vim.fn.screenpos(parent, float.to + 1, 1).row
+  local above, below = first - 3, vim.o.lines - vim.o.cmdheight - 1 - last - 2
+  local up = first > 0 and wanted > below and above > below
+  return {
+    relative = "win",
+    win = parent,
+    bufpos = { up and float.from or float.to, 0 },
+    anchor = up and "SW" or "NW",
+    row = up and 0 or 1,
+    col = 0,
+    height = math.max(math.min(wanted, math.floor(vim.o.lines * 0.4), up and above or below), 1),
+  }
+end
+
 local function show_peek(float)
+  local parent = vim.fn.bufwinid(float.notebook)
+  if parent == -1 then
+    return
+  end
   local cs = notebook.bufs[float.notebook].cells[M.SELECTION]
   local r = cs.rendered or {}
   local lines = vim.deepcopy(r.lines or {})
@@ -295,35 +320,28 @@ local function show_peek(float)
   for _, line in ipairs(api.nvim_buf_get_lines(float.buf, 0, -1, false)) do
     width = math.max(width, api.nvim_strwidth(line))
   end
-  local parent = vim.fn.bufwinid(float.notebook)
-  local room = parent ~= -1 and api.nvim_win_get_width(parent) - 10 or 80
+  local room = api.nvim_win_get_width(parent) - 10
   width = math.max(math.min(width + 2, room), 12)
   api.nvim_win_set_width(float.win, width)
-  local height = api.nvim_win_text_height(float.win, {}).all
+  local place = place_for(float, parent, api.nvim_win_text_height(float.win, {}).all)
   local hl = cs.state == "error" and "UraynusPromptError" or "UraynusQuiet"
-  api.nvim_win_set_config(float.win, {
-    height = math.max(math.min(height, math.floor(vim.o.lines * 0.4)), 1),
-    title = { { title, hl } },
-  })
+  place.width, place.title = width, { { title, hl } }
+  api.nvim_win_set_config(float.win, place)
   local following = cs.state == "running"
   api.nvim_win_set_cursor(float.win, { following and #lines or 1, 0 })
 end
 
---- Show what the selection says, below the line it ends on. It goes away with the next move
---- of the cursor, once the code is done.
----@param row integer
-function M.peek(buf, row)
+--- Show what the code in these rows says. It goes away with the next move of the cursor, once
+--- the code is done.
+function M.peek(buf, from, to)
   close(peek)
-  local float = { buf = scratch("uraynus_output"), notebook = buf, id = M.SELECTION, images = {}, files = {} }
+  local float = { buf = scratch("uraynus_output"), notebook = buf, id = M.SELECTION, from = from, to = to }
   float.win = open_window(float.buf, false, {
     relative = "win",
-    bufpos = { row, 0 },
-    row = 1,
-    col = 0,
+    bufpos = { to, 0 },
     width = 20,
     height = 1,
     zindex = 45,
-    title = " waiting ",
   })
   peek = float
   show_peek(float)

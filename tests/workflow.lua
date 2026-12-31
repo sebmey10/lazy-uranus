@@ -77,6 +77,17 @@ do
   c.settle()
   check(c.find("row 2") ~= nil, "with output where it belongs")
   check(c.lua("return nb.bufs[buf].cells[cells.layout(buf)[2].id].count") == 2, "selections don't count")
+  for _, at in ipairs({ "zt", "z-" }) do
+    c.lua("vim.api.nvim_buf_set_lines(0, -1, -1, false, { '# %%', '[print(n) for n in range(20)] and None' }) vim.cmd('normal! G" .. at .. "')")
+    c.settle()
+    c.keys(" jl")
+    vim.wait(300)
+    selection(c)
+    c.settle()
+    if not check(c.find("[print(n)") ~= nil and c.find("│ 5 ") ~= nil, "a long result leaves the code in view, " .. at) then
+      c.show()
+    end
+  end
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
