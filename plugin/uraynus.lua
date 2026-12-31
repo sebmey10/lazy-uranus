@@ -6,12 +6,17 @@ vim.g.loaded_uraynus = true
 local group = vim.api.nvim_create_augroup("uraynus", { clear = true })
 
 -- Notebook buffers take the kernel language's filetype (python, julia, r, ...).
--- Other .ipynb buffers (e.g. raw JSON after an error) stay json.
+-- Other .ipynb buffers (e.g. raw JSON after an error) stay json. The priority is for
+-- snacks.nvim: it calls a notebook with a few plots in the file a "bigfile", and switches off
+-- completion, folds and more.
 vim.filetype.add({
-  extension = {
-    ipynb = function(_, buf)
-      return vim.b[buf].uraynus_ft or "json"
-    end,
+  pattern = {
+    [".*%.ipynb"] = {
+      function(_, buf)
+        return buf and vim.b[buf].uraynus_ft
+      end,
+      { priority = 100 },
+    },
   },
 })
 

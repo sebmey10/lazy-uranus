@@ -127,4 +127,17 @@ do
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
+
+-- ───────────── snacks.nvim calls big files "bigfile" and switches everything off ─────────────
+do
+  local c = child.new({ setup = [[
+    vim.filetype.add({ pattern = { [".*"] = { function() return "bigfile" end } } })
+    _G.filetypes = {}
+    vim.api.nvim_create_autocmd("FileType", { callback = function(ev) table.insert(filetypes, ev.match) end })
+    vim.cmd("filetype on")
+  ]] })
+  c.open({ { "x = 1" } })
+  check(c.lua("return table.concat(filetypes, ' ')") == "python", "a notebook is never one: " .. c.lua("return vim.inspect(filetypes)"))
+  c.stop()
+end
 finish()
