@@ -157,6 +157,25 @@ do -- LazyVim restores the last cursor position, and for a new file that is line
   c.stop()
 end
 
+do -- wide characters that have no room at the end of a row
+  local c = child.new({ columns = 40, lines = 30 })
+  c.open({ { "s = '日本語のテキスト、とても長い文字列' + '🎉🎊 emoji' + 'x'  # コメント" } })
+  local open = {}
+  for width = 24, 60 do
+    c.lua("vim.o.columns = ...", width)
+    c.settle()
+    for _, line in ipairs(vim.list_slice(c.screen(), 1, 28)) do
+      if (line:find("┃") or line:find("│")) and vim.api.nvim_strwidth(line) < width then
+        open[#open + 1] = width .. ": " .. line
+      end
+    end
+  end
+  check(#open == 0, "boxes with wide characters are closed at every width " .. table.concat(open, "\n"))
+  c.keys(":set ambiwidth=double<CR>")
+  check(c.find("+--") and not c.find("┏"), "where lines are two columns wide, boxes are made of others")
+  c.stop()
+end
+
 -- ───────────── moving the cursor moves nothing else ─────────────
 do
   local c = child.new({ lines = 50 })
@@ -192,6 +211,34 @@ do
   check(where() ~= before, "a new line does make room")
   c.keys("<Esc>u")
   check(where() == before, "and undo takes it back")
+  c.stop()
+end
+
+-- ───────────── a notebook is not a big file ─────────────
+do
+  -- what snacks.nvim's bigfile (on in LazyVim) does with every file over 1.5 MB, or with more
+  -- than 1000 bytes a line: a notebook with some plots is that, its buffer isn't
+  local c = child.new({ setup = [[
+    vim.cmd("filetype on")
+    vim.filetype.add({ pattern = { [".*"] = function() return "bigfile" end } })
+    _G.types = {}
+    vim.api.nvim_create_autocmd("FileType", { callback = function(ev) table.insert(_G.types, ev.match) end })
+  ]] })
+  c.open({ { "a = 1" } })
+  c.keys(":e!<CR>")
+  local types = c.lua("return _G.types")
+  check(#types > 0 and not vim.tbl_contains(types, "bigfile"), "a notebook with plots is not a big file: " .. table.concat(types, " "))
+  c.stop()
+end
+
+-- ───────────── another plugin's input box, one row high ─────────────
+do
+  local c = child.new()
+  c.open({ { "a = 1" } })
+  c.lua([[vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true,
+    { relative = "editor", row = 5, col = 5, width = 20, height = 1, style = "minimal" })]])
+  c.keys("<C-w>c:1split<CR>")
+  check(c.errors() == "", "no room for a toolbar is no error " .. c.errors())
   c.stop()
 end
 

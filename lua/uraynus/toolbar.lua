@@ -99,9 +99,10 @@ function M.click(number)
   vim.schedule(number == KERNEL and require("uraynus.kernel").menu or M.buttons[number].fn)
 end
 
---- Show the toolbar in a window, unless it has a window bar of its own.
+--- Show the toolbar in a window, unless it has a window bar of its own or no room for one (an
+--- input box that opens has the notebook in it for a moment).
 function M.attach(win)
-  if require("uraynus.config").toolbar and vim.wo[win].winbar == "" then
+  if require("uraynus.config").toolbar and vim.wo[win].winbar == "" and api.nvim_win_get_height(win) > 1 then
     api.nvim_set_option_value("winbar", EXPR, { scope = "local", win = win })
   end
 end

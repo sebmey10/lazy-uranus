@@ -14,7 +14,6 @@ M.EXPR = "%!v:lua.require'uraynus.column'.render()"
 M.WIDTH = 6
 
 local BLANK = (" "):rep(M.WIDTH)
-local FOLDED = "%#UraynusFaint#  ▸%*   "
 
 --- What the window would show without us, as a status column format.
 local function user_column(win, format)
@@ -42,7 +41,7 @@ local function box_part(view, st, row, virtnum)
   local c = cells.drawn_at(st, row)
   local virtual = virtnum < 0
   if c and row == c.row and view.folded[c] == "all" then
-    return virtual and BLANK or FOLDED
+    return virtual and BLANK or "%#UraynusFaint#  ▸%*" .. (" "):rep(M.WIDTH - 2 - api.nvim_strwidth("▸"))
   elseif not c or c.kind ~= "code" then
     return BLANK
   end

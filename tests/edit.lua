@@ -193,6 +193,12 @@ do
   check(c.find("a = 1") and c.find("b = 2") and c.find("e = 5"), "zR opens everything")
   c.keys("zM")
   check(c.find("▸   One") and c.find("▸   Two") and not c.find("Sub") and not c.find("d = 4"), "zM closes everything")
+  local bare = c.lua([[
+    return vim.tbl_filter(function(chunk)
+      return chunk[2][1] ~= "Folded"
+    end, require("uraynus.sections").summary(buf, nb.layout(buf)[1]))
+  ]])
+  check(#bare == 0, "all of the text is on the fold's bar")
   c.keys("zR")
   to(c, 5)
   c.keys("zc")
@@ -237,4 +243,26 @@ do
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
+-- ───────────── folds after any edit are what a fresh look at every line gives ─────────────
+do
+  local c = child.new({ lines = 40 })
+  c.open({ { "# One", "markdown" }, { "a = 1\nb = 2" }, { "text\n\n## Sub\n\nmore", "markdown" }, { "c = 3" }, { "# Two", "markdown" }, { "d = 4" } })
+  math.randomseed(3)
+  local edits = { "dd", "2dd", "u", "<C-r>", "ox = 1<Esc>", "o# %%<Esc>", "o# %% [markdown]<CR># New<Esc>", "p", "P", "J", "ddp", "o# ## H<Esc>", "Vjjd", "x", " jd", " jK" }
+  local wrong = 0
+  for _ = 1, 80 do
+    c.keys(math.random(c.lua("return vim.fn.line('$')")) .. "G" .. edits[math.random(#edits)])
+    wrong = wrong + c.lua([[
+      local function levels()
+        return vim.tbl_map(vim.fn.foldlevel, vim.fn.range(1, vim.fn.line("$")))
+      end
+      local before = levels()
+      vim.cmd("setlocal foldmethod=expr")
+      return vim.deep_equal(before, levels()) and 0 or 1
+    ]])
+  end
+  check(wrong == 0, "folds are right after 80 random edits, wrong after " .. wrong)
+  c.stop()
+end
+
 finish()

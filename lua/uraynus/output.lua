@@ -90,11 +90,13 @@ end
 ---@param cs uraynus.CellState
 ---@param width integer columns of the text area
 ---@param pad string blanks as wide as everything left of the box
----@param picture fun(place: integer, image: table): table[] draws a real picture
+---@param picture fun(place: integer, image: table, above: integer): table[] draws a real
+---  picture, with so many lines above it
 ---@return table[] virtual lines
 function M.lines(cs, width, pad, picture)
   local r = cs.rendered
-  local arrow = { pad .. (cs.folded and "  ▸" or "  ▾") .. (" "):rep(GUTTER - 3), "UraynusFaint" }
+  local sign = cs.folded and "  ▸" or "  ▾"
+  local arrow = { pad .. sign .. (" "):rep(GUTTER - vim.api.nvim_strwidth(sign)), "UraynusFaint" }
   if cs.folded then
     return { { arrow, { summary(r), "UraynusFaint" } } }
   end
@@ -107,7 +109,7 @@ function M.lines(cs, width, pad, picture)
   if images.protocol() then
     for place, image in ipairs(r.images or {}) do
       real[image.line + 1] = function()
-        return picture(place, image)
+        return picture(place, image, #out)
       end
     end
   end

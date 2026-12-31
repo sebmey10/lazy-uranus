@@ -112,7 +112,7 @@ local function sections(st)
   if st.sections_tick == st.tick then
     return st.sections
   end
-  local out, open, shape = {}, {}, { st.line_count }
+  local out, open, shape = {}, {}, {}
   for _, c in ipairs(layout) do
     local found, first = {}, nil
     if c.kind == "markdown" then
@@ -142,7 +142,12 @@ function M.foldexpr(lnum)
   if not st then
     return "0"
   end
-  -- the layout as it was: Neovim asks in the middle of a change. M.sync() makes it ask again
+  if st.tick ~= api.nvim_buf_get_changedtick(api.nvim_get_current_buf()) then
+    -- Neovim asks in the middle of a change: this is about the layout as it was. M.sync() makes
+    -- it ask again for these lines
+    local asked = st.asked or { from = lnum - 1, to = lnum }
+    st.asked = { from = math.min(asked.from, lnum - 1), to = math.max(asked.to, lnum) }
+  end
   local c = cells.drawn_at(st, lnum - 1)
   local s = c and sections(st)[c]
   if not s then
@@ -167,18 +172,29 @@ function M.foldexpr(lnum)
   return (start or "") .. s.depth + 1 + (tonumber(inside) or 0)
 end
 
---- Work out the folds again after a change: a heading that comes or goes moves everything
---- below it.
+--- Work out the folds again after a change: those of the cells that changed, or all of them,
+--- since a heading or cell that comes or goes moves everything below it.
 function M.sync(buf)
   cells.layout(buf)
   local st = state(buf)
   sections(st)
-  if st.folded_shape == st.sections_shape then
-    return -- same lines, same cells, same headings
+  local changed = st.refold or st.asked
+  if not changed then
+    return
   end
-  st.folded_shape = st.sections_shape
+  local asked = st.asked or changed
+  local from, to = math.min(changed.from, asked.from), math.max(changed.to, asked.to)
+  -- and the cells next to them: what Neovim asked for meanwhile may have cut their folds short
+  local before, after = cells.drawn_at(st, from - 1), cells.drawn_at(st, to)
+  from, to = before and before.start or 0, after and after.last + 1 or to
+  local same = st.folded_shape == st.sections_shape and vim._foldupdate
+  st.refold, st.asked, st.folded_shape = nil, nil, st.sections_shape
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    if vim.wo[win].foldexpr == M.EXPR and vim.wo[win].foldmethod == "expr" then
+    if vim.wo[win].foldexpr ~= M.EXPR or vim.wo[win].foldmethod ~= "expr" then
+      -- the user's own folds
+    elseif same then
+      vim._foldupdate(win, from, to)
+    else
       api.nvim_win_call(win, function()
         vim.cmd("setlocal foldmethod=expr") -- setting it again looks at every line
       end)
@@ -261,7 +277,7 @@ function M.summary(buf, c)
     running and { "  ● running", "UraynusPromptRunning" } or failed and { "  failed", "UraynusPromptError" } or nil,
   }
   return vim.tbl_map(function(chunk)
-    return { chunk[1], { "UraynusMarkdown", chunk[2] } } -- not the italic of the comment underneath
+    return { chunk[1], { "Folded", chunk[2] } } -- on the same bar as the rest of the line
   end, chunks)
 end
 

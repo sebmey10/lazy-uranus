@@ -13,8 +13,9 @@ M.name = ""
 M.version = {}
 
 --- Write to the terminal, in step with what Neovim draws.
-function M.send(data)
-  if vim.env.TMUX then -- handed through to the terminal around it
+---@param to_tmux? boolean tmux is to read it, not the terminal around it
+function M.send(data, to_tmux)
+  if vim.env.TMUX and not to_tmux then
     data = "\27Ptmux;" .. data:gsub("\27", "\27\27") .. "\27\\"
   end
   if api.nvim_ui_send then
@@ -23,6 +24,35 @@ function M.send(data)
     io.stdout:write(data) -- Neovim 0.11
     io.stdout:flush()
   end
+end
+
+--- Is this the terminal's answer to `CSI c`? Every terminal has one.
+local function attributes(ev)
+  local answer = type(ev.data) == "table" and ev.data.sequence or ev.data or ""
+  return answer:match("^\27%[%?([%d;]+)c")
+end
+
+--- Call back when the terminal has dealt with all that was sent so far.
+---@param done fun(took: number) milliseconds
+function M.when_done(done)
+  local start, autocmd = vim.uv.hrtime(), nil
+  local function finish()
+    if autocmd then
+      api.nvim_del_autocmd(autocmd)
+      autocmd = nil
+      done((vim.uv.hrtime() - start) / 1e6)
+    end
+  end
+  autocmd = api.nvim_create_autocmd("TermResponse", {
+    group = api.nvim_create_augroup("uraynus.answer", { clear = false }),
+    callback = function(ev)
+      if attributes(ev) then
+        vim.schedule(finish)
+      end
+    end,
+  })
+  vim.defer_fn(finish, 5000) -- in case the answer got lost
+  M.send("\27[c", true)
 end
 
 --- Terminals with the Unicode placeholders of the kitty protocol: a picture is made of
@@ -82,61 +112,88 @@ function M.cell()
   return cell
 end
 
---- Ask the terminal. `changed` runs when the answer makes a difference.
+--- Ask which terminal this is. `changed` runs when pictures are to be shown in another way, or
+--- have to be sent again because it is a new one.
 ---@param changed fun()
 function M.setup(changed)
   local group = api.nvim_create_augroup("uraynus.terminal", {})
-  local asked = false
-  local function found(sixel)
+  local new, sixel = true, false
+  local function found()
     local before = M.protocol
     M.protocol = choose(sixel)
-    if M.protocol ~= before then
+    if M.protocol ~= before or new and M.protocol then
+      new = false
       changed()
     end
   end
-  local function ask()
-    if #api.nvim_list_uis() == 0 or asked then
-      return
-    end
-    asked = true
-    cell = nil
-    if not vim.env.TMUX then
-      api.nvim_create_autocmd("TermResponse", {
-        group = group,
-        callback = function(ev)
-          local answer = type(ev.data) == "table" and ev.data.sequence or ev.data or ""
-          local name = answer:match("^\27P>|(.+)")
-          if name then
-            parse(name)
-            found(false)
-          elseif answer:find("^\27%[%?[%d;]+c") then
-            if M.name == "" and vim.env.WT_SESSION then
-              M.name = "windows terminal"
-            end
-            found((";" .. answer:match("[%d;]+") .. ";"):find(";4;", 1, true) ~= nil)
-            return true -- the last answer
-          end
-        end,
-      })
-      return M.send("\27[>0q\27[c")
-    end
+  local client ---@type integer? process of the terminal that shows the tmux session
+
+  local function ask_tmux()
     -- tmux keeps the answer of the terminal around it to itself
-    vim.system({ "tmux", "display", "-p", "#{client_termtype}\n#{client_termname}" }, { text = true }, function(out)
-      local termtype, termname = (out.stdout or ""):match("^(.-)\n(.-)\n")
+    local format = "#{client_pid}\n#{client_termtype}\n#{client_termname}"
+    vim.system({ "tmux", "display", "-p", format }, { text = true }, function(out)
+      local pid, termtype, termname = (out.stdout or ""):match("^(%d+)\n(.-)\n(.-)\n")
       vim.schedule(function()
-        parse(termtype and termtype ~= "" and termtype or termname or "")
+        if not pid then
+          return -- nobody is looking
+        end
+        client, new, cell = tonumber(pid), true, nil
+        parse(termtype ~= "" and termtype or termname)
         if PLACEHOLDERS[M.name] then
           -- for this pane only
           vim.system({ "tmux", "set", "-p", "allow-passthrough", "on" }):wait(1000)
         end
-        found(false)
+        found()
       end)
     end)
+  end
+
+  if vim.env.TMUX then
+    -- another terminal can take over at any time (detach, attach), and nobody tells
+    assert(vim.uv.new_timer()):start(2000, 2000, function()
+      if client and vim.uv.kill(client, 0) ~= 0 then
+        client = nil
+      end
+      if not client then
+        ask_tmux()
+      end
+    end)
+  end
+
+  local function ask()
+    if #api.nvim_list_uis() == 0 then
+      return
+    end
+    cell = nil
+    if vim.env.TMUX then
+      ask_tmux()
+    else
+      M.send("\27[>0q\27[c")
+    end
+  end
+  if not vim.env.TMUX then
+    api.nvim_create_autocmd("TermResponse", {
+      group = group,
+      callback = function(ev)
+        local answer = type(ev.data) == "table" and ev.data.sequence or ev.data or ""
+        local name, features = answer:match("^\27P>|(.+)"), attributes(ev)
+        if name then
+          parse(name)
+          found()
+        elseif features then -- of Neovim's own question perhaps, before the name is known
+          if M.name == "" and vim.env.WT_SESSION then
+            M.name = "windows terminal"
+          end
+          sixel = (";" .. features .. ";"):find(";4;", 1, true) ~= nil
+          found()
+        end
+      end,
+    })
   end
   api.nvim_create_autocmd("UIEnter", {
     group = group,
     callback = function()
-      asked = false
+      new, client = true, nil
       ask()
     end,
   })

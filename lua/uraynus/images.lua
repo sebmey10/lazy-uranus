@@ -35,6 +35,12 @@ local KEEP_COUNT = 400
 local pictures = {} ---@type table<string, uraynus.Picture>
 local by_id = {} ---@type table<integer, uraynus.Picture>
 local clock = 0
+local on_screen = {} ---@type uraynus.Picture[]
+
+-- One picture is on its way to the terminal at a time. Over a slow connection what is typed
+-- would wait behind all of them, and an animated plot has a newer one by then.
+local underway ---@type table?
+local refused = {} ---@type fun()[] called when the next one can go
 
 --- How real pictures are shown here, or nil: block characters, or not at all.
 ---@return "kitty"|"sixel"|nil
@@ -118,7 +124,8 @@ function kitty.request(picture)
   return { canvas = { math.ceil(picture.cols * cell.width), math.ceil(picture.rows * cell.height) } }
 end
 
-function kitty.receive(picture, answer)
+---@param free fun() call it when the terminal has it all
+function kitty.receive(picture, answer, free)
   local data = answer.png
   local out = {}
   local function command(keys, payload)
@@ -133,6 +140,7 @@ function kitty.receive(picture, answer)
   for _, part in ipairs(out) do
     terminal.send(part)
   end
+  terminal.when_done(free)
 end
 
 function kitty.forget(picture)
@@ -201,26 +209,45 @@ function M.load(picture, done)
   if picture.state == "there" or picture.state == "failed" then
     return false
   end
+  if picture.state ~= "asked" and underway then
+    refused[#refused + 1] = done
+    return true
+  end
   picture.waiting[#picture.waiting + 1] = done
   if picture.state == "asked" then
     return true
   end
-  picture.state = "asked"
+  local this = {}
+  picture.state, underway = "asked", this
+  local function free()
+    if underway == this then
+      underway = nil
+      local again = refused
+      refused = {}
+      for _, f in ipairs(again) do
+        f()
+      end
+      M.show(on_screen)
+    end
+  end
   local params = { path = picture.path, width = picture.width, height = picture.height }
   params = vim.tbl_extend("error", params, backend().request(picture))
   rpc.request("for_terminal", params, function(_, answer)
     if picture.dropped then
-      return
+      return free()
     end
     picture.state = answer and "there" or "failed"
     if answer then
-      backend().receive(picture, answer)
+      backend().receive(picture, answer, free)
       M.tidy()
     end
     local waiting = picture.waiting
     picture.waiting = {}
     for _, f in ipairs(waiting) do
       f()
+    end
+    if not answer then
+      free()
     end
   end)
   return true
@@ -229,10 +256,12 @@ end
 --- These pictures are on screen now.
 ---@param shown uraynus.Picture[]
 function M.show(shown)
-  clock = clock + 1
+  clock, on_screen = clock + 1, shown
   for _, picture in ipairs(shown) do
     picture.used = clock
-    M.load(picture)
+    if not picture.dropped then
+      M.load(picture)
+    end
   end
 end
 
@@ -325,16 +354,13 @@ function M.reset()
   for _, picture in pairs(pictures) do
     picture.dropped = true
   end
-  pictures, by_id = {}, {}
+  pictures, by_id, on_screen, underway, refused = {}, {}, {}, nil, {}
 end
 
 --- Neovim quits: leave nothing behind in the terminal.
 function M.leave()
   for _, picture in pairs(pictures) do
     forget(picture)
-  end
-  if M.protocol() == "sixel" then
-    terminal.send("\27[0m\0277") -- the shell gets the colours that were stored last
   end
 end
 

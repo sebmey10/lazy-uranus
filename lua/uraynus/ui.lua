@@ -180,6 +180,38 @@ local function named_colour(name)
   return name:match("^%x%x%x%x%x%x$") and "#" .. name or get_hl("Uraynus" .. name).fg
 end
 
+--- The nearest of the 256 colours of a terminal without true colour ('notermguicolors').
+---@param colour? string|integer "#rrggbb" or 0xRRGGBB
+---@return integer?
+local function nearest(colour)
+  local rgb = type(colour) == "string" and tonumber(colour:sub(2), 16) or colour
+  if not rgb then
+    return nil
+  end
+  local c = { math.floor(rgb / 65536), math.floor(rgb / 256) % 256, rgb % 256 }
+  local function off(r, g, b)
+    return (c[1] - r) ^ 2 + (c[2] - g) ^ 2 + (c[3] - b) ^ 2
+  end
+  -- a cube of 6×6×6 colours, and 24 greys
+  local level = vim.tbl_map(function(v)
+    return v < 48 and 0 or v < 115 and 1 or math.floor((v - 35) / 40)
+  end, c)
+  local value = vim.tbl_map(function(l)
+    return l == 0 and 0 or 55 + 40 * l
+  end, level)
+  local grey = math.max(0, math.min(23, math.floor(((c[1] + c[2] + c[3]) / 3 - 3) / 10)))
+  local g = 8 + 10 * grey
+  if off(g, g, g) < off(unpack(value)) then
+    return 232 + grey
+  end
+  return 16 + 36 * level[1] + 6 * level[2] + level[3]
+end
+
+local function define(name, spec)
+  spec.ctermfg, spec.ctermbg = nearest(spec.fg), nearest(spec.bg)
+  vim.api.nvim_set_hl(0, name, spec)
+end
+
 local ATTRIBUTES = { b = "bold", i = "italic", u = "underline", r = "reverse", s = "strikethrough" }
 
 --- The highlight for a chunk from the engine. Groups whose name describes them (see
@@ -194,8 +226,8 @@ function M.resolve_hl(name)
   local fg, bg = name:match("^UraynusPx_(%w+)_(%w+)$")
   if fg then
     hl = { "UraynusFg_" .. fg, "UraynusBg_" .. bg }
-    vim.api.nvim_set_hl(0, hl[1], { fg = named_colour(fg) })
-    vim.api.nvim_set_hl(0, hl[2], { bg = named_colour(bg) })
+    define(hl[1], { fg = named_colour(fg) })
+    define(hl[2], { bg = named_colour(bg) })
   end
   local tfg, tbg, attributes = name:match("^UraynusSgr_(%w+)_(%w+)_(%a*)$")
   if tfg then
@@ -209,7 +241,7 @@ function M.resolve_hl(name)
         spec[ATTRIBUTES[a]] = true
       end
     end
-    vim.api.nvim_set_hl(0, name, spec)
+    define(name, spec)
   end
   M.defined[name] = hl
   return hl

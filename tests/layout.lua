@@ -33,8 +33,29 @@ local verify = [[
       end
     end
   end
+  for _, x in ipairs(cells.layout(buf)) do
+    for _, line in pairs(v.placed[x] or {}) do
+      count = count + #line
+    end
+  end
   local all = #vim.api.nvim_buf_get_extmarks(buf, v.ns, 0, -1, {})
   if all ~= count then return ("%d marks for %d known ones"):format(all, count) end
+  if math.random() < 0.2 then -- the same as drawing everything again
+    local function marks()
+      local out = {}
+      for i, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, v.ns, 0, -1, { details = true })) do
+        out[i] = m[2] .. "," .. m[3] .. " " .. vim.inspect(m[4]):gsub("%s+", " ")
+      end
+      table.sort(out)
+      return out
+    end
+    local before = marks()
+    view.reset(buf)
+    local after = marks()
+    for i = 1, math.max(#before, #after) do
+      if before[i] ~= after[i] then return ("mark %s\n  drawn again %s"):format(before[i], after[i]) end
+    end
+  end
   -- the same as parsing everything again
   nb.bufs[buf].tick = -1
   local full = copy()
@@ -58,6 +79,7 @@ local edits = {
   "dd", "p", "P", "yyp", "u", "u", "<C-r>", "o# %%<Esc>", "Onew<Esc>", "o<Esc>", "ccx<Esc>", "J", "dj", "3dd", "D", "x",
   ":silent! m+3<CR>", ":silent! m-3<CR>", ":t.<CR>", "Vjjd", "Vjp", "<C-v>jd", "dG", "gg", "G", ":%s/line/LINE/e<CR>", ":%s/LINE/line/e<CR>",
   "ggVG=", ":g/^$/d<CR>", ":%sort<CR>", "o# %% [markdown]<CR># text<Esc>", "i# %% <Esc>", ".", ".", "qaoq<Esc>q@a", ">>", "~",
+  "o# - **new** `item`<Esc>", "o# | c | d |<Esc>", "o# ```<Esc>", "o# [a]: http://b.c<Esc>", "o# see [a] and *b*<Esc>", "Vj",
 }
 local calls = {
   "require('uraynus.actions').insert('below')", "require('uraynus.actions').insert('above', 'markdown')",
@@ -68,8 +90,10 @@ local calls = {
 
 local list = {}
 for i = 1, 12 do
-  local kind = i % 4 == 0 and "markdown" or "code"
-  list[i] = { ("line %d a\nif b:\n    line %d c\n\nlast %d"):format(i, i, i), kind, kind == "code" and i % 2 == 0 and "out " .. i .. "\n" or nil }
+  local kind = i % 3 == 0 and "markdown" or "code"
+  local source = kind == "code" and "line %d a\nif b:\n    line %d c\n\nlast %d"
+    or "# Title %d\n- **bold** line `%d`\n\n| a | b |\n|---|---|\n| 1 | 2 |\n> quote $x$ %d"
+  list[i] = { source:format(i, i, i), kind, kind == "code" and i % 2 == 0 and "out " .. i .. "\n" or nil }
 end
 
 --- 400 edits. Returns the first problem.
@@ -77,6 +101,7 @@ local function run(c)
   for step = 1, 400 do
     local edit = math.random() < 0.75 and any(edits) or any(calls)
     local ok, problem = pcall(function()
+      c.api("input", "<Esc>") -- the last edit may have left text selected
       c.lua("vim.fn.cursor(math.random(vim.fn.line('$')), 1)")
       if vim.list_contains(edits, edit) then
         c.api("input", edit)

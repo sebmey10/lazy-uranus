@@ -39,17 +39,19 @@ local M = {}
 ---@field conceal boolean 'conceallevel' lets text be hidden
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
 ---@field drawn table<uraynus.Cell, integer> `rev` of the cell when those were made
+---@field titles table<uraynus.Cell, integer> extmark that hides the text under a long title
+---@field shown table<uraynus.Cell, table> the extmark with its virtual lines, as it was set
+---@field placed table<uraynus.Cell, table<uraynus.MarkdownLine, uraynus.PlacedLine>> extmarks of a text cell's lines
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
 ---@field room table<uraynus.Cell, integer> virtual lines a running cell had before
 ---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
 ---@field visual boolean text is being selected
 ---@field pictures table<uraynus.Cell, table<any, uraynus.Picture>> the pictures in its virtual lines
+---@field spots table<uraynus.Cell, string> where in those lines they are
 ---@field below table<uraynus.Cell, integer> virtual lines of markdown under a text cell's last line
 ---@field selected? integer[] first and last selected row
 ---@field top? integer rows on screen
 ---@field bottom_row? integer
----@field lines_drawn integer in this redraw
----@field drew_top? boolean the first line was among them
 local View = {}
 View.__index = View
 
@@ -127,8 +129,10 @@ end
 function View:draw_over(row, chunks)
   local c = cells.drawn_at(state(self.buf), row)
   local bare = c.kind ~= "code" and self.folded[c] ~= "all" -- a box or a fold shows the cursor well enough
-  local combine = self.visual or bare and row == self.row
-  if bare and not self.visual then -- the cursor belongs at the left, not in text one can't see
+  local selected = self.visual and self.selected
+  selected = selected and selected[1] <= row and row <= selected[2]
+  local combine = selected or bare and row == self.row
+  if bare and not selected then -- the cursor belongs at the left, not in text one can't see
     put(self.buf, row, 0, { end_col = #text_at(self.buf, row), conceal = "" })
   end
   put(self.buf, row, 0, { virt_text = chunks, virt_text_win_col = 0, hl_mode = combine and "combine" or "replace" })
@@ -152,8 +156,9 @@ function View:draw_right(c, row)
     return edge(0, size)
   end
   local text = text_at(self.buf, row)
-  --- Is there text in this column? A line that is broken at a word leaves some free at the
-  --- end of the row; to Neovim they belong to the character before them.
+  --- Is there text in this column, the last one of a row? A line that is broken at a word
+  --- leaves some free at the end of the row; to Neovim they belong to the character before them.
+  --- So does a wide character that has no room there and goes to the next row.
   local function taken(virtcol)
     local col = vim.fn.virtcol2col(self.win, lnum, virtcol)
     local char = vim.fn.strcharpart(text:sub(col), 0, 1)
@@ -259,8 +264,9 @@ end
 --- it takes the place of stays: an animated plot must not blink.
 ---@param place any which of the cell's pictures it is
 ---@param image {path: string, width: integer, height: integer}
+---@param above integer virtual lines in front of it
 ---@return table[] virtual lines
-function View:picture(c, place, image)
+function View:picture(c, place, image, above)
   local picture = images.get(image, math.min(self.width - 1, config.image_max_width), self.picture_rows)
   local old = self.old_pictures and self.old_pictures[place]
   if old and old ~= picture and old.state == "there" and images.load(picture, function()
@@ -270,6 +276,7 @@ function View:picture(c, place, image)
   end
   self.pictures[c] = self.pictures[c] or {}
   self.pictures[c][place] = picture
+  self.spots[c] = ("%s %s+%d"):format(self.spots[c] or "", place, above)
   return images.rows(picture)
 end
 
@@ -285,7 +292,7 @@ function View:text_pictures(c, line, i)
       if found and found.lines then
         vim.list_extend(out, output.blocks(found.lines))
       elseif found then
-        vim.list_extend(out, self:picture(c, i .. ":" .. k, found))
+        vim.list_extend(out, self:picture(c, i .. ":" .. k, found, #out))
       elseif note then
         local name = vim.fs.basename(wanted.source):sub(1, 40)
         out[#out + 1] = { { ("▣ %s: %s"):format(name, note), "UraynusFaint" } }
@@ -322,8 +329,8 @@ function View:lines_after(c)
   end
   local cs = self:state_of(c)
   if output.has(cs) then
-    local function picture(place, image)
-      return self:picture(c, place, image)
+    local function picture(place, image, above)
+      return self:picture(c, place, image, #lines + above)
     end
     for i, line in ipairs(output.lines(cs, self.width, self.pad, picture)) do
       lines[#lines + 1], parts[#parts + 1] = line, i == 1 and "fold" or "output"
@@ -341,11 +348,73 @@ function View:lines_after(c)
   return lines, parts
 end
 
-function View:clear(c)
+function View:clear_marks(c)
   for _, id in ipairs(self.marks[c] or {}) do
     api.nvim_buf_del_extmark(self.buf, self.ns, id)
   end
-  self.marks[c], self.parts[c], self.drawn[c], self.pictures[c] = nil, nil, nil, nil
+  self.marks[c] = nil
+end
+
+--- Set the marks of a text cell's lines: of those that look different now, since this happens
+--- for every move of the cursor.
+function View:place_text(c)
+  local before, now = self.placed[c] or {}, {}
+  local placed
+  local function is_at(m, row)
+    return vim.deep_equal(api.nvim_buf_get_extmark_by_id(self.buf, self.ns, m[1], {}), { row, m[2] })
+  end
+  local function start(line, row, look)
+    placed = before[line]
+    if placed and placed.look == look and #line.pictures == 0 then
+      if #placed == 0 or is_at(placed[1], row) and is_at(placed[#placed], row) then
+        before[line], now[line] = nil, placed
+        return placed, true
+      end
+    end
+    placed = { look = look }
+    now[line] = placed
+    return placed, false
+  end
+  local function set(row, col, opts)
+    opts.undo_restore = false
+    placed[#placed + 1] = { api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts), col }
+  end
+  local function picture(line, i)
+    return self:text_pictures(c, line, i)
+  end
+  local hide = config.conceal_markdown and self.conceal
+  self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, hide, start, set, picture)
+  self:clear_text(before)
+  self.placed[c] = now
+end
+
+---@param lines? table<uraynus.MarkdownLine, uraynus.PlacedLine>
+function View:clear_text(lines)
+  for _, placed in pairs(lines or {}) do
+    for _, m in ipairs(placed) do
+      api.nvim_buf_del_extmark(self.buf, self.ns, m[1])
+    end
+  end
+end
+
+--- Are these the virtual lines a code cell has already, at the same place?
+function View:has_lines(c, row, opts)
+  local id, old = (self.marks[c] or {})[1], self.shown[c]
+  local at = id and old and api.nvim_buf_get_extmark_by_id(self.buf, self.ns, id, {})[1]
+  return at == row and old.virt_lines_above == opts.virt_lines_above and vim.deep_equal(old.virt_lines, opts.virt_lines)
+end
+
+--- Hide the text under a long title, or it would take several rows.
+function View:hide_title(c)
+  local title = c.row and not (self.inserting and self.row == c.row) and text_at(self.buf, c.row) or ""
+  local id = self.titles[c]
+  if #title >= self.width then
+    local opts = { id = id, end_col = #title, conceal = "", undo_restore = false }
+    self.titles[c] = api.nvim_buf_set_extmark(self.buf, self.ns, c.row, 0, opts)
+  elseif id then
+    api.nvim_buf_del_extmark(self.buf, self.ns, id)
+    self.titles[c] = nil
+  end
 end
 
 --- Rebuild the virtual lines of one cell.
@@ -355,29 +424,26 @@ function View:update(c)
   elseif not self.room[c] then
     self.room[c] = #(self.parts[c] or {})
   end
-  self.old_pictures = self.pictures[c]
-  self:clear(c)
+  self.old_pictures, self.pictures[c], self.spots[c] = self.pictures[c], nil, nil
   local marks = {}
   local function mark(row, col, opts)
     opts.undo_restore = false
     marks[#marks + 1] = api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts)
   end
-  local title = c.row and not (self.inserting and self.row == c.row) and text_at(self.buf, c.row) or ""
-  if #title >= self.width then
-    mark(c.row, 0, { end_col = #title, conceal = "" }) -- or it would take several rows
-  end
+  self:hide_title(c)
   if c.kind ~= "code" then
+    self:clear_marks(c)
     if c.markdown_text ~= c.text then
       c.markdown_text = c.text
       c.markdown = markdown.parse(c.text, state(self.buf).comment, c.kind == "raw", function()
-        c.markdown_text = nil
+        c.markdown_text, c.markdown = nil, nil
         M.touch(self.buf, c)
-      end)
+      end, c.markdown)
     end
-    local hide = config.conceal_markdown and self.conceal
-    self.below[c] = markdown.place(c.markdown, c.first, self.row, self.selected, self.width - 1, hide, mark, function(line, i)
-      return self:text_pictures(c, line, i)
-    end)
+    self:place_text(c)
+  elseif self.placed[c] then
+    self:clear_text(self.placed[c]) -- it was a text cell
+    self.placed[c] = nil
   end
 
   local folded, last
@@ -399,15 +465,24 @@ function View:update(c)
   elseif above and last == c.last then -- the fold took the blank line before the next cell too
     lines, parts = { { { "" } } }, { "gap" }
   end
-  if #lines > 0 then
-    mark(row, 0, {
-      virt_lines = lines,
-      virt_lines_leftcol = true,
-      virt_lines_above = above,
-      -- in front of virtual lines others put at the same place, but after markdown's own
-      right_gravity = c.kind ~= "code",
-    })
+  local below = {
+    virt_lines = lines,
+    virt_lines_leftcol = true,
+    virt_lines_above = above,
+    -- in front of virtual lines others put at the same place, but after markdown's own
+    right_gravity = c.kind ~= "code",
+  }
+  if c.kind == "code" and self:has_lines(c, row, below) then
+    marks = self.marks[c] -- while typing: setting them again draws all of the window
+  else
+    if c.kind == "code" then
+      self:clear_marks(c)
+    end
+    if #lines > 0 then
+      mark(row, 0, below)
+    end
   end
+  self.shown[c] = below
   self.marks[c], self.parts[c], self.drawn[c] = marks, parts, c.rev
 end
 
@@ -624,7 +699,14 @@ function View:sync()
     self.removals = st.removals
     for c in pairs(self.marks) do
       if c.gone then
-        self:clear(c)
+        self:clear_marks(c)
+        self:clear_text(self.placed[c])
+        self.placed[c] = nil
+        if self.titles[c] then
+          api.nvim_buf_del_extmark(self.buf, self.ns, self.titles[c])
+          self.titles[c] = nil
+        end
+        self.parts[c], self.drawn[c], self.shown[c], self.pictures[c], self.spots[c] = nil, nil, nil, nil, nil
       end
     end
   end
@@ -831,8 +913,11 @@ function M.attach(win)
     room = {},
     folded = {},
     pictures = {},
+    spots = {},
+    titles = {},
+    shown = {},
+    placed = {},
     below = {},
-    lines_drawn = 0,
   }, View)
   if api.nvim__ns_set then -- else a notebook in two windows shows the outputs of both in each
     api.nvim__ns_set(v.ns, { wins = { win } })
@@ -870,7 +955,7 @@ function M.reset(buf)
   images.forget_sources(buf)
   for _, v in ipairs(views_of(buf)) do
     api.nvim_buf_clear_namespace(buf, v.ns, 0, -1)
-    v.marks, v.drawn, v.parts, v.room, v.pictures = {}, {}, {}, {}, {}
+    v.marks, v.titles, v.placed, v.drawn, v.parts, v.room, v.pictures = {}, {}, {}, {}, {}, {}, {}
     v.cell, v.row = nil, nil
     v:sync()
   end
@@ -907,7 +992,7 @@ local function on_win(_, win, buf, top, bottom)
   if v.row ~= lnum - 1 then
     M.schedule(buf) -- it moves without an event while one searches, jumps with labels, …
   end
-  v.drawing, v.top, v.bottom_row, v.lines_drawn, v.drew_top = true, top, bottom, 0, false
+  v.drawing, v.top, v.bottom_row = true, top, bottom
   v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
   if win == api.nvim_get_current_win() then
     local first = vim.fn.foldclosed(lnum)
@@ -941,7 +1026,7 @@ local function places()
       if v and v.bottom_row then
         for c in v:cells_on_screen(top) do
           if v.pictures[c] then
-            place[#place + 1] = v.marks[c][#v.marks[c]] -- another one each time its lines are made
+            place[#place + 1] = v.spots[c]
             local bottom = math.min(v:bottom(c), lines - 1)
             if bottom >= top then
               place[#place + 1] = api.nvim_win_text_height(win, { start_row = top, end_row = bottom }).all
@@ -957,12 +1042,10 @@ end
 
 --- Hand the pictures on screen to the terminal.
 local function show_pictures()
-  local shown, everything, narrow, with_pictures = {}, false, false, {}
+  local shown, narrow, with_pictures = {}, false, {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local v = M.views[win]
     if v and v.bottom_row then
-      -- the first line and several others: perhaps the screen was cleared
-      everything = everything or v.drawing and v.drew_top and v.lines_drawn >= math.min(5, v.bottom_row - v.top)
       narrow = narrow or v.width + v.textoff < vim.o.columns
       for c in v:cells_on_screen(v.top) do
         images.fetch(c)
@@ -979,7 +1062,7 @@ local function show_pictures()
   end
   images.show(shown)
   if images.protocol() == "sixel" then
-    sixel.after(places(), everything, narrow, with_pictures)
+    sixel.after(places(), narrow, with_pictures)
   end
 end
 
@@ -1007,10 +1090,7 @@ api.nvim_set_decoration_provider(ns, {
   on_win = on_win,
   on_end = on_end,
   on_line = function(_, win, _, row)
-    local v = M.views[win]
-    v.lines_drawn = v.lines_drawn + 1
-    v.drew_top = v.drew_top or row == v.top
-    v:draw_line(row)
+    M.views[win]:draw_line(row)
   end,
 })
 

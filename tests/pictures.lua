@@ -12,10 +12,17 @@ local PNG = "iVBORw0KGgoAAAANSUhEUgAAALQAAAC+AQMAAACmmLcXAAAABlBMVEUAAADIKChSM3h
 --- A notebook with a plot between two prints, in a Neovim that notes what it sends.
 local function open(protocol, size)
   local c = child.new(vim.tbl_extend("force", { lines = 24, setup = ([[
-    require("uraynus").setup({ images = "%s" })
+    require("uraynus").setup({ images = %s })
     _G.sent = {}
-    require("uraynus.terminal").send = function(data) table.insert(_G.sent, data) end
-  ]]):format(protocol) }, size or {}))
+    require("uraynus.terminal").send = function(data)
+      table.insert(_G.sent, data)
+      if data:find("\27[c", 1, true) then -- "are you there?"
+        vim.defer_fn(function()
+          vim.api.nvim_exec_autocmds("TermResponse", { data = { sequence = "\27[?62;4;22c" } })
+        end, _G.distance or 0)
+      end
+    end
+  ]]):format(vim.inspect(protocol)) }, size or {}))
   local function out(text)
     return { output_type = "stream", name = "stdout", text = text }
   end
@@ -114,6 +121,16 @@ if vim.api.nvim_ui_send then
   check(c.sent() == "", "typing elsewhere paints nothing")
 
   c.keys("<Esc>")
+  c.lua("vim.api.nvim_win_set_cursor(0, { nb.layout(buf)[1].first + 1, 0 }) vim.wo.relativenumber = true")
+  c.sent()
+  c.keys("ihello")
+  check(c.sent() == "", "and so does typing in the cell that shows it")
+  c.keys("<Esc>jk")
+  c.lua("vim.api.nvim__redraw({ win = 0, valid = false })")
+  check(c.sent() == "", "or drawing the window again")
+  c.keys("u")
+  c.lua("vim.wo.relativenumber = false")
+  c.sent()
 
   -- a window on top: the rows it covers are painted around it
   c.lua([[
@@ -143,6 +160,15 @@ if vim.api.nvim_ui_send then
   c.lua("vim.api.nvim_win_close(_G.zen, true)")
   vim.wait(100)
   check(#painted(c.sent()) == 10, "and behind it when that closes")
+  -- other colours for a window that isn't the current one: Neovim writes its blanks again
+  c.lua([[
+    vim.api.nvim_set_hl(0, "NormalNC", { fg = "#111111", bg = "#eeeeee" })
+    _G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true,
+      { relative = "editor", row = 0, col = 60, width = 5, height = 1, style = "minimal" })
+  ]])
+  check(#painted(c.sent()) == 10, "painted again when the window gets other colours")
+  c.lua("vim.api.nvim_win_close(_G.float, true)")
+  check(#painted(c.sent()) == 10, "and its own ones back")
 
   c.keys(":tabnew<CR>")
   paint, wiped = painted(c.sent())
@@ -151,9 +177,110 @@ if vim.api.nvim_ui_send then
   check(#painted(c.sent()) == 10, "painted again after that")
   c.keys(":mode<CR>")
   check(#painted(c.sent()) == 10, "and when the screen is cleared")
+  c.lua("vim.api.nvim_exec_autocmds('VimSuspend', {})")
+  check(c.sent():find("\27[0m\0277", 1, true) ~= nil, "<C-z> leaves no colours to the shell")
   c.lua("require('uraynus.actions').toggle_output(nb.layout(buf)[1])")
   paint, wiped = painted(c.sent())
   check(#paint == 0 and #wiped == 10, "a folded output takes its picture along")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+-- a terminal at the other end of a slow connection
+if vim.api.nvim_ui_send then
+  local c = open("sixel")
+  c.lua("_G.distance = 200")
+  c.keys("<C-e>")
+  c.sent()
+  c.keys("<C-e>")
+  c.keys("<C-y>")
+  local paint, wiped = painted(c.sent())
+  check(#paint == 0 and #wiped == 10, "nothing is painted before it has answered")
+  vim.wait(500)
+  paint = painted(c.sent())
+  check(#paint == 10 and paint[1] == c.find("before") + 1, "all of it after that, where it is now")
+  c.keys("<C-e>")
+  check(#painted(c.sent()) == 0, "and from then on when the screen is still")
+  vim.wait(300)
+  check(#painted(c.sent()) == 10, "it is")
+  c.stop()
+end
+
+do -- the same with the kitty protocol: an animated plot
+  local c = open("kitty")
+  c.sent()
+  c.lua("_G.distance = 300")
+  local function frame(n)
+    c.lua([[
+      local st, n = nb.bufs[buf], ...
+      local shown = st.cells.a.rendered.images[1]
+      _G.file = _G.file or shown.path
+      local path = _G.file .. n .. ".png"
+      vim.fn.writefile(vim.fn.readfile(_G.file, "b"), path, "b")
+      st.cells.a.rendered.images = { vim.tbl_extend("force", shown, { path = path }) }
+      view.touch(buf, nb.layout(buf)[1])
+    ]], n)
+    vim.wait(50)
+  end
+  for n = 1, 4 do
+    frame(n)
+  end
+  local _, count = c.sent():gsub("a=t,", "")
+  check(count == 1, "one picture is on its way at a time, not " .. count)
+  vim.wait(900)
+  _, count = c.sent():gsub("a=t,", "")
+  local path = c.lua([[
+    local id = vim.api.nvim__inspect_cell(1, ...)[2].foreground
+    local first = nb.layout(buf)[1]
+    for _, v in pairs(view.views) do
+      for _, picture in pairs(v.pictures[first]) do
+        return picture.id == id and picture.path
+      end
+    end
+  ]], c.find("before"), select(2, c.find("before")) - 1)
+  check(count == 1 and path:find("4%.png$") ~= nil, "after it the newest one, those between are left out")
+  check(c.errors() == "", "no errors " .. c.errors())
+  c.stop()
+end
+
+-- tmux: detached, and attached again in a new terminal
+if vim.fn.has("win32") == 0 then
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir)
+  -- answers as the real one does: the process of the terminal, and what that is
+  vim.fn.writefile({ "#!/bin/sh", 'case "$*" in *display*) cat ' .. dir .. "/client;; esac" }, dir .. "/tmux")
+  vim.fn.setfperm(dir .. "/tmux", "rwxr-xr-x")
+  local function attach(name)
+    local job = vim.fn.jobstart({ "sleep", "60" })
+    vim.fn.writefile({ vim.fn.jobpid(job), name, "xterm-256color" }, dir .. "/client")
+    return job
+  end
+  local job = attach("ghostty 1.4.0")
+  local path = vim.env.PATH
+  vim.env.PATH, vim.env.TMUX = dir .. ":" .. path, "/tmp/tmux,1,0"
+  local c = open(true)
+  vim.env.PATH, vim.env.TMUX = path, nil
+  local function wait_for(text)
+    local all = ""
+    vim.wait(6000, function()
+      all = all .. c.sent()
+      return all:find(text, 1, true) ~= nil
+    end, 100)
+    return all
+  end
+  check(wait_for("a=t,"):find("a=t,", 1, true) ~= nil, "tmux: the picture is sent to the terminal around it")
+  vim.fn.jobstop(job)
+  vim.fn.writefile({ "", "", "" }, dir .. "/client")
+  vim.wait(2500)
+  job = attach("ghostty 1.4.0")
+  check(wait_for("a=t,"):find("a=t,", 1, true) ~= nil, "and to the next one")
+  vim.fn.jobstop(job)
+  attach("foot(1.16.2)")
+  vim.wait(6000, function()
+    return c.lua("return require('uraynus.images').protocol() == nil")
+  end, 100)
+  c.settle()
+  check(c.find("before") and not table.concat(c.screen()):find(vim.fn.nr2char(0x10EEEE), 1, true), "one that can't show it gets characters")
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
@@ -174,6 +301,15 @@ do
   check(c.sent() == "", "nothing is sent for block characters")
   local top, bottom = c.find("before"), c.find("after")
   check(top and (not bottom or bottom - top > 5), "the picture is drawn with them")
+  local colours = c.lua([[
+    local resolve = require("uraynus.ui").resolve_hl
+    local out = {}
+    for i, rgb in ipairs({ "ff0000", "1f77b4", "808080", "000000", "ffffff" }) do
+      out[i] = vim.api.nvim_get_hl(0, { name = resolve("UraynusPx_" .. rgb .. "_none")[1] }).ctermfg
+    end
+    return out
+  ]])
+  check(vim.deep_equal(colours, { 196, 31, 244, 16, 231 }), "in colour with 256 of them too: " .. table.concat(colours, " "))
   c.stop()
 end
 
@@ -208,6 +344,9 @@ do
     end
   end
   check(answer("\27P>|foot(1.20.1)", "\27[?62;22c")[2] == "blocks", "no sixel when the terminal has it turned off")
+  -- over ssh the answer to Neovim's own question comes after ours was asked
+  local late = answer("\27[?62;4;22c", "\27P>|ghostty 1.4.0", "\27[?62;22c")
+  check(late[1] == "ghostty" and late[2] == "kitty", "an answer to an earlier question isn't the last one")
   c.stop()
 end
 

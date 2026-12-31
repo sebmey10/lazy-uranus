@@ -11,7 +11,8 @@ What is planned, and what is there. An item is ticked when it is tested.
 - [ ] Export to HTML / PDF through nbconvert
 - [ ] Widgets one can use (sliders, buttons): they are shown as text
 - [ ] HTML tables in text cells (`<table>`): shown as text
-- [ ] Sixel in WezTerm and Windows Terminal: works on paper, try it and turn it on
+- [ ] Sixel in WezTerm and Windows Terminal: turn it on. It works in a WezTerm of December 2026
+      (scrolling, menus, splits); its 2024 release and Windows Terminal haven't been tried
 
 ## Files
 - [x] Open, create and save `.ipynb` without changing what wasn't edited; nbformat 2 and 3

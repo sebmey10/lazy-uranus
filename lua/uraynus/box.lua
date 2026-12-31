@@ -13,12 +13,15 @@ local M = {}
 
 local HEAVY = { tl = "┏", tr = "┓", bl = "┗", br = "┛", h = "━", v = "┃" }
 local THIN = { tl = "╭", tr = "╮", bl = "╰", br = "╯", h = "─", v = "│" }
+--- With 'ambiwidth' "double" those are two columns wide.
+local ASCII = { tl = "+", tr = "+", bl = "+", br = "+", h = "-", v = "|" }
 
 ---@return table characters, string highlight
 function M.border(view, c)
   local selected = c == view.cell
   local heavy = config.border == "heavy" or config.border == "auto" and selected
-  return heavy and HEAVY or THIN, selected and "UraynusCellBorderActive" or "UraynusCellBorder"
+  local lines = heavy and HEAVY or THIN
+  return vim.o.ambiwidth == "double" and ASCII or lines, selected and "UraynusCellBorderActive" or "UraynusCellBorder"
 end
 
 --- The button in the left column. Every cell has one, but only the selected cell and
@@ -186,7 +189,7 @@ function M.side(view, c, button)
   if button then
     text, hl = M.button(view, c)
   end
-  return { { b.v, border }, { " " .. text .. "   ", hl } }
+  return { { b.v, border }, { " " .. text .. (" "):rep(4 - api.nvim_strwidth(text)), hl } }
 end
 
 --- The left ends of the edges.

@@ -241,3 +241,17 @@ date, decision, why, what it rules out.
     with `<C-g>u`: Vim's undo history breaks otherwise (E438).
 70. **In a closed fold the cursor waits in the first line** and goes back when it opens. Neovim
     draws it too high when virtual lines come before the fold.
+71. **Pictures are sent no faster than the terminal takes them** (2026-12-31). A screen of plots is
+    100 KB, and over ssh what is typed waits behind all of it: 8 to 20 s at 1 Mbit/s. After a
+    picture the terminal is asked for its attributes (`CSI c`, which every terminal answers);
+    until the answer comes nothing more is sent, and then only what is wanted by that time.
+    When answers take long, foot's pictures come back once the screen has been still for 150 ms.
+72. **A cleared screen is recognised by looking**: at the start of a redraw Neovim's own grid is
+    blank then. The guess before ("many lines were drawn") painted every plot again for each
+    letter typed next to it.
+73. **In tmux the terminal can change at any time** (detach, attach). Nobody tells, so every two
+    seconds it is checked that the tmux client is still the same process; that starts nothing.
+74. **What a change costs depends on the cell, not on the notebook**: language servers' text,
+    folds and the look of text cells are kept per cell and line. Folds are only worked out as a
+    whole when cells or headings come or go. In a large notebook a letter costs about 1 ms of
+    ours; Treesitter and language servers take as long as in any large Python file.

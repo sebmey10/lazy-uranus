@@ -183,6 +183,13 @@ local function update(buf, st, first, last, new_last)
     end
   end
 
+  -- the rows whose folds sections.lua has to work out again, in one range
+  local r = st.refold or { from = from, to = to }
+  if st.refold and r.to >= last then
+    r.to = r.to + delta
+  end
+  st.refold = { from = math.min(r.from, from), to = math.max(r.to, to) }
+
   if cells[j + 1] and cells[j + 1].start == last then
     cells[j + 1].rev = cells[j + 1].rev + 1 -- what hangs on its first line may have stayed behind
   end
@@ -205,6 +212,11 @@ function M.changed(buf, tick, first, last, new_last)
   local st = state(buf)
   if tick <= st.tick then
     return -- already read: another plugin's handler ran first and asked for the layout
+  end
+  local asked = st.asked
+  if asked then -- see sections.foldexpr(); about this change or an earlier one
+    local more = new_last - last
+    asked.from, asked.to = math.max(asked.from + math.min(more, 0), 0), asked.to + math.max(more, 0)
   end
   local p = st.pending
   if p then
