@@ -71,20 +71,26 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install ipykernel matplotlib pandas basedpyright ruff
+      - run: python -m pip install ipykernel ipywidgets tqdm matplotlib pandas basedpyright ruff
       - uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
           version: ${{ matrix.nvim }}
       - run: cargo build --release --locked
-      # A suite quits Neovim itself; `cq` (exit code 1) is only reached when it crashed.
-      - run: nvim --headless -u NONE -c "luafile tests/install.lua" -c cq
-      - run: nvim --headless -u NONE -c "luafile tests/e2e.lua" -c cq
-      - run: nvim --headless -u NONE -c "luafile tests/kernel_ops.lua" -c cq
-      - run: nvim --headless -u NONE -c "luafile tests/features.lua" -c cq
-      - run: nvim --headless -u NONE -c "luafile tests/lsp.lua" -c cq
-      - run: nvim --headless -u NONE -c "luafile tests/complete.lua" -c cq
-      - if: runner.os == 'Linux'
-        uses: astral-sh/setup-uv@v10.4.2
-      - if: runner.os == 'Linux'
-        run: nvim --headless -u NONE -c "luafile tests/auto_env.lua" -c cq
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: runner.os == 'Linux'
+      - name: Lua suites
+        run: |
+          failed=
+          for suite in tests/*.lua; do
+            # needs uv and a machine without a Python kernel of its own
+            [ "$suite" = tests/auto_env.lua ] && [ "$RUNNER_OS" != Linux ] && continue
+            echo "::group::$suite"
+            # A suite quits Neovim itself; `cq` (exit code 1) is only reached when it crashed.
+            nvim --headless -u NONE -c "luafile $suite" -c cq || failed="$failed $suite"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+      - name: Engine tests
+        if: runner.os == 'Linux' && hashFiles('tests/engine/run.py') != ''
+        run: python tests/engine/run.py
