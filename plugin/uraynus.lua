@@ -74,10 +74,23 @@ vim.api.nvim_create_autocmd("ColorScheme", {
       require("uraynus.rpc").configure() -- plots are recoloured to match the theme
     end
     if package.loaded["uraynus.view"] then
-      for buf in pairs(require("uraynus.notebook").bufs) do
-        require("uraynus.view").reset(buf)
-      end
+      require("uraynus.view").reset_all()
     end
+  end,
+})
+
+-- Tables are laid out for the width there is.
+local resized = 0
+vim.api.nvim_create_autocmd("VimResized", {
+  group = group,
+  callback = function()
+    resized = resized + 1
+    local this = resized
+    vim.defer_fn(function()
+      if this == resized and package.loaded["uraynus.rpc"] then
+        require("uraynus.rpc").configure()
+      end
+    end, 150)
   end,
 })
 
@@ -112,6 +125,7 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
   callback = function()
     if package.loaded["uraynus.rpc"] then
       require("uraynus.recovery").leave() -- before the engine goes
+      require("uraynus.images").leave()
       require("uraynus.rpc").stop(1500)
     end
   end,

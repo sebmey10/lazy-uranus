@@ -683,7 +683,8 @@ impl Notebook {
 }
 
 impl Cell {
-    fn attachment(&self, name: &str) -> Option<&Value> {
+    /// A picture kept in the cell, by mime type.
+    pub fn attachment(&self, name: &str) -> Option<&Value> {
         self.extra.get("attachments")?.get(name)
     }
 }

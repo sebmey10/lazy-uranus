@@ -11,6 +11,7 @@ mod handlers;
 mod kernel;
 mod notebook;
 mod outputs;
+mod pictures;
 mod recovery;
 mod render;
 mod run;
@@ -144,6 +145,17 @@ async fn requests(app: &Shared) {
                     "connect" => connect(&app, &req).await,
                     _ => ask_kernel(&app, &req).await,
                 };
+                reply(&app.out, req.id, answer);
+            });
+            continue;
+        }
+        if matches!(req.method.as_str(), "picture" | "for_terminal") {
+            // takes a moment, or waits for a web server
+            let app = app.clone();
+            tokio::task::spawn_blocking(move || {
+                let work = || pictures::answer(&app, &req.method, &req.params);
+                let answer = catch_unwind(AssertUnwindSafe(work))
+                    .unwrap_or_else(|_| Err(anyhow!("can't read this picture")));
                 reply(&app.out, req.id, answer);
             });
             continue;

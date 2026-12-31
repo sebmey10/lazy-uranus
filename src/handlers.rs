@@ -176,10 +176,10 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
 
         "output_text" => output_text(st, p),
 
-        "sixel" => {
-            drop(guard);
-            let data = render::sixel(p).context("not a picture")?;
-            Ok(json!({ "data": data }))
+        "maths" => {
+            let one = |source: String| render::maths(&source);
+            let sources = p_list(p, "sources").unwrap_or_default();
+            Ok(sources.into_iter().map(one).collect())
         }
 
         "export" => {
@@ -194,12 +194,22 @@ pub fn handle_request(app: &Shared, req: &Request) -> Result<Value> {
     }
 }
 
+/// Answers with the outputs that look different now.
 fn configure(st: &mut State, p: &Value) -> Value {
-    st.render.configure(p);
     if let Some(auto) = p["auto_kernel"].as_bool() {
         st.auto_kernel = auto;
     }
-    json!(true)
+    let before = st.render.clone();
+    st.render.configure(p);
+    if st.render == before {
+        return json!([]);
+    }
+    let opts = &st.render;
+    let cells = st.docs.iter().flat_map(|(nb_id, doc)| {
+        let cells = doc.nb.cells.iter().filter(|c| !c.outputs.is_empty());
+        cells.map(move |c| cell_payload(doc, nb_id, &c.id, opts))
+    });
+    cells.collect()
 }
 
 fn open(st: &mut State, p: &Value) -> Result<Value> {

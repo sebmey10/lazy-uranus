@@ -96,6 +96,16 @@ rpc.handlers.cell = function(p)
   end
 end
 
+--- An output looks different now: other colours, another width.
+rpc.handlers.redrawn = function(p)
+  local buf, st = notebook().by_path(p.nb)
+  local cs = st and st.cells[p.cell]
+  if cs then
+    cs.rendered = p.rendered
+    view.touch(buf, cells.by_id(buf, p.cell))
+  end
+end
+
 --- Nothing is running any more (restart, engine gone).
 function M.forget_running(buf)
   local st = notebook().bufs[buf]

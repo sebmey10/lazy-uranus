@@ -175,17 +175,20 @@ impl Server {
 static ROOTS: LazyLock<Vec<rustls::pki_types::CertificateDer<'static>>> =
     LazyLock::new(|| rustls_native_certs::load_native_certs().certs);
 
-static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
+pub fn tls() -> ureq::tls::TlsConfig {
     use ureq::tls::{Certificate, RootCerts, TlsConfig};
     let roots = ROOTS.iter().map(|c| Certificate::from_der(c).to_owned());
-    let tls = TlsConfig::builder()
+    TlsConfig::builder()
         .root_certs(RootCerts::Specific(Arc::new(roots.collect())))
-        .build();
+        .build()
+}
+
+static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         .http_status_as_error(false)
         .proxy(None) // the websocket can't use one either
-        .tls_config(tls);
+        .tls_config(tls());
     config.build().into()
 });
 

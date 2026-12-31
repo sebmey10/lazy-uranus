@@ -9,6 +9,11 @@ function M.setup(opts)
   require("uraynus.ui").setup_highlights()
   require("uraynus.lsp").setup()
   require("uraynus.toolbar").setup_statusline()
+  require("uraynus.terminal").setup(function()
+    require("uraynus.images").reset()
+    require("uraynus.rpc").configure()
+    require("uraynus.view").reset_all()
+  end)
   M._setup_done = true
 end
 

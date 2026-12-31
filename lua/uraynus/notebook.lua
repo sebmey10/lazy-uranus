@@ -222,9 +222,6 @@ function M.read(buf, path, recover)
     return recovery.open_raw(buf, path, err)
   end
   local old = M.bufs[buf]
-  for _, cs in pairs(old and old.cells or {}) do
-    require("uraynus.images").close(cs)
-  end
   M.bufs[buf] = {
     nb = res.nb,
     comment = res.comment,
@@ -379,9 +376,6 @@ function M.detach(buf)
     if view.views[win].buf == buf then
       view.detach(win)
     end
-  end
-  for _, cs in pairs(st.cells) do
-    require("uraynus.images").close(cs)
   end
   M.bufs[buf] = nil
   vim.b[buf].uraynus, vim.b[buf].uraynus_ft = nil, nil
