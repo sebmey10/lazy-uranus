@@ -254,8 +254,32 @@ else
   vim.lsp.buf.format({ timeout_ms = 3000 })
   vim.wait(1000)
   check(text(buf) == want, "vim.lsp.buf.format() is as safe")
+
+  -- gq: a code cell is formatted, prose is wrapped with its comment leader
+  api.nvim_buf_set_lines(buf, 8, 9, false, { "y = {  'a':1 }" })
+  api.nvim_win_set_cursor(0, { 9, 0 })
+  vim.cmd("normal! gqq")
+  check(text(buf) == want, "gq formats the cell")
+  vim.bo[buf].textwidth = 30
+  api.nvim_buf_set_lines(buf, 1, 2, false, { "# one two three four five six seven" })
+  api.nvim_win_set_cursor(0, { 2, 0 })
+  vim.cmd("normal! gqq")
+  check(text(buf):find("# one two three four five six\n# seven\n", 1, true) ~= nil, "gq wraps prose")
+
+  -- a formatter that fails
+  local real_format, real_notify, said = vim.lsp.buf.format, vim.notify, nil
+  vim.lsp.buf.format = function()
+    error("no formatter today")
+  end
+  vim.notify = function(message)
+    said = message
+  end
+  require("uraynus.config").options.format_on_save = true
+  local before = text(buf)
   vim.cmd.write()
-  check(not vim.bo[buf].modified, "and it saves")
+  vim.lsp.buf.format, vim.notify = real_format, real_notify
+  check(not vim.bo[buf].modified and text(buf) == before, "a failing formatter doesn't stop the save")
+  check(said and said:find("no formatter today", 1, true) ~= nil, "but says so: " .. tostring(said))
   check(#vim.fn.getbufinfo({ buflisted = 0 }) == #vim.tbl_filter(function(b)
     return not b.name:find("uraynus%-cells")
   end, vim.fn.getbufinfo({ buflisted = 0 })), "no scratch buffers left")

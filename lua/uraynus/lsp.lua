@@ -394,7 +394,7 @@ local function run_formatter(buf, lines)
   pcall(api.nvim_buf_delete, scratch, { force = true })
   vim.uv.fs_unlink(path)
   vim.o.eventignore = ignored
-  return result, not ok and tostring(err) or nil
+  return result, not ok and tostring(err):gsub("\nstack traceback.*", "") or nil
 end
 
 --- Format the code cells of a notebook. Text cells, `%%bash`-like cells and cells with a
