@@ -8,7 +8,7 @@
 -- * after each redraw the screen itself tells where which row has to be painted, so
 --   scrolling, folds, splits and cut off pictures need no code of their own.
 -- Only when text is about to move, the paint is wiped off first: Neovim lets the terminal
--- scroll, and that would push paint over the text next to the window.
+-- scroll a part of the screen, and foot then moves the pictures outside of it too.
 -- All this is sent in one go with Neovim's own drawing, so nothing flickers.
 local rpc = require("uraynus.rpc")
 local terminal = require("uraynus.terminal")
@@ -29,6 +29,7 @@ local painted = {}
 ---@field background? integer
 
 local paint ---@type fun(later?: boolean)
+local waiting = false -- to paint when Neovim has written everything
 
 local function pixels(cells, size)
   return math.floor(cells * size + 0.5)
@@ -206,28 +207,30 @@ function paint(later)
   send(parts)
 end
 
---- Take the paint off the rows of a window.
-local function clean(win)
+--- Take the paint off.
+local function clean()
   local rects, parts = covers(), {}
-  for row, paint in pairs(painted[win].rows) do
-    for _, span in ipairs(paint.spans) do
-      -- not what came on top since then
-      for _, part in ipairs(uncovered(row, span[1], span[2], rects)) do
-        parts[#parts + 1] = wipe(row, part[1], part[2] - part[1], paint.background)
+  for _, p in pairs(painted) do
+    for row, paint in pairs(p.rows) do
+      for _, span in ipairs(paint.spans) do
+        -- not what came on top since then
+        for _, part in ipairs(uncovered(row, span[1], span[2], rects)) do
+          parts[#parts + 1] = wipe(row, part[1], part[2] - part[1], paint.background)
+        end
       end
     end
   end
-  painted[win] = nil
+  painted = {}
   send(parts)
 end
 
 --- Neovim is about to draw.
----@param places table<integer, string> for each window with pictures, something that changes
----  when they are going to be elsewhere on the screen
+---@param places table<integer, string> for each window, something that changes when its text
+---  or pictures are going to be elsewhere
 function M.before(places)
   for win, p in pairs(painted) do
     if places[win] ~= p.place then
-      clean(win)
+      return clean()
     end
   end
 end
@@ -243,9 +246,28 @@ function M.after(places, everything, narrow)
   -- Without margins at the left and right the terminal can't scroll a window next to others:
   -- Neovim writes its text again, after everything else, and that would erase the paint.
   paint(narrow)
-  if narrow then
-    vim.schedule(paint)
+  if narrow and not waiting then
+    waiting = true
+    vim.schedule(function()
+      api.nvim__redraw({ flush = true })
+      waiting = false
+      paint()
+    end)
   end
 end
+
+--- Messages and long command lines scroll the screen too, at the bottom and without a sign.
+api.nvim_create_autocmd({ "CmdlineLeave", "ModeChanged" }, {
+  group = api.nvim_create_augroup("uraynus.sixel", {}),
+  callback = function(ev)
+    local scrolled = vim.startswith(ev.match, "r")
+    if ev.event == "CmdlineLeave" then
+      scrolled = #vim.fn.getcmdline() >= vim.o.columns - 1
+    end
+    if scrolled and next(painted) then
+      vim.schedule(vim.cmd.mode) -- draw everything again
+    end
+  end,
+})
 
 return M

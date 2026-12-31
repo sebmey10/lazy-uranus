@@ -882,29 +882,34 @@ local function on_win(_, win, buf, top, bottom)
   return true
 end
 
---- Where the pictures are on the screen: changes when they are going to be elsewhere.
+--- How the windows are filled: changes when text or pictures in one are going to move.
 ---@return table<integer, string> by window
-local function places_of_pictures()
-  local places = {}
+local function places()
+  local out = {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    local v = M.views[win]
-    if v and v.bottom_row then
+    if api.nvim_win_get_config(win).relative == "" then
       local info, top = vim.fn.getwininfo(win)[1], vim.fn.line("w0", win) - 1
+      local lines = api.nvim_buf_line_count(info.bufnr)
+      local height = api.nvim_win_text_height(win, { start_row = math.min(top, lines - 1), max_height = info.height })
       local above = vim.fn.screenpos(win, top + 1, 1).row -- lower when virtual lines come first
-      local out = { info.winrow, info.wincol, info.width, info.height, info.textoff, top, above }
-      for c in v:cells_on_screen(top) do
-        if v.pictures[c] then
-          local bottom = math.min(v:bottom(c), api.nvim_buf_line_count(v.buf) - 1)
-          out[#out + 1] = v.drawn[c] or 0
-          if bottom >= top then
-            out[#out + 1] = api.nvim_win_text_height(win, { start_row = top, end_row = bottom }).all
+      local place = { info.winrow, info.wincol, info.width, info.height, info.textoff, info.bufnr }
+      vim.list_extend(place, { lines, top, above, height.all, height.end_row })
+      local v = M.views[win]
+      if v and v.bottom_row then
+        for c in v:cells_on_screen(top) do
+          if v.pictures[c] then
+            place[#place + 1] = v.marks[c][#v.marks[c]] -- another one each time its lines are made
+            local bottom = math.min(v:bottom(c), lines - 1)
+            if bottom >= top then
+              place[#place + 1] = api.nvim_win_text_height(win, { start_row = top, end_row = bottom }).all
+            end
           end
         end
       end
-      places[win] = table.concat(out, " ")
+      out[win] = table.concat(place, " ")
     end
   end
-  return places
+  return out
 end
 
 --- Hand the pictures on screen to the terminal.
@@ -928,7 +933,7 @@ local function show_pictures()
   end
   images.show(shown)
   if images.protocol() == "sixel" then
-    sixel.after(places_of_pictures(), everything, narrow)
+    sixel.after(places(), everything, narrow)
   end
 end
 
@@ -950,7 +955,7 @@ end
 api.nvim_set_decoration_provider(ns, {
   on_start = function()
     if images.protocol() == "sixel" then
-      sixel.before(places_of_pictures())
+      sixel.before(places())
     end
   end,
   on_win = on_win,
