@@ -111,16 +111,63 @@ function M.cell()
   return cell
 end
 
---- Ask the terminal. `changed` runs when the answer makes a difference.
+--- Ask which terminal this is. `changed` runs when pictures are to be shown in another way, or
+--- have to be sent again because it is a new one.
 ---@param changed fun()
 function M.setup(changed)
   local group = api.nvim_create_augroup("uraynus.terminal", {})
-  local asked, sixel = false, false
+  local new, sixel = true, false
   local function found()
     local before = M.protocol
     M.protocol = choose(sixel)
-    if M.protocol ~= before then
+    if M.protocol ~= before or new and M.protocol then
+      new = false
       changed()
+    end
+  end
+  local client ---@type integer? process of the terminal that shows the tmux session
+
+  local function ask_tmux()
+    -- tmux keeps the answer of the terminal around it to itself
+    local format = "#{client_pid}\n#{client_termtype}\n#{client_termname}"
+    vim.system({ "tmux", "display", "-p", format }, { text = true }, function(out)
+      local pid, termtype, termname = (out.stdout or ""):match("^(%d+)\n(.-)\n(.-)\n")
+      vim.schedule(function()
+        if not pid then
+          return -- nobody is looking
+        end
+        client, new, cell = tonumber(pid), true, nil
+        parse(termtype ~= "" and termtype or termname)
+        if PLACEHOLDERS[M.name] then
+          -- for this pane only
+          vim.system({ "tmux", "set", "-p", "allow-passthrough", "on" }):wait(1000)
+        end
+        found()
+      end)
+    end)
+  end
+
+  if vim.env.TMUX then
+    -- another terminal can take over at any time (detach, attach), and nobody tells
+    assert(vim.uv.new_timer()):start(2000, 2000, function()
+      if client and vim.uv.kill(client, 0) ~= 0 then
+        client = nil
+      end
+      if not client then
+        ask_tmux()
+      end
+    end)
+  end
+
+  local function ask()
+    if #api.nvim_list_uis() == 0 then
+      return
+    end
+    cell = nil
+    if vim.env.TMUX then
+      ask_tmux()
+    else
+      M.send("\27[>0q\27[c")
     end
   end
   if not vim.env.TMUX then
@@ -142,32 +189,10 @@ function M.setup(changed)
       end,
     })
   end
-  local function ask()
-    if #api.nvim_list_uis() == 0 or asked then
-      return
-    end
-    asked = true
-    cell = nil
-    if not vim.env.TMUX then
-      return M.send("\27[>0q\27[c")
-    end
-    -- tmux keeps the answer of the terminal around it to itself
-    vim.system({ "tmux", "display", "-p", "#{client_termtype}\n#{client_termname}" }, { text = true }, function(out)
-      local termtype, termname = (out.stdout or ""):match("^(.-)\n(.-)\n")
-      vim.schedule(function()
-        parse(termtype and termtype ~= "" and termtype or termname or "")
-        if PLACEHOLDERS[M.name] then
-          -- for this pane only
-          vim.system({ "tmux", "set", "-p", "allow-passthrough", "on" }):wait(1000)
-        end
-        found()
-      end)
-    end)
-  end
   api.nvim_create_autocmd("UIEnter", {
     group = group,
     callback = function()
-      asked = false
+      new, client = true, nil
       ask()
     end,
   })

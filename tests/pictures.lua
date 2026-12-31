@@ -12,7 +12,7 @@ local PNG = "iVBORw0KGgoAAAANSUhEUgAAALQAAAC+AQMAAACmmLcXAAAABlBMVEUAAADIKChSM3h
 --- A notebook with a plot between two prints, in a Neovim that notes what it sends.
 local function open(protocol, size)
   local c = child.new(vim.tbl_extend("force", { lines = 24, setup = ([[
-    require("uraynus").setup({ images = "%s" })
+    require("uraynus").setup({ images = %s })
     _G.sent = {}
     require("uraynus.terminal").send = function(data)
       table.insert(_G.sent, data)
@@ -22,7 +22,7 @@ local function open(protocol, size)
         end, _G.distance or 0)
       end
     end
-  ]]):format(protocol) }, size or {}))
+  ]]):format(vim.inspect(protocol)) }, size or {}))
   local function out(text)
     return { output_type = "stream", name = "stdout", text = text }
   end
@@ -78,16 +78,18 @@ do
   c.keys("<C-e><C-e>")
   check(c.sent() == "", "scrolling sends nothing")
   -- the same cell shows another picture: the old one stays until the terminal has the new one
-  c.lua([[
+  local seen = c.lua([[
     local st = nb.bufs[buf]
     local shown = st.cells.a.rendered.images[1]
     vim.fn.writefile(vim.fn.readfile(shown.path, "b"), shown.path .. "2.png", "b")
     _G.new = vim.tbl_extend("force", shown, { path = shown.path .. "2.png" })
     st.cells.a.rendered.images = { _G.new }
     view.touch(buf, nb.layout(buf)[1])
-  ]])
-  c.lua("vim.cmd.redraw()")
-  check(c.lua("return vim.api.nvim__inspect_cell(1, ...)[2].foreground", c.find("before"), col - 1) == tonumber(id), "the old picture stays at first")
+    view.sync(buf)
+    vim.cmd.redraw()
+    return vim.api.nvim__inspect_cell(1, ...)[2].foreground
+  ]], c.find("before"), col - 1)
+  check(seen == tonumber(id), "the old picture stays at first")
   vim.wait(300)
   data = c.sent()
   local new = data:match("a=t,f=100,t=d,i=(%d+)")
@@ -177,6 +179,48 @@ if vim.api.nvim_ui_send then
   check(#painted(c.sent()) == 0, "and from then on when the screen is still")
   vim.wait(300)
   check(#painted(c.sent()) == 10, "it is")
+  c.stop()
+end
+
+-- tmux: detached, and attached again in a new terminal
+if vim.fn.has("win32") == 0 then
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir)
+  -- answers as the real one does: the process of the terminal, and what that is
+  vim.fn.writefile({ "#!/bin/sh", 'case "$*" in *display*) cat ' .. dir .. "/client;; esac" }, dir .. "/tmux")
+  vim.fn.setfperm(dir .. "/tmux", "rwxr-xr-x")
+  local function attach(name)
+    local job = vim.fn.jobstart({ "sleep", "60" })
+    vim.fn.writefile({ vim.fn.jobpid(job), name, "xterm-256color" }, dir .. "/client")
+    return job
+  end
+  local job = attach("ghostty 1.4.0")
+  local path = vim.env.PATH
+  vim.env.PATH, vim.env.TMUX = dir .. ":" .. path, "/tmp/tmux,1,0"
+  local c = open(true)
+  vim.env.PATH, vim.env.TMUX = path, nil
+  local function wait_for(text)
+    local all = ""
+    vim.wait(6000, function()
+      all = all .. c.sent()
+      return all:find(text, 1, true) ~= nil
+    end, 100)
+    return all
+  end
+  check(wait_for("a=t,"):find("a=t,", 1, true) ~= nil, "tmux: the picture is sent to the terminal around it")
+  vim.fn.jobstop(job)
+  vim.fn.writefile({ "", "", "" }, dir .. "/client")
+  vim.wait(2500)
+  job = attach("ghostty 1.4.0")
+  check(wait_for("a=t,"):find("a=t,", 1, true) ~= nil, "and to the next one")
+  vim.fn.jobstop(job)
+  attach("foot(1.16.2)")
+  vim.wait(6000, function()
+    return c.lua("return require('uraynus.images').protocol() == nil")
+  end, 100)
+  c.settle()
+  check(c.find("before") and not table.concat(c.screen()):find(vim.fn.nr2char(0x10EEEE), 1, true), "one that can't show it gets characters")
+  check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end
 
