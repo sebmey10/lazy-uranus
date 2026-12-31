@@ -318,6 +318,20 @@ do
   if not check(c.find("result 6") ~= nil, "a cell that was run shows its output") then
     c.show()
   end
+  -- output that keeps coming
+  local more = [[
+    local x = nb.cell_at(buf, vim.fn.line(".") - 1)
+    local cs = nb.bufs[buf].cells[x.id]
+    table.insert(cs.rendered.lines, { { "result " .. #cs.rendered.lines + 1 } })
+    view.touch(buf, x)
+  ]]
+  c.lua(more)
+  c.settle()
+  check(c.find("result 7") ~= nil, "and what is added to it")
+  c.keys("3<C-y>")
+  c.lua(more)
+  c.settle()
+  check(not c.find("result 8"), "but not after the user scrolled away")
   check(c.errors() == "", "no errors " .. c.errors())
   c.stop()
 end

@@ -32,7 +32,8 @@ local M = {}
 ---@field marks table<uraynus.Cell, integer[]> extmarks of each cell
 ---@field drawn table<uraynus.Cell, integer> `rev` of the cell when those were made
 ---@field parts table<uraynus.Cell, string[]> what each virtual line of a cell is
----@field folded table<uraynus.Cell, boolean> the end of the cell is in a closed fold
+---@field folded table<uraynus.Cell, "all"|"end"> cells that are, or end, in a closed fold
+---@field visual boolean text is being selected
 local View = {}
 View.__index = View
 
@@ -251,30 +252,34 @@ end
 
 function View:draw_top(c)
   local b, border = self:box(c)
-  local chunks = {}
-  local used
-  if self.inserting and c.row == self.row then
-    used = vim.fn.strdisplaywidth(text_at(self.buf, c.row)) + 1 -- the line is being typed: keep it readable
+  local line = text_at(self.buf, c.row)
+  local typing = self.inserting and c.row == self.row -- then the line stays readable
+  local chunks, used
+  if typing then
+    chunks, used = {}, vim.fn.strdisplaywidth(line) + 1
   else
     chunks = cut(self:label(c), self.width - 3)
     if #chunks > 0 then
-      table.insert(chunks, { " " })
+      chunks[#chunks + 1] = { " " }
     end
     used = width_of(chunks)
   end
-  local buttons_, _, start = self:actions(c)
-  if #buttons_ > 0 and used + 1 <= start then
+  local actions, _, start = self:actions(c)
+  if #actions > 0 and used < start then
     chunks[#chunks + 1] = { b.h:rep(start - used), border }
-    vim.list_extend(chunks, buttons_)
+    vim.list_extend(chunks, actions)
     used = self.width - 2
   end
   chunks[#chunks + 1] = { b.h:rep(self.width - 1 - used) .. b.tr, border }
-  local raw = self.inserting and c.row == self.row
   put(self.buf, c.row, 0, {
     virt_text = chunks,
-    virt_text_pos = raw and "eol" or nil,
-    virt_text_win_col = not raw and 0 or nil,
+    virt_text_pos = typing and "eol" or nil,
+    virt_text_win_col = not typing and 0 or nil,
+    hl_mode = self.visual and "combine" or "replace", -- show that it is selected
   })
+  if not typing and #line > self.width then
+    put(self.buf, c.row, 0, { end_col = #line, conceal = "" }) -- a long title would show on the next row
+  end
 end
 
 --- The right edge, on every screen row of a line that has room for it: a wrapped line of
@@ -335,9 +340,9 @@ function View:draw_markdown(c, row)
     if self.inserting and row == self.row then
       return
     end
-    local buttons_, _, start = self:actions(c)
+    local actions_, _, start = self:actions(c)
     local line = { { (" "):rep(start) } }
-    put(self.buf, row, 0, { virt_text = vim.list_extend(line, buttons_), virt_text_win_col = 0, hl_mode = "combine" })
+    put(self.buf, row, 0, { virt_text = vim.list_extend(line, actions_), virt_text_win_col = 0, hl_mode = "combine" })
     return
   end
   local line = c.markdown and c.markdown[row - c.first + 1]
@@ -355,7 +360,7 @@ function View:draw_line(row)
   if not c then
     return
   end
-  if row == c.row and self.folded[c] and self:fold_start(row) == row then
+  if row == c.row and self.folded[c] == "all" then
     self:draw_folded(c)
   elseif row == self:bar_row(c) then
     put(self.buf, row, 0, { virt_text = self:insert_bar(), virt_text_win_col = 0 })
@@ -371,16 +376,16 @@ end
 
 -- ─────────────────────── lines between lines ───────────────────────
 
---- First row of the closed fold a row is in, or nil.
----@return integer? first, integer? last
-function View:fold_start(row)
-  local function ask()
-    return { vim.fn.foldclosed(row + 1), vim.fn.foldclosedend(row + 1) }
+--- Is the end of a cell in a closed fold of the current window?
+---@return "all"|"end"|nil what of the cell is folded
+---@return integer last row of the fold
+function View:fold(c)
+  local lnum = self:bottom(c) + 1
+  local first = vim.fn.foldclosed(lnum)
+  if first > 0 then
+    return first - 1 <= c.start and "all" or "end", vim.fn.foldclosedend(lnum) - 1
   end
-  local range = self.win == api.nvim_get_current_win() and ask() or api.nvim_win_call(self.win, ask)
-  if range[1] > 0 then
-    return range[1] - 1, range[2] - 1
-  end
+  return nil, 0
 end
 
 --- The virtual lines after a cell, and what each of them is.
@@ -451,11 +456,17 @@ function View:update(c)
     markdown.place(c.markdown, c.first, self.row, self.wrap and self.width or nil, mark)
   end
 
-  local bottom = self:bottom(c)
-  local first, last = self:fold_start(bottom)
-  self.folded[c] = first ~= nil
-  local row, above = bottom, false
-  if first and first > c.start and last + 1 < api.nvim_buf_line_count(self.buf) then
+  local folded, last
+  if self.win == api.nvim_get_current_win() then
+    folded, last = self:fold(c)
+  else
+    api.nvim_win_call(self.win, function()
+      folded, last = self:fold(c)
+    end)
+  end
+  self.folded[c] = folded
+  local row, above = self:bottom(c), false
+  if folded == "end" and last + 1 < api.nvim_buf_line_count(self.buf) then
     row, above = last + 1, true -- lines in a closed fold can't have virtual lines
   end
   local lines, parts = self:lines_after(c)
@@ -523,6 +534,9 @@ function View:follow()
   for _, x in ipairs(changed) do
     self.drawn[x] = nil
   end
+  if old and c ~= old then
+    self:state_of(old).follow = nil
+  end
   self.row, self.cell, self.last = row, c, last
   return changed
 end
@@ -534,8 +548,16 @@ function View:reveal()
   if not c or self.win ~= api.nvim_get_current_win() then
     return
   end
+  local cs, layout = self:state_of(c), state(self.buf).layout
+  local before = vim.fn.winsaveview()
+  local top = before.topline .. ":" .. before.topfill
+  if cs.follow == true then
+    cs.follow = top
+  elseif cs.follow ~= top then
+    cs.follow = nil -- the user scrolled: leave the window alone
+  end
   local parts = #(self.parts[c] or {})
-  if not self:state_of(c).follow and c ~= state(self.buf).layout[#state(self.buf).layout] then
+  if not cs.follow and c ~= layout[#layout] then
     parts = self.row == self.last and math.min(parts, 1) or 0 -- just the bottom edge
   end
   local line = vim.fn.winline()
@@ -544,6 +566,8 @@ function View:reveal()
   local scroll = math.min(missing, line - 1 - vim.wo[self.win].scrolloff)
   if parts > 0 and scroll > 0 then
     vim.cmd.normal({ args = { scroll .. vim.keycode("<C-e>") }, bang = true })
+    local after = vim.fn.winsaveview()
+    cs.follow = cs.follow and after.topline .. ":" .. after.topfill
   end
 end
 
@@ -718,11 +742,11 @@ function M.attach(win)
   else
     format = v and v.user_column or vim.go.statuscolumn
   end
-  require("uraynus.toolbar").attach(win)
   if v then
     v.user_column = format
     return
   end
+  require("uraynus.toolbar").attach(win)
   if config.conceal_markdown then
     set(win, "conceallevel", 2)
     set(win, "concealcursor", "nvc") -- the cursor's line decides for itself what to hide
@@ -797,6 +821,7 @@ local function on_win(_, win, buf, top, bottom)
     M.schedule(buf)
   end
   v.drawing = true
+  v.visual = vim.fn.mode():find("^[vV\22]") ~= nil
   if win == api.nvim_get_current_win() then
     -- was a fold opened or closed over the end of a cell?
     local st = state(buf)
@@ -806,7 +831,7 @@ local function on_win(_, win, buf, top, bottom)
       if c.start > bottom then
         break
       end
-      if (vim.fn.foldclosed(v:bottom(c) + 1) > 0) ~= (v.folded[c] or false) then
+      if v:fold(c) ~= v.folded[c] then
         v.drawn[c] = nil
         M.schedule(buf)
       end

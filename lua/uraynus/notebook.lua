@@ -18,7 +18,8 @@ local M = {}
 ---@field elapsed? number seconds
 ---@field ran? string source the output belongs to
 ---@field folded? boolean output hidden
----@field follow? boolean keep the output in view as it grows (the cell was run by itself)
+---@field follow? true|string keep the output in view as it grows: the cell was run by itself
+---  (string: where the window was scrolled to for that)
 
 ---@class uraynus.Buf
 ---@field nb string absolute path: the notebook's name for the engine
