@@ -216,6 +216,33 @@ end
 
 -- ───────────── drawing ─────────────
 do
+  local c = start({ { "for i in range(9): print('out', i)" }, { "b = 2" }, { "c = 3\n" .. ("x = 1\n"):rep(40) } })
+  c.keys("gg\\jr")
+  is(c, 1, "done")
+  c.settle()
+  c.lua("local c = cells.layout(buf)[2] vim.fn.winrestview({ topline = c.start + 1, lnum = c.first + 1, topfill = 4 })")
+  c.settle()
+  local corner
+  for _, row in ipairs(c.screen()) do
+    corner = corner or row:find("┓", 1, true) and row
+  end
+  see(c, corner ~= nil and corner:find("┏", 1, true) ~= nil and c.find("out 8") ~= nil and c.find("out 1") == nil,
+    "a cell keeps its corner when the output above it is partly scrolled away")
+  stop(c)
+end
+
+do
+  local c = start({ { "# Part", "markdown" }, { "a = 1" }, { "words\n\n# Next", "markdown" }, { "import time; time.sleep(60)" } })
+  c.keys("G\\jrggzc")
+  is(c, 4, "running")
+  c.settle()
+  local line = c.find("Part")
+  see(c, line ~= nil and c.screen()[line]:find("2 cells", 1, true) ~= nil and c.screen()[line]:find("running") == nil,
+    "a closed section ends where a heading further down in a cell starts the next one")
+  stop(c)
+end
+
+do
   local long = "import threading, time; threading.Thread(target=lambda: [time.sleep(0.2), print('late')]).start()"
   local c = start({ { "a = 1" }, { long }, { "b = 1\nc = 2\nd = 3" }, { "e = 5" } })
   c.keys(":5<CR>ztGkkkkkJ")

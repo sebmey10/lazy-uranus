@@ -131,6 +131,9 @@ local function sections(st)
     end
     out[c] = section
     shape[#shape + 1] = ("%d%s%d"):format(c.start, section.heading and "h" or ":", section.depth)
+    for _, h in ipairs(section.inner) do
+      shape[#shape + 1] = ("%d+%d"):format(h.row, h.depth)
+    end
   end
   st.sections, st.sections_tick, st.sections_shape = out, st.tick, table.concat(shape, " ")
   return out
@@ -228,7 +231,10 @@ function M.summary(buf, c)
   local last = first
   local title, count
   if section.heading then
-    while layout[last + 1] do
+    local function ends_in(one) -- a heading further down in a cell ends the section there
+      return vim.iter(one.inner):any(function(h) return h.depth <= section.depth end)
+    end
+    while layout[last + 1] and not ends_in(sections(st)[layout[last]]) do
       local next_one = sections(st)[layout[last + 1]]
       if next_one.heading and next_one.depth <= section.depth then
         break

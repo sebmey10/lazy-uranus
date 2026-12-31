@@ -67,7 +67,12 @@ function M.render()
   if not user:find("%=", 1, true) then
     user = user .. "%=" -- ours stays at the right, next to the text
   end
-  return user .. box_part(view, st, vim.v.lnum - 1, vim.v.virtnum)
+  local row = vim.v.lnum - 1
+  if vim.v.virtnum >= 0 then
+    -- Neovim before 0.13 names the line before when the window starts with virtual lines
+    row = math.max(row, view.top or 0)
+  end
+  return user .. box_part(view, st, row, vim.v.virtnum)
 end
 
 return M
