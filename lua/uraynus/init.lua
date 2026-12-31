@@ -22,87 +22,45 @@ function M.new(path)
     if not p:match("%.ipynb$") then
       p = p .. ".ipynb"
     end
-    if vim.loop.fs_stat(p) then
+    if vim.uv.fs_stat(p) then
       vim.cmd.edit(vim.fn.fnameescape(p))
       return
     end
     vim.cmd.edit(vim.fn.fnameescape(p))
     vim.cmd.write()
-    local buf = vim.api.nvim_get_current_buf()
-    if vim.b[buf].uraynus then
-      vim.api.nvim_win_set_cursor(0, { math.min(2, vim.api.nvim_buf_line_count(buf)), 0 })
+    if M.is_notebook() then
+      vim.api.nvim_win_set_cursor(0, { 2, 0 }) -- the first line of the first cell
     end
   end
   if path then
     return open(path)
   end
   local n, name = 0, "Untitled.ipynb"
-  while vim.loop.fs_stat(name) do
+  while vim.uv.fs_stat(name) do
     n = n + 1
     name = ("Untitled%d.ipynb"):format(n)
   end
   vim.ui.input({ prompt = "New notebook: ", default = name, completion = "file" }, open)
 end
 
---- Statusline component (used by the lualine integration in lazy.lua).
+--- Kernel status for a statusline.
 function M.status()
-  return require("uraynus.notebook").status()
+  return require("uraynus.kernel").status()
 end
 
 function M.is_notebook(buf)
   return require("uraynus.notebook").bufs[buf or vim.api.nvim_get_current_buf()] ~= nil
 end
 
-M.commands = {
-  new = function(args)
-    M.new(args[1])
-  end,
-  run = function()
-    require("uraynus.notebook").run("cell")
-  end,
-  ["run-all"] = function()
-    require("uraynus.notebook").run("all")
-  end,
-  ["run-above"] = function()
-    require("uraynus.notebook").run("above")
-  end,
-  ["run-below"] = function()
-    require("uraynus.notebook").run("below")
-  end,
-  interrupt = function()
-    require("uraynus.notebook").interrupt()
-  end,
-  restart = function()
-    require("uraynus.notebook").restart(false)
-  end,
-  ["restart-run-all"] = function()
-    require("uraynus.notebook").restart(true)
-  end,
-  kernel = function()
-    require("uraynus.notebook").select_kernel()
-  end,
-  clear = function()
-    require("uraynus.notebook").clear(true)
-  end,
-  outline = function()
-    require("uraynus.notebook").goto_heading()
-  end,
-  ["fold-output"] = function()
-    require("uraynus.notebook").toggle_output()
-  end,
-  output = function()
-    require("uraynus.notebook").open_output()
-  end,
-  inspect = function()
-    require("uraynus.notebook").inspect()
-  end,
-  export = function(args)
-    require("uraynus.notebook").export(args[1])
+--- `:Uraynus` subcommands that aren't about a cell or kernel (those are in actions.lua).
+local commands = {
+  new = function(path)
+    M.new(path)
   end,
   ["install-kernel"] = function()
     require("uraynus.install").install_kernel()
   end,
-  ["build"] = function()
+  build = function()
     require("uraynus.rpc").stop()
     require("uraynus.install").build()
   end,
@@ -111,15 +69,26 @@ M.commands = {
   end,
 }
 
+--- All subcommands by name.
+---@return table<string, fun(arg?: string)>
+function M.subcommands()
+  local all = vim.tbl_extend("force", {}, commands)
+  for _, command in ipairs(require("uraynus.actions").commands) do
+    if command.name then
+      all[command.name] = command.fn
+    end
+  end
+  return all
+end
+
 function M.command(opts)
-  local args = opts.fargs
-  local sub = table.remove(args, 1) or "new"
-  local fn = M.commands[sub]
+  local name = opts.fargs[1] or "new"
+  local fn = M.subcommands()[name]
   if not fn then
-    vim.notify("lazy-uraynus: unknown command '" .. sub .. "'", vim.log.levels.ERROR)
+    require("uraynus.ui").notify(("There is no :Uraynus %s"):format(name), "ERROR")
     return
   end
-  fn(args)
+  fn(opts.fargs[2])
 end
 
 return M
