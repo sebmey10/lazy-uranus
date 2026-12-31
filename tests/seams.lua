@@ -93,6 +93,41 @@ do
   stop(c)
 end
 
+-- ───────────── a session with several notebooks after a crash ─────────────
+do
+  local size = { env = { XDG_STATE_HOME = vim.fn.tempname() }, setup = [[
+    _G.asked, _G.told = {}, {}
+    vim.notify = function(m) told[#told + 1] = m end
+    vim.ui.select = function(items, opts, done) asked[#asked + 1] = { opts.prompt, items[1], done } end
+  ]] }
+  local c = start({ { "a = 1" } }, size)
+  local paths = { c.path, c.path .. "2.ipynb" }
+  vim.fn.writefile(vim.fn.readfile(c.path), paths[2])
+  c.keys("ccfirst = 1<Esc>")
+  c.lua("vim.cmd.edit(...)", paths[2])
+  c.keys("jccsecond = 2<Esc>")
+  vim.wait(10000, function()
+    return #vim.fn.glob(size.env.XDG_STATE_HOME .. "/lazy-uraynus/recovery/*.ipynb", false, true) == 2
+  end, 50)
+  vim.uv.kill(c.lua("return vim.fn.getpid()"), "sigkill")
+  vim.wait(1500, function() -- its engine lets go of the notebooks
+    return #vim.fn.glob(size.env.XDG_STATE_HOME .. "/lazy-uraynus/recovery/*.lock", false, true) == 0
+  end, 20)
+  c = child.new(vim.tbl_extend("force", { columns = 90, lines = 40 }, size))
+  c.lua("for i, path in ipairs({ ... }) do vim.cmd((i == 1 and 'edit ' or 'tabedit ') .. path) end", paths[1], paths[2])
+  c.settle()
+  check(c.lua("return #asked") == 1 and c.lua("return asked[1][1]"):find("2.ipynb", 1, true), "one question at a time, about the notebook in focus")
+  c.lua("asked[1][3](asked[1][2])")
+  c.settle()
+  check(c.lua("return vim.fn.getline(2)") == "second = 2", "its changes are back")
+  c.keys("gt")
+  check(wait(c, "#asked == 2", 2000), "the other one asks when one gets there")
+  c.lua("asked[2][3](asked[2][2])")
+  c.settle()
+  check(c.lua("return vim.fn.getline(2)") == "first = 1", "and has them too")
+  stop(c)
+end
+
 -- ───────────── lines that go away under something ─────────────
 do
   local c = start({ { "import time\nx = 1" }, { "y = 2" }, { "time.sleep(0.5); print('peek')" } })
