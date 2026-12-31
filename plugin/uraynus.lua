@@ -48,20 +48,23 @@ vim.api.nvim_create_autocmd("BufWriteCmd", {
   end,
 })
 
--- Toolbar follows notebook buffers from window to window.
-vim.api.nvim_create_autocmd("BufWinEnter", {
+-- A window starts or stops showing a notebook.
+vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter" }, {
   group = group,
   callback = function(ev)
-    if not package.loaded["uraynus.toolbar"] then
-      if not vim.b[ev.buf].uraynus then
-        return
-      end
-    end
+    local view = package.loaded["uraynus.view"]
     local win = vim.api.nvim_get_current_win()
-    if vim.b[ev.buf].uraynus then
-      require("uraynus.toolbar").attach_window(win)
-    else
-      require("uraynus.toolbar").detach_window(win)
+    if view and (vim.b[ev.buf].uraynus or view.views[win]) then
+      view.attach(win)
+    end
+  end,
+})
+
+vim.api.nvim_create_autocmd("WinClosed", {
+  group = group,
+  callback = function(ev)
+    if package.loaded["uraynus.view"] then
+      require("uraynus.view").detach(tonumber(ev.match))
     end
   end,
 })
@@ -73,9 +76,9 @@ vim.api.nvim_create_autocmd("ColorScheme", {
     if package.loaded["uraynus.rpc"] then
       require("uraynus.rpc").configure() -- plots are recoloured to match the theme
     end
-    if package.loaded["uraynus.notebook"] then
+    if package.loaded["uraynus.view"] then
       for buf in pairs(require("uraynus.notebook").bufs) do
-        require("uraynus.notebook").schedule_render(buf)
+        require("uraynus.view").reset(buf)
       end
     end
   end,
@@ -88,26 +91,6 @@ vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold", "FileChan
   callback = function(ev)
     if package.loaded["uraynus.notebook"] and require("uraynus.notebook").bufs[ev.buf] then
       require("uraynus.notebook").check_disk(ev.buf)
-    end
-  end,
-})
-
--- Output wraps to the window width: redraw when it changes.
-vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, {
-  group = group,
-  callback = function()
-    if not package.loaded["uraynus.notebook"] then
-      return
-    end
-    local nb = require("uraynus.notebook")
-    local wins = vim.v.event and vim.v.event.windows or vim.api.nvim_list_wins()
-    for _, win in ipairs(wins) do
-      if vim.api.nvim_win_is_valid(win) then
-        local buf = vim.api.nvim_win_get_buf(win)
-        if nb.bufs[buf] then
-          nb.schedule_render(buf, 50)
-        end
-      end
     end
   end,
 })
@@ -131,7 +114,7 @@ end, {
     if line:match("^%s*Uraynus%s+%S+%s") then
       return vim.fn.getcompletion(arg, "file")
     end
-    local subs = vim.tbl_keys(require("uraynus").commands)
+    local subs = vim.tbl_keys(require("uraynus").subcommands())
     table.sort(subs)
     return vim.tbl_filter(function(s)
       return s:find(arg, 1, true) == 1

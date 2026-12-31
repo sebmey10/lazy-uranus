@@ -4,27 +4,36 @@
 local M = {}
 
 local api = vim.api
+local PICTURE = "▣ " -- in front of the name of an image
 
----@param buf integer
----@param ns integer
----@param row integer 0-based
----@param s integer byte col where the markdown text starts
+---@class uraynus.MarkdownLine
+---@field marks table[] {col, options}: highlights and hidden characters, drawn with the line
+---@field inline table[] {col, chunks}: text shown in between, or instead of, the line's own
+---@field above? table virtual line
+---@field below? table virtual line
+
+---@param line uraynus.MarkdownLine
+---@param s integer byte col where it starts
 ---@param e integer byte col where it ends (exclusive)
 ---@param opts table extmark options
-local function mark(buf, ns, row, s, e, opts)
+local function mark(line, s, e, opts)
   opts.end_col = e
   opts.priority = opts.priority or 210
-  pcall(api.nvim_buf_set_extmark, buf, ns, row, s, opts)
+  line.marks[#line.marks + 1] = { s, opts }
 end
 
-local function conceal(buf, ns, row, s, e, char)
-  mark(buf, ns, row, s, e, { conceal = char or "" })
+local function conceal(line, s, e, char)
+  mark(line, s, e, { conceal = char or "" })
+end
+
+local function insert(line, col, chunks)
+  line.inline[#line.inline + 1] = { col, chunks }
 end
 
 --- Inline spans: code, bold, italic, strike, links, images, math.
 ---@param text string the markdown text of one line
 ---@param off integer byte offset of `text` in the buffer line
-local function inline(buf, ns, row, text, off)
+local function inline(line, text, off)
   local taken = {} -- byte ranges already handled (code spans win)
   local function free(a, b)
     for _, r in ipairs(taken) do
@@ -50,9 +59,9 @@ local function inline(buf, ns, row, text, off)
       break
     end
     local z = close + #ticks - 1
-    conceal(buf, ns, row, off + a - 1, off + a - 1 + #ticks)
-    mark(buf, ns, row, off + a - 1 + #ticks, off + close - 1, { hl_group = "UraynusMdCode" })
-    conceal(buf, ns, row, off + close - 1, off + z)
+    conceal(line, off + a - 1, off + a - 1 + #ticks)
+    mark(line, off + a - 1 + #ticks, off + close - 1, { hl_group = "UraynusMdCode" })
+    conceal(line, off + close - 1, off + z)
     take(a, z)
     i = z + 1
   end
@@ -60,7 +69,7 @@ local function inline(buf, ns, row, text, off)
   -- $math$ and $$math$$ (kept visible, just coloured)
   for a, z in text:gmatch("()%$%$?[^%$]+%$%$?()") do
     if free(a, z - 1) then
-      mark(buf, ns, row, off + a - 1, off + z - 1, { hl_group = "UraynusMdMath" })
+      mark(line, off + a - 1, off + z - 1, { hl_group = "UraynusMdMath" })
       take(a, z - 1)
     end
   end
@@ -75,23 +84,17 @@ local function inline(buf, ns, row, text, off)
     if free(a, b) then
       local ls = a + #bang + 1 -- first byte of label
       if bang == "!" then
-        conceal(buf, ns, row, off + a - 1, off + ls - 1)
-        mark(buf, ns, row, off + a - 1, off + a - 1, {
-          virt_text = { { "󰋩 ", "UraynusMdLink" } },
-          virt_text_pos = "inline",
-        })
+        conceal(line, off + a - 1, off + ls - 1)
+        insert(line, off + a - 1, { { PICTURE, "UraynusMdLink" } })
       else
-        conceal(buf, ns, row, off + a - 1, off + ls - 1)
+        conceal(line, off + a - 1, off + ls - 1)
       end
       if #label > 0 then
-        mark(buf, ns, row, off + ls - 1, off + ls - 1 + #label, { hl_group = "UraynusMdLink" })
+        mark(line, off + ls - 1, off + ls - 1 + #label, { hl_group = "UraynusMdLink" })
       elseif bang == "!" then
-        mark(buf, ns, row, off + a - 1, off + a - 1, {
-          virt_text = { { vim.fn.fnamemodify(url, ":t"), "UraynusMdLink" } },
-          virt_text_pos = "inline",
-        })
+        insert(line, off + a - 1, { { vim.fn.fnamemodify(url, ":t"), "UraynusMdLink" } })
       end
-      conceal(buf, ns, row, off + ls - 1 + #label, off + b)
+      conceal(line, off + ls - 1 + #label, off + b)
       take(a, b)
     end
     i = b + 1
@@ -124,9 +127,9 @@ local function inline(buf, ns, row, text, off)
         and pat == "_"
         and ((a > 1 and text:sub(a - 1, a - 1):match("%w")) or text:sub(z + 1, z + 1):match("%w"))
       if free(a, z) and not word_inside then
-        conceal(buf, ns, row, off + a - 1, off + a - 1 + n)
-        mark(buf, ns, row, off + a - 1 + n, off + close - 1, { hl_group = hl })
-        conceal(buf, ns, row, off + close - 1, off + z)
+        conceal(line, off + a - 1, off + a - 1 + n)
+        mark(line, off + a - 1 + n, off + close - 1, { hl_group = hl })
+        conceal(line, off + close - 1, off + z)
         take(a, z)
         i = z + 1
       else
@@ -205,7 +208,7 @@ local function md_chunks(text, base, out)
       a, b, inner, url = text:find("^!%[([^%]]*)%]%(([^%)]*)%)", i)
       if a then
         flush()
-        emit("󰋩 " .. (inner ~= "" and inner or vim.fn.fnamemodify(url, ":t")), "UraynusMdLink")
+        emit(PICTURE .. (inner ~= "" and inner or vim.fn.fnamemodify(url, ":t")), "UraynusMdLink")
       end
     elseif c == "[" then
       a, b, inner = text:find("^%[([^%]]*)%]%([^%)]*%)", i)
@@ -281,7 +284,7 @@ function M.render_line(text)
         local alt = attr(attrs, "alt")
         local src = attr(attrs, "src") or ""
         local label = (alt and alt ~= "") and alt or vim.fn.fnamemodify(src, ":t")
-        table.insert(out, { "󰋩 " .. label, vim.list_extend(base(), { "UraynusMdLink" }) })
+        table.insert(out, { PICTURE .. label, vim.list_extend(base(), { "UraynusMdLink" }) })
       elseif name == "hr" then
         table.insert(out, { string.rep("─", 40), "UraynusRule" })
       elseif name == "li" then
@@ -311,10 +314,10 @@ local function chunks_width(chunks)
 end
 
 --- Show `chunks` instead of the line's text from byte col `s` to `e`.
-local function replace(buf, ns, row, s, e, chunks)
-  conceal(buf, ns, row, s, e)
+local function replace(line, s, e, chunks)
+  conceal(line, s, e)
   if #chunks > 0 then
-    mark(buf, ns, row, s, s, { virt_text = chunks, virt_text_pos = "inline", priority = 215 })
+    mark(line, s, s, { virt_text = chunks, virt_text_pos = "inline", priority = 215 })
   end
 end
 
@@ -345,10 +348,11 @@ local function is_separator(cells)
   return true
 end
 
---- Render a block of table lines (GFM pipe table) with box-drawing borders.
-local function table_block(buf, ns, rows, cursor_row)
+--- Draw a block of table lines (GFM pipe table) with borders.
+---@param block uraynus.MarkdownLine[]
+local function table_block(block)
   local parsed, widths, align = {}, {}, {}
-  for k, l in ipairs(rows) do
+  for k, l in ipairs(block) do
     local cells = split_row(l.text)
     local sep = k == 2 and is_separator(cells)
     local p = { sep = sep, cells = {} }
@@ -372,161 +376,198 @@ local function table_block(buf, ns, rows, cursor_row)
     end
     return { { l .. table.concat(parts, m) .. r, "UraynusMdTable" } }
   end
-  for k, l in ipairs(rows) do
+  for k, l in ipairs(block) do
     local p = parsed[k]
-    if l.row ~= cursor_row then
-      local chunks
-      if p.sep then
-        chunks = rule("├", "┼", "┤")
-      else
-        chunks = { { "│", "UraynusMdTable" } }
-        for j = 1, ncol do
-          local cell = p.cells[j] or {}
-          local pad = widths[j] - chunks_width(cell)
-          local left = (align[j] == "right" and pad) or (align[j] == "center" and math.floor(pad / 2)) or 0
-          table.insert(chunks, { string.rep(" ", left + 1), "UraynusMarkdown" })
-          vim.list_extend(chunks, cell)
-          table.insert(chunks, { string.rep(" ", pad - left + 1), "UraynusMarkdown" })
-          table.insert(chunks, { "│", "UraynusMdTable" })
-        end
+    local chunks
+    if p.sep then
+      chunks = rule("├", "┼", "┤")
+    else
+      chunks = { { "│", "UraynusMdTable" } }
+      for j = 1, ncol do
+        local cell = p.cells[j] or {}
+        local pad = widths[j] - chunks_width(cell)
+        local left = (align[j] == "right" and pad) or (align[j] == "center" and math.floor(pad / 2)) or 0
+        table.insert(chunks, { string.rep(" ", left + 1), "UraynusMarkdown" })
+        vim.list_extend(chunks, cell)
+        table.insert(chunks, { string.rep(" ", pad - left + 1), "UraynusMarkdown" })
+        table.insert(chunks, { "│", "UraynusMdTable" })
       end
-      replace(buf, ns, l.row, l.s, l.s + #l.text, chunks)
     end
+    replace(l, l.s, l.s + #l.text, chunks)
   end
-  mark(buf, ns, rows[1].row, 0, 0, { virt_lines = { rule("┌", "┬", "┐") }, virt_lines_above = true })
-  mark(buf, ns, rows[#rows].row, 0, 0, { virt_lines = { rule("└", "┴", "┘") } })
+  block[1].above = rule("┌", "┬", "┐")
+  block[#block].below = rule("└", "┴", "┘")
 end
 
---- Headings: a terminal can't use a bigger font. H1 gets a rule as long as its text.
+--- A terminal can't use a bigger font: an H1 gets a rule as long as its text.
 ---@param chunks table the rendered heading, to measure it
-local function heading_rule(buf, ns, row, level, chunks)
-  if level ~= 1 then
+local function heading_rule(line, level, chunks)
+  if level == 1 then
+    line.below = { { string.rep("━", math.max(1, chunks_width(chunks))), "UraynusMdH1Rule" } }
+  end
+end
+
+--- One line outside of code fences and tables.
+local function plain_line(line)
+  local s, text = line.s, line.text
+  local e = s + #text
+  local hashes, title = text:match("^(#+)%s+(.*)$")
+  local level = hashes and #hashes <= 6 and #hashes
+  if has_html(text) then
+    local chunks, html_level = M.render_line(level and title or text)
+    level = level or html_level
+    if level then
+      for _, c in ipairs(chunks) do
+        local hl = c[2]
+        if hl == "UraynusMarkdown" then
+          c[2] = "UraynusMdH" .. level
+        else
+          c[2] = vim.list_extend({ "UraynusMdH" .. level }, type(hl) == "table" and hl or { hl })
+        end
+      end
+      heading_rule(line, level, chunks)
+      mark(line, s, e, { hl_group = "UraynusMdH" .. level, priority = 205 })
+    end
+    replace(line, s, e, chunks)
     return
   end
-  local w = 0
-  for _, c in ipairs(chunks) do
-    w = w + vim.fn.strdisplaywidth(c[1])
+  if level then
+    mark(line, s, e, { hl_group = "UraynusMdH" .. level, priority = 205 })
+    heading_rule(line, level, (M.render_line(title)))
+    local skip = #text - #title
+    conceal(line, s, s + skip)
+    inline(line, title, s + skip)
+    return
   end
-  mark(buf, ns, row, 0, 0, { virt_lines = { { { string.rep("━", math.max(1, w)), "UraynusMdH1Rule" } } } })
+  if text:match("^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
+    replace(line, s, e, { { string.rep("─", 60), "UraynusRule" } })
+    return
+  end
+  local quote = text:match("^(%s*>+%s?)") or ""
+  if quote ~= "" then
+    mark(line, s, e, { hl_group = "UraynusMdQuote", priority = 205 })
+    conceal(line, s, s + #quote, "▎")
+  end
+  local body = text:sub(#quote + 1)
+  local at = s + #quote
+  local indent, bullet = body:match("^(%s*)([-*+])%s")
+  local number
+  if bullet then
+    at = at + #indent
+    conceal(line, at, at + 1, #indent >= 2 and "◦" or "•")
+    mark(line, at, at + 1, { hl_group = "UraynusMdBullet" })
+    local box = body:match("^%s*[-*+]%s(%[[ xX]%])")
+    if box then
+      conceal(line, at + 2, at + 5, box == "[ ]" and "☐" or "☑")
+    end
+  else
+    indent, number = body:match("^(%s*)(%d+[.)])%s")
+    if number then
+      mark(line, at + #indent, at + #indent + #number, { hl_group = "UraynusMdBullet" })
+    end
+  end
+  inline(line, text, s)
 end
 
---- Decorate the markdown lines of one cell.
----@param buf integer
----@param ns integer
----@param rows {row: integer, s: integer, text: string}[] lines of the cell: buffer row, byte col where the markdown starts, the markdown text
----@param conceal_on boolean
----@param opts? {cursor_row?: integer} the cursor's line shows its raw text
-function M.decorate(buf, ns, rows, conceal_on, opts)
-  opts = opts or {}
-  local fence = nil
-  local k = 1
-  while k <= #rows do
-    local l = rows[k]
-    local row, s, text = l.row, l.s, l.text
-    local e = s + #text
-    local raw = row == opts.cursor_row -- the line being edited: plain text, no virtual text
-    local f = text:match("^%s*(```+)") or text:match("^%s*(~~~+)")
-    if fence then
-      mark(buf, ns, row, s, e, { hl_group = "UraynusMdCode", hl_eol = true, priority = 205 })
-      if f and f:sub(1, 1) == fence:sub(1, 1) and #f >= #fence then
+--- Work out how each line of a text cell looks. Kept with the cell until its text changes.
+---@param text string the cell's buffer lines
+---@param comment string comment leader of the notebook's language
+---@param raw boolean a raw cell: no markdown in it
+---@return uraynus.MarkdownLine[]
+function M.parse(text, comment, raw)
+  local config = require("uraynus.config")
+  local lines = {}
+  for i, l in ipairs(vim.split(text, "\n", { plain = true })) do
+    local s = 0
+    if l:sub(1, #comment) == comment then
+      s = #comment + (l:sub(#comment + 1, #comment + 1) == " " and 1 or 0)
+    end
+    lines[i] = { s = s, text = l:sub(s + 1), marks = {}, inline = {} }
+    mark(lines[i], s, #l, { hl_group = raw and "UraynusRaw" or "UraynusMarkdown", priority = 200 })
+  end
+
+  local fence
+  local k = raw and #lines + 1 or 1
+  while k <= #lines do
+    local line = lines[k]
+    local s, e = line.s, line.s + #line.text
+    local ticks = line.text:match("^%s*(```+)") or line.text:match("^%s*(~~~+)")
+    if fence or ticks then
+      mark(line, s, e, { hl_group = "UraynusMdCode", hl_eol = true, priority = 205 })
+      if not fence then
+        fence = ticks
+        conceal(line, s, e)
+        local lang = line.text:match("^%s*[`~]+%s*(%S*)")
+        if lang ~= "" then
+          insert(line, s, { { lang, "UraynusMdFence" } })
+        end
+      elseif ticks and ticks:sub(1, 1) == fence:sub(1, 1) and #ticks >= #fence then
         fence = nil
-        if conceal_on then
-          conceal(buf, ns, row, s, e)
-        end
+        conceal(line, s, e)
       end
-    elseif f then
-      fence = f
-      mark(buf, ns, row, s, e, { hl_group = "UraynusMdCode", hl_eol = true, priority = 205 })
-      if conceal_on then
-        local lang = text:match("^%s*[`~]+%s*(%S*)")
-        conceal(buf, ns, row, s, e)
-        if lang and #lang > 0 and not raw then
-          mark(buf, ns, row, s, s, { virt_text = { { lang, "UraynusMdFence" } }, virt_text_pos = "inline" })
-        end
-      end
-    elseif conceal_on and is_table_row(text) and rows[k + 1] and is_separator(split_row(rows[k + 1].text)) then
-      local block = { l }
-      while rows[k + 1] and is_table_row(rows[k + 1].text) do
+    elseif is_table_row(line.text) and lines[k + 1] and is_separator(split_row(lines[k + 1].text)) then
+      local block = { line }
+      while lines[k + 1] and is_table_row(lines[k + 1].text) do
         k = k + 1
-        table.insert(block, rows[k])
+        block[#block + 1] = lines[k]
       end
-      table_block(buf, ns, block, opts.cursor_row)
-    elseif conceal_on and has_html(text) then
-      local hashes, rest = text:match("^(#+)%s+(.*)$")
-      local level
-      if hashes and #hashes <= 6 then
-        level = #hashes
-      end
-      local chunks, hlevel = M.render_line(rest or text)
-      level = level or hlevel
-      if level then
-        for _, c in ipairs(chunks) do
-          local hl = c[2]
-          if hl == "UraynusMarkdown" then
-            c[2] = "UraynusMdH" .. level
-          else
-            c[2] = vim.list_extend({ "UraynusMdH" .. level }, type(hl) == "table" and hl or { hl })
-          end
-        end
-        heading_rule(buf, ns, row, level, chunks)
-        mark(buf, ns, row, s, e, { hl_group = "UraynusMdH" .. level, priority = 205 })
-      end
-      if not raw then
-        replace(buf, ns, row, s, e, chunks)
-      end
+      table_block(block)
     else
-      local hashes = text:match("^(#+)%s")
-      if hashes and #hashes <= 6 then
-        local hl = "UraynusMdH" .. #hashes
-        mark(buf, ns, row, s, e, { hl_group = hl, priority = 205 })
-        heading_rule(buf, ns, row, #hashes, (M.render_line(text:sub(#hashes + 2))))
-        if conceal_on and not raw then
-          conceal(buf, ns, row, s, s + #hashes + 1)
-          inline(buf, ns, row, text:sub(#hashes + 2), s + #hashes + 1)
-        end
-      elseif text:match("^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
-        if conceal_on and not raw then
-          conceal(buf, ns, row, s, e)
-          mark(buf, ns, row, s, s, {
-            virt_text = { { string.rep("─", 60), "UraynusRule" } },
-            virt_text_pos = "inline",
-          })
-        end
-      else
-        local body, boff = text, 0
-        local q = text:match("^(%s*>+%s?)")
-        if q then
-          mark(buf, ns, row, s, e, { hl_group = "UraynusMdQuote", priority = 205 })
-          if conceal_on then
-            conceal(buf, ns, row, s, s + #q, "▎")
-          end
-          body, boff = text:sub(#q + 1), #q
-        end
-        local ind, bullet = body:match("^(%s*)([-*+])%s")
-        if bullet then
-          local bs = s + boff + #ind
-          if conceal_on then
-            conceal(buf, ns, row, bs, bs + 1, (#ind >= 2) and "◦" or "•")
-          end
-          mark(buf, ns, row, bs, bs + 1, { hl_group = "UraynusMdBullet" })
-          local box = body:match("^%s*[-*+]%s(%[[ xX]%])")
-          if box and conceal_on then
-            local cs = bs + 2
-            conceal(buf, ns, row, cs, cs + 3, box == "[ ]" and "☐" or "☑")
-          end
-        else
-          local nind, num = body:match("^(%s*)(%d+[.)])%s")
-          if num then
-            local ns_ = s + boff + #nind
-            mark(buf, ns, row, ns_, ns_ + #num, { hl_group = "UraynusMdBullet" })
-          end
-        end
-        if conceal_on then
-          inline(buf, ns, row, text, s)
-        end
-      end
+      plain_line(line)
     end
     k = k + 1
+  end
+
+  if not config.conceal_markdown then
+    for _, line in ipairs(lines) do
+      line.inline, line.above, line.below = {}, nil, nil
+      line.marks = vim.tbl_filter(function(m)
+        return not m[2].conceal
+      end, line.marks)
+    end
+  end
+  return lines
+end
+
+--- Draw one line while Neovim draws it.
+---@param line uraynus.MarkdownLine
+---@param show "all"|"source"|"typing" source: the cursor is here, only the comment sign is
+---  hidden; typing: nothing is hidden
+function M.draw(buf, ns, row, line, show)
+  local function put(col, opts)
+    opts.ephemeral = true
+    opts.strict = false
+    api.nvim_buf_set_extmark(buf, ns, row, col, opts)
+  end
+  if show ~= "typing" and line.s > 0 and require("uraynus.config").conceal_markdown then
+    put(0, { end_col = line.s, conceal = "", priority = 210 })
+  end
+  for _, m in ipairs(line.marks) do
+    if show == "all" or not m[2].conceal then
+      put(m[1], m[2])
+    end
+  end
+end
+
+--- Place what takes room of its own: rules, table borders, text shown in between.
+---@param lines uraynus.MarkdownLine[]
+---@param first integer row of the first line
+---@param cursor_row integer that line shows its source
+---@param place fun(row: integer, col: integer, opts: table) set an extmark
+function M.place(lines, first, cursor_row, place)
+  for i, line in ipairs(lines) do
+    local row = first + i - 1
+    if line.above then
+      place(row, 0, { virt_lines = { line.above }, virt_lines_above = true })
+    end
+    if line.below then
+      place(row, 0, { virt_lines = { line.below }, right_gravity = false })
+    end
+    if row ~= cursor_row then
+      for _, part in ipairs(line.inline) do
+        place(row, part[1], { virt_text = part[2], virt_text_pos = "inline", strict = false })
+      end
+    end
   end
 end
 

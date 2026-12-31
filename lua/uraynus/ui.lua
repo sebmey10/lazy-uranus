@@ -24,140 +24,103 @@ local function get_hl(name)
   return ok and hl or {}
 end
 
+--- The plugin's colours, made from the colorscheme's own. Few on purpose: one accent for
+--- the selected cell, red for failures, and two greys for everything one doesn't need to
+--- read. `default = true`: a colorscheme or the user can set any of them.
 function M.setup_highlights()
-  local links = {
-    UraynusHeader = "Title",
-    UraynusRule = "WinSeparator",
-    UraynusPromptIn = "Function",
-    UraynusPromptQueued = "DiagnosticHint",
+  local function set(name, opts)
+    opts.default = true
+    vim.api.nvim_set_hl(0, name, opts)
+  end
+  local function first(...)
+    for _, name in ipairs({ ... }) do
+      if next(get_hl(name)) then
+        return name
+      end
+    end
+  end
+
+  local normal = get_hl("Normal")
+  local dark = vim.o.background == "dark"
+  -- transparent themes have no Normal background: assume the terminal's is near black/white
+  local bg = normal.bg or (dark and 0x101010 or 0xf8f8f8)
+  local fg = normal.fg or (dark and 0xe0e0e0 or 0x202020)
+  local accent = get_hl("Function").fg or get_hl("Title").fg or fg
+  local red = get_hl("DiagnosticError").fg or get_hl("ErrorMsg").fg
+  local green = get_hl("DiagnosticOk").fg or get_hl("String").fg
+  M.page = dark and { bg = ("#%06x"):format(bg), fg = ("#%06x"):format(fg) } or nil
+
+  -- labels and buttons: there, but quieter than code and results
+  set("UraynusQuiet", { fg = M.blend(bg, fg, 0.62) })
+  set("UraynusFaint", { fg = M.blend(bg, fg, 0.42) })
+
+  -- boxes
+  set("UraynusCellBorder", { fg = M.blend(bg, fg, 0.28) })
+  set("UraynusCellBorderActive", { fg = accent })
+  set("UraynusStrip", {})
+  set("UraynusStripRun", { fg = green, bold = true })
+  set("UraynusStripStop", { fg = red, bold = true })
+  for name, link in pairs({
+    UraynusCellAction = "UraynusQuiet",
+    UraynusInsertButton = "UraynusQuiet",
+    UraynusPlaceholder = "UraynusFaint",
+    UraynusStale = "DiagnosticWarn",
+    UraynusPromptQueued = "UraynusQuiet",
     UraynusPromptRunning = "DiagnosticWarn",
     UraynusPromptDone = "DiagnosticOk",
     UraynusPromptError = "DiagnosticError",
-    UraynusMarkdownLabel = "Special",
-    UraynusTime = "Comment",
-    UraynusOutPrompt = "Constant",
+    -- toolbar
+    UraynusToolbar = "WinBar",
+    UraynusButton = "UraynusQuiet",
+    UraynusButtonRun = "DiagnosticOk",
+    UraynusButtonStop = "DiagnosticError",
+    -- output (the engine names these)
     UraynusOutput = "Normal",
     UraynusStderr = "DiagnosticWarn",
     UraynusError = "DiagnosticError",
     UraynusDim = "Comment",
     UraynusImage = "Special",
-    UraynusStale = "DiagnosticWarn",
-    UraynusBorder = "Comment",
+    UraynusRule = "WinSeparator",
     UraynusAnsiBold = "Bold",
-    UraynusMdHeading = "Title",
-    UraynusButton = "UraynusQuiet",
-    UraynusButtonRun = "DiagnosticOk",
-    UraynusButtonStop = "DiagnosticError",
-    UraynusButtonKernel = "Special",
-    UraynusToolbar = "WinBar",
-  }
-  for k, v in pairs(links) do
-    vim.api.nvim_set_hl(0, k, { link = v, default = true })
+  }) do
+    set(name, { link = link })
   end
-  -- Markdown cells follow the colorscheme's markdown (treesitter) groups.
-  local function pick(...)
-    for _, g in ipairs({ ... }) do
-      if next(get_hl(g)) then
-        return g
-      end
-    end
-    return "Title"
-  end
-  local normal = get_hl("Normal")
-  local dark = vim.o.background == "dark"
-  -- Transparent themes have no Normal background: assume the terminal's is near black/white.
-  local base_bg = normal.bg or (dark and 0x101010 or 0xf8f8f8)
-  local base_fg = normal.fg or (dark and 0xe0e0e0 or 0x202020)
-  local accent = get_hl("Function").fg or get_hl("Title").fg
-  M.page = dark and { bg = ("#%06x"):format(base_bg), fg = ("#%06x"):format(base_fg) } or nil
-  -- Labels and buttons: present, but quieter than code and results.
-  local quiet = M.blend(base_bg, base_fg, 0.62)
-  local faint = M.blend(base_bg, base_fg, 0.42)
-  vim.api.nvim_set_hl(0, "UraynusQuiet", { fg = quiet, default = true })
-  vim.api.nvim_set_hl(0, "UraynusFaint", { fg = faint, default = true })
-  -- A terminal can't use a bigger font, so heading levels differ by weight and colour:
-  -- accent with a rule, bold, then quieter. No level may look like an error.
-  vim.api.nvim_set_hl(0, "UraynusMdH1", { fg = accent or base_fg, bold = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusMdH1Rule", { fg = accent or base_fg, default = true })
-  vim.api.nvim_set_hl(0, "UraynusMdH2", { fg = base_fg, bold = true, default = true })
-  for i = 3, 6 do
-    vim.api.nvim_set_hl(0, "UraynusMdH" .. i, { fg = quiet, bold = true, italic = i > 3, default = true })
-  end
-  vim.api.nvim_set_hl(0, "UraynusMdUnderline", { underline = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusMdTable", { link = "WinSeparator", default = true })
-  local md = {
-    UraynusMdCode = { "@markup.raw.markdown_inline", "@markup.raw", "@text.literal", "String" },
-    UraynusMdLink = { "@markup.link.label.markdown_inline", "@markup.link", "@text.reference", "Underlined" },
-    UraynusMdBullet = { "@markup.list.markdown", "@markup.list", "Special" },
-    UraynusMdQuote = { "@markup.quote.markdown", "@markup.quote", "Comment" },
-    UraynusMdMath = { "@markup.math", "Number" },
-    UraynusMdFence = { "Comment" },
-  }
-  for k, v in pairs(md) do
-    vim.api.nvim_set_hl(0, k, { link = pick(unpack(v)), default = true })
-  end
-  vim.api.nvim_set_hl(0, "UraynusMdBold", { bold = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusMdItalic", { italic = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusMdStrike", { strikethrough = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusRaw", { link = "Comment", default = true })
-  -- Markdown prose: normal text colour, not italic comment colour.
-  -- nocombine: the comment syntax underneath must not leak its italic.
-  vim.api.nvim_set_hl(0, "UraynusMarkdown", { fg = normal.fg, nocombine = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusMarkdownMarker", { fg = normal.bg, bg = normal.bg, nocombine = true, default = true })
-  -- Code cell box (Colab style): Normal background nudged towards the text colour.
-  local blend = M.blend
-  local cell_bg
-  if normal.bg then
-    local fg = normal.fg or (vim.o.background == "dark" and 0xffffff or 0)
-    cell_bg = blend(normal.bg, fg, vim.o.background == "dark" and 0.07 or 0.05)
-  else
-    cell_bg = get_hl("CursorLine").bg or get_hl("ColorColumn").bg
-  end
-  vim.api.nvim_set_hl(0, "UraynusCell", { bg = cell_bg, default = true })
-  local active_bg = normal.bg
-      and blend(normal.bg, normal.fg or (vim.o.background == "dark" and 0xffffff or 0), vim.o.background == "dark" and 0.12 or 0.09)
-    or cell_bg
-  vim.api.nvim_set_hl(0, "UraynusPlaceholder", { link = "Comment", default = true })
-  vim.api.nvim_set_hl(0, "UraynusInsertRule", { link = "WinSeparator", default = true })
-  vim.api.nvim_set_hl(0, "UraynusInsertButton", { link = "UraynusQuiet", default = true })
-  vim.api.nvim_set_hl(0, "UraynusCellActive", { bg = active_bg, default = true })
-  -- Outlined boxes: quiet border, accent border on the selected cell, shaded button column
-  local fg = normal.fg or (vim.o.background == "dark" and 0xffffff or 0)
-  local border = normal.bg and blend(normal.bg, fg, 0.28) or nil
-  vim.api.nvim_set_hl(0, "UraynusCellBorder", border and { fg = border, default = true } or { link = "WinSeparator", default = true })
-  vim.api.nvim_set_hl(0, "UraynusCellBorderActive", accent and { fg = accent, default = true } or { link = "FloatBorder", default = true })
-  -- The button column must not look like the cursor line: with a transparent theme
-  -- cell_bg falls back to CursorLine's colour, so tint it with the run colour instead.
-  local ok_fg = get_hl("DiagnosticOk").fg or get_hl("String").fg
-  local err_fg = get_hl("DiagnosticError").fg or get_hl("ErrorMsg").fg
-  local cul_bg = get_hl("CursorLine").bg
-  local strip_bg = cell_bg
-  if ok_fg and (not normal.bg or (cul_bg and ("#%06x"):format(cul_bg) == cell_bg)) then
-    strip_bg = blend(base_bg, ok_fg, 0.12)
-  end
-  vim.api.nvim_set_hl(0, "UraynusStrip", { bg = strip_bg, default = true })
-  vim.api.nvim_set_hl(0, "UraynusStripRun", { fg = ok_fg, bg = strip_bg, bold = true, default = true })
-  vim.api.nvim_set_hl(0, "UraynusStripStop", { fg = err_fg, bg = strip_bg, bold = true, default = true })
-  -- cursor line drawn by the plugin inside the box (see notebook.lua: draw_cursorline)
-  vim.api.nvim_set_hl(0, "UraynusCursorLine", { link = "CursorLine", default = true })
-  -- Run above / Run below / Delete on the selected cell
-  vim.api.nvim_set_hl(0, "UraynusCellAction", { link = "UraynusQuiet", default = true })
-  vim.api.nvim_set_hl(0, "UraynusCellActionDelete", { link = "UraynusQuiet", default = true })
-  vim.api.nvim_set_hl(0, "UraynusErrorTitle", { fg = err_fg, bold = true, default = true })
+  set("UraynusErrorTitle", { fg = red, bold = true })
   for i, name in ipairs(ansi) do
-    local c = vim.g["terminal_color_" .. (i - 1)] or fallback[i]
-    local b = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8]
-    vim.api.nvim_set_hl(0, "UraynusAnsi" .. name, { fg = c, default = true })
-    vim.api.nvim_set_hl(0, "UraynusAnsiBright" .. name, { fg = b, default = true })
+    set("UraynusAnsi" .. name, { fg = vim.g["terminal_color_" .. (i - 1)] or fallback[i] })
+    set("UraynusAnsiBright" .. name, { fg = vim.g["terminal_color_" .. (i + 7)] or fallback[i + 8] })
   end
+
+  -- Text cells. nocombine: they are comments underneath, whose italic must not show.
+  -- Heading levels differ by weight and colour, as a terminal has one font size.
+  set("UraynusMarkdown", { fg = normal.fg, nocombine = true })
+  set("UraynusRaw", { link = "Comment" })
+  set("UraynusMdH1", { fg = accent, bold = true })
+  set("UraynusMdH1Rule", { fg = accent })
+  set("UraynusMdH2", { fg = fg, bold = true })
+  for i = 3, 6 do
+    set("UraynusMdH" .. i, { fg = M.blend(bg, fg, 0.62), bold = true, italic = i > 3 })
+  end
+  set("UraynusMdBold", { bold = true })
+  set("UraynusMdItalic", { italic = true })
+  set("UraynusMdStrike", { strikethrough = true })
+  set("UraynusMdUnderline", { underline = true })
+  set("UraynusMdTable", { link = "UraynusCellBorder" })
+  set("UraynusMdFence", { link = "Comment" })
+  set("UraynusMdCode", { link = first("@markup.raw.markdown_inline", "@markup.raw", "String") })
+  set("UraynusMdLink", { link = first("@markup.link.label.markdown_inline", "@markup.link", "Underlined") })
+  set("UraynusMdBullet", { link = first("@markup.list.markdown", "@markup.list", "Special") })
+  set("UraynusMdQuote", { link = first("@markup.quote.markdown", "@markup.quote", "Comment") })
+  set("UraynusMdMath", { link = first("@markup.math", "Number") })
   M.defined = {}
 end
 
 M.defined = {}
 
---- Make sure dynamic truecolor groups (UraynusAnsi_rrggbb) exist.
+--- Make sure a colour the engine named by its value (UraynusAnsi_rrggbb) exists.
+---@param name? string
 function M.ensure_hl(name)
-  if M.defined[name] then
+  if not name or M.defined[name] then
     return
   end
   M.defined[name] = true
@@ -186,8 +149,10 @@ function M.images_supported()
   if not ok or not snacks.image then
     return false
   end
-  local ok2, sup = pcall(snacks.image.supports_terminal)
-  return ok2 and sup and true or false
+  -- images in the middle of text need placeholder characters: kitty and Ghostty have them,
+  -- WezTerm doesn't
+  local ok2, env = pcall(snacks.image.terminal.env)
+  return ok2 and snacks.image.supports_terminal() and env.placeholders or false
 end
 
 --- Size of the colored-block fallback for plots, or false when not wanted.
@@ -200,12 +165,31 @@ function M.blocks_option()
   return { cols = config.image_max_width, rows = config.image_max_height, bg = page.bg, fg = page.fg }
 end
 
+---@param level? "INFO"|"WARN"|"ERROR"
+function M.notify(message, level)
+  vim.notify(message, vim.log.levels[level or "INFO"], { title = "lazy-uraynus" })
+end
+
+--- Let the user pick one of `items`: {label, function}.
+function M.menu(title, items)
+  vim.ui.select(items, {
+    prompt = title,
+    format_item = function(item)
+      return item[1]
+    end,
+  }, function(item)
+    if item then
+      item[2]()
+    end
+  end)
+end
+
+--- Open a file in its own program.
 function M.open(path)
-  if vim.ui.open then
-    return vim.ui.open(path)
+  local _, err = vim.ui.open(path)
+  if err then
+    M.notify(err, "WARN")
   end
-  local cmd = vim.fn.has("mac") == 1 and "open" or vim.fn.has("win32") == 1 and "explorer" or "xdg-open"
-  vim.fn.jobstart({ cmd, path }, { detach = true })
 end
 
 --- Scratch window with text (full output, inspect results).

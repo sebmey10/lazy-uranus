@@ -17,19 +17,13 @@ M.defaults = {
   image_max_width = 80,
   -- Terminals without image support draw plots with colored half blocks
   image_blocks = true,
-  -- Google Colab look: each code cell sits in a shaded box with a ▶ button,
-  -- its output right below the box, markdown as plain prose.
-  -- false = the classic Jupyter look (In [n]: rule lines).
-  boxed_cells = true,
-  -- VS Code-style "+ Code  + Markdown" buttons under the selected cell
+  -- "+ Code  + Text" buttons under the selected cell
   insert_buttons = true,
   -- "Run above / Run below / Delete" buttons on the selected cell's top edge
   cell_actions = true,
   -- Box outline: "auto" (thick lines on the selected cell, thin on the others),
   -- "heavy" (thick everywhere) or "rounded" (thin everywhere)
   border = "auto",
-  -- Gutter drawn in front of output lines ("│ " suits boxed_cells = false)
-  output_border = " ",
   -- Format on save. nil = follow LazyVim's autoformat setting (<leader>uf),
   -- true = always (conform / LSP), false = never.
   format_on_save = nil,
@@ -46,7 +40,7 @@ M.defaults = {
   shutdown_on_close = true,
   -- Clickable toolbar in the window bar: Run all, + Code, + Text, Outline, kernel menu
   toolbar = true,
-  -- Click the ▶ / ■ on a cell's prompt to run / stop it (needs 'mouse', on in LazyVim)
+  -- Click ▶ / ■ and the other buttons (needs 'mouse', on in LazyVim)
   mouse = true,
   -- Kernel status in lualine (LazyVim's statusline). Only shown when the toolbar is off:
   -- the toolbar already has it
