@@ -182,7 +182,7 @@ end
 function View:draw_error(c, row)
   local cs = self:state_of(c)
   local err = cs.state == "error" and cs.rendered and cs.rendered.error
-  if not err or err.count ~= cs.count or c.first + err.line - 1 ~= row or cells.is_stale(c, cs) then
+  if not err or err.count ~= cs.count or cells.row_of(c, err.line) ~= row or cells.is_stale(c, cs) then
     return
   end
   local room = self.width - vim.fn.strdisplaywidth(text_at(self.buf, row)) - 3

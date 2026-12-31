@@ -211,7 +211,7 @@ local function follow(float)
       api.nvim_set_current_win(nb_win)
     end
     vim.cmd("normal! m'")
-    place.line = target.first + place.line
+    place.line = cells.row_of(target, place.line) + 1
   end
   api.nvim_win_set_cursor(0, { math.min(place.line, api.nvim_buf_line_count(0)), 0 })
   vim.cmd("normal! ^zv")

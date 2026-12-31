@@ -706,6 +706,22 @@ do
   c.stop()
 end
 
+do -- IPython counts from the first line that isn't blank
+  local c = child.new()
+  c.open({ { "\n\na = 1\n1 / 0" }, { "b = 2" } })
+  c.lua([[
+    local x = nb.layout(buf)[1]
+    local lines = { { { "ZeroDivisionError: division by zero" } } }
+    nb.bufs[buf].cells[x.id] = { state = "error", count = 1, ran = x.text, rendered = { lines = lines, images = {}, files = {}, truncated = 0, error = { line = 2, count = 1, message = "" } } }
+    view.touch(buf, x)
+  ]])
+  c.settle()
+  check(c.find("1 / 0   ←") ~= nil, "the arrow is at the line that failed, below blank lines too")
+  c.keys("G[J")
+  check(c.lua("return vim.fn.getline('.')") == "1 / 0", "and so is the cursor after [J")
+  c.stop()
+end
+
 -- ───────────── Neovim's private functions may go any day ─────────────
 do
   local c = child.new({ setup = "local api = vim.api api.nvim__redraw, api.nvim__ns_set, api.nvim__inspect_cell = nil, nil, nil" })

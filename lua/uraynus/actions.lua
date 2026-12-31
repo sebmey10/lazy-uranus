@@ -270,8 +270,9 @@ function M.go_to_failed(direction)
     if cs and (cs.state == "error" and not output.was_stopped(cs) or cs.rendered and cs.rendered.error) then
       jump_to(buf, c)
       local err = cs.rendered and cs.rendered.error
-      if err and err.count == cs.count and c.first + err.line - 1 <= c.anchor then
-        api.nvim_win_set_cursor(0, { c.first + err.line, 0 })
+      local row = err and err.count == cs.count and cells.row_of(c, err.line)
+      if row and row <= c.anchor then
+        api.nvim_win_set_cursor(0, { row + 1, 0 })
         vim.cmd("normal! ^")
       end
       return

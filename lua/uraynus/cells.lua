@@ -291,6 +291,13 @@ function M.is_stale(c, cs)
   return cs.ran ~= nil and cs.count ~= nil and cs.ran ~= c.text
 end
 
+--- The row of a line that a traceback names. IPython doesn't count blank lines at the start.
+---@param line integer 1-based
+function M.row_of(c, line)
+  local _, blank = (c.text:match("^%s*\n") or ""):gsub("\n", "")
+  return c.first + blank + line - 1
+end
+
 ---@return uraynus.Cell?
 function M.by_id(buf, id)
   for _, c in ipairs(M.layout(buf)) do
