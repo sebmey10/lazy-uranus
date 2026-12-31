@@ -141,7 +141,7 @@ check(c.errors() == "", "every command outside a notebook " .. c.errors())
 c.stop()
 
 c = open()
-c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = '/nonexistent' require('uraynus.config').options.auto_install = false")
+c.lua("require('uraynus.rpc').stop() require('uraynus.config').options.binary = vim.fn.tempname() require('uraynus.config').options.auto_install = false")
 try_all(c, "the engine is missing")
 c.stop()
 finish()
